@@ -3,7 +3,7 @@
 <p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b><br>
 Xbox Series build 1.0.2.1 &middot; runs on <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
 
-<p align="center"><img src="docs/screenshots/main-menu.png" alt="Riptide's main menu in game" width="820"></p>
+<p align="center"><img src="docs/screenshots/menu-esp-hitboxes.png" alt="Riptide's main menu with ESP and hitboxes in game" width="820"></p>
 
 Riptide is one menu for everything: spawning, building, superpowers, teleports, money, outfits, ESP and hitboxes,
 world effects and a free-cam map builder. It is built on **Kerosene 0.9.0-alpha** by ACDevkit (MIT), keeps
@@ -16,7 +16,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 | | |
 |---|---|
-| **Builder Mode** (Page Up) | Fly a free cam and build: objects, vehicles and peds as a see-through ghost where you aim, placed with a click. Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
+| **Builder Mode** (Page Up) | Fly a free cam and build: your saved objects, rocks, vehicles and peds as a see-through ghost where you aim, placed with a click (Choose an Object lists them all). Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
 | **Superhuman** | Strength (throw people and cars), Super Jump (High / Higher / Sky, no ragdoll, the game's own landing), invincibility, fast run, all with fine settings. |
 | **Player** | God mode, Keep Perfect Stats (health, every vital, stamina, clean), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
@@ -28,11 +28,13 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 ## Screenshots
 
-| Builder Mode | Move & Edit: pick up what you point at |
+| Builder Mode: Move & Edit, pointing at a car | Carrying a motorbike to a new spot |
 |---|---|
-| ![Builder Mode](docs/screenshots/builder-mode.png) | ![Carrying a boulder](docs/screenshots/builder-carry.png) |
-| **Vehicle preview: moved, turned and flipped** | **Hitboxes: body-part capsules** |
-| ![Vehicle preview](docs/screenshots/vehicle-preview.png) | ![Hitboxes](docs/screenshots/hitboxes.png) |
+| ![Move & Edit hover](docs/screenshots/move-edit-hover.png) | ![Carrying a bike](docs/screenshots/move-edit-carry.png) |
+| **Placing a saved object** | **Placing rocks, with ESP and hitboxes on** |
+| ![Saved object in Builder](docs/screenshots/builder-saved-object.png) | ![Builder Mode](docs/screenshots/builder-mode.png) |
+| **Player menu** | **Vehicle preview: moved, turned and flipped** |
+| ![Player menu](docs/screenshots/player-menu.png) | ![Vehicle preview](docs/screenshots/vehicle-preview.png) |
 | **Object Spawner live preview** | **Fun: meteors, black hole, tornado, orbital strike** |
 | ![Object preview](docs/screenshots/object-preview.png) | ![Fun effects](docs/screenshots/fun-effects.png) |
 

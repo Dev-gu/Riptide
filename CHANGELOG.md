@@ -1,5 +1,12 @@
 # Riptide changelog
 
+## 1.4.2 (2026-12-09)
+
+- **Builder Mode places your saved objects**: Saved Objects is now the first shelf (Rocks & Stones and the last scan
+  follow), and Builder Mode > **Choose an Object** lists every object you can place: pick one and Builder starts
+  holding it. The panel shows the shelf keys (, and .) and which shelf you're on. Tested in game: a saved Dumpster
+  picked from the list, shown as the ghost and placed.
+
 ## 1.4.1 (2026-12-09)
 
 - **Super Jump falls for real**: you come down at the game's own speed instead of floating, in the game's falling

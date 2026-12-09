@@ -586,6 +586,9 @@ void drawPanel() {
     } else if (const auto* it = current()) {
         const auto& cat = g_cat[g_mode][size_t(g_shelf[g_mode])];
         shelf = util::fmt("%s   %d / %d", util::upper(cat.name).c_str(), g_item[g_mode] + 1, int(cat.items.size()));
+        if (g_cat[g_mode].size() > 1)
+            shelf = bindLabel(aPrevShelf) + " \xE2\x80\xB9   " + shelf + util::fmt("   (shelf %d of %d)", g_shelf[g_mode] + 1, int(g_cat[g_mode].size())) +
+                    "   \xE2\x80\xBA " + bindLabel(aNextShelf);
         item = "\xE2\x80\xB9  " + it->first + "  \xE2\x80\xBA";
         if (g_want && g_want == g_failed) item += "   (the game won't make this one)";
         else if (!game::exists(g_ghost)) item += "   loading...";
@@ -602,7 +605,7 @@ void drawPanel() {
     std::string hints = k(aPlace) + (g_mode == kEdit ? " Pick/Drop   " : " Place   ") + k(aTurnL) + "/" + k(aTurnR) + " Turn   " +
                         k(aRaise) + "/" + k(aLower) + " Height   ";
     if (!ui::usingPad()) hints += k(aTiltF) + "/" + k(aTiltB) + " Tilt   " + k(aRollL) + "/" + k(aRollR) + " Roll   ";
-    hints += k(aFlip) + " Flip   " + k(aPrev) + "/" + k(aNext) + " Item   " + k(aMode) + " Mode   " + k(aDelete) + " Delete   " +
+    hints += k(aFlip) + " Flip   " + k(aPrev) + "/" + k(aNext) + " Item   " + k(aPrevShelf) + "/" + k(aNextShelf) + " Shelf   " + k(aMode) + " Mode   " + k(aDelete) + " Delete   " +
              k(aExit) + " Exit";
     ui::text(hints, 0.5f, y + ui::PY(102), 0.0095f, 0x8A93A8FF, 1);
     if (util::now() < g_flashUntil && !g_flash.empty()) {
@@ -780,6 +783,26 @@ int buildMenu() {
     const int padM = ui::create("Controller", "builder_pad");
     ui::get(keysM).rebuild = [](ui::Menu& m) { bindRows(m, false); };
     ui::get(padM).rebuild = [](ui::Menu& m) { bindRows(m, true); };
+    const int pickM = ui::create("Choose an Object", "builder_pick");
+    ui::get(pickM).rebuild = [](ui::Menu& m) {
+        // Every object Builder can place, saved ones first: pick one and Builder starts with it in hand.
+        const auto cat = objects::catalog();
+        for (size_t sh = 0; sh < cat.size(); ++sh) {
+            for (size_t i = 0; i < cat[sh].items.size(); ++i) {
+                const uint64_t key = cat[sh].items[i].second;
+                m.action(cat[sh].items[i].first, cat[sh].name + ": start Builder Mode holding this one.", [key] {
+                    g_mode = kObjects;
+                    refreshCatalog(util::now(), true);
+                    for (size_t a = 0; a < g_cat[kObjects].size(); ++a)
+                        for (size_t b = 0; b < g_cat[kObjects][a].items.size(); ++b)
+                            if (g_cat[kObjects][a].items[b].second == key) { g_shelf[kObjects] = int(a); g_item[kObjects] = int(b); }
+                    if (!g_on) setActive(true);
+                    ui::close();
+                });
+            }
+        }
+        if (cat.empty()) m.info("Nothing Yet", "Save objects on the Object Spawner page, or scan around you there.");
+    };
     ui::get(id)
         .action("Start Builder Mode", "Fly the Free Cam and build: a ghost of the chosen object, vehicle or ped sits where the crosshair "
                 "points and one press puts it there. Move & Edit picks up what's already there. Closes the menu.", [] {
@@ -787,6 +810,8 @@ int buildMenu() {
                     if (g_on) ui::close();
                 })
         .val([] { return g_on ? std::string("on") : ui::keyName(ui::hotkey(ui::Hotkey::Builder)); })
+        .link("Choose an Object", pickM, "Your saved objects, the rocks and the last scan: pick one and Builder starts holding it. "
+              "In Builder, , and . change the shelf, [ and ] the item.")
         .toggle("Snap to Surfaces", &g_snap, "On: things sit on whatever the crosshair is on. Off: they float in front of the camera.")
         .real("Float Distance", &g_floatDist, 2.f, 40.f, 1.f, "%.0f m", "How far in front of the camera things float when Snap is off.")
         .integer("Turn Speed", &g_turnSpeed, 15, 360, 15, "%d\xC2\xB0/s", "How fast held turn, tilt and roll keys turn things (Alt: a fifth, Shift: double).")

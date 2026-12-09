@@ -616,15 +616,16 @@ const persist::Reg kPrefs([] {
 });
 
 std::vector<Shelf> catalog() {
+    // Saved objects first (Builder opens on them), then the rocks, then the last scan.
     std::vector<Shelf> out;
-    Shelf pre{"Rocks & Stones", {}};
-    for (const Preset& p : kPresets) pre.items.push_back({p.name, p.key});
-    out.push_back(pre);
     if (!g_favs.empty()) {
         Shelf fav{"Saved Objects", {}};
         for (const Fav& f : g_favs) fav.items.push_back({f.name, f.key});
         out.push_back(fav);
     }
+    Shelf pre{"Rocks & Stones", {}};
+    for (const Preset& p : kPresets) pre.items.push_back({p.name, p.key});
+    out.push_back(pre);
     if (!g_found.empty()) {
         Shelf scan{"Nearby Objects (from the last scan)", {}};
         for (const Found& f : g_found) scan.items.push_back({util::fmt("%s  (%.0f m)", keyText(f.key).c_str(), f.dist), f.key});
