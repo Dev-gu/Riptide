@@ -14,6 +14,8 @@ void buildMenus() {
     const int home = ui::create("Main Menu", "main_menu");  // id 0: where the menu opens
     const int playerM = player::buildMenu();
     const int superM = superhuman::buildMenu();
+    const int hulkM = hulk::buildMenu();
+    const int cameraM = camfov::buildMenu();
     const int moneyM = money::buildMenu();
     const int spawner = vehicles::buildSpawner();
     const int vopts = vehicles::buildOptions();
@@ -46,6 +48,8 @@ void buildMenus() {
 
     ui::get(playerM)
         .link("Superhuman", superM, "Super strength, super jump, invincibility and fast running, with every finer setting.")
+        .link("Hulk Mode", hulkM, "Turn into Kyle's monster: kicks, grabbing and throwing people and cars, stomps, super stomps and super jumps.")
+        .link("Camera", cameraM, "Field of view for third and first person, and a fisheye lens.")
         .link("Wardrobe", wardrobeM, "Saved outfits, and Jason's and Lucia's clothing, hair, tattoos and accessories.")
         .link("Animations", animsM, "Every scenario animation in the game (dance, smoke, sit, lean, phone, workout...), on you or nearby peds.")
         .link("Money & Bank", moneyM, "Your bank balance (BuckMe and savings) and cash on hand.");
@@ -131,6 +135,8 @@ void uiMain() {
             game::trackAim(now);
             player::tick(now);
             superhuman::tick(now);
+            hulk::tick(now);
+            camfov::tick(now);
             persist::tick(now);
             weapons::tick(now);
             vehicles::tick(now);
@@ -159,6 +165,8 @@ void uiMain() {
             peds::draw();
             vehicles::draw();
             fun::draw();
+            hulk::draw();
+            camfov::draw();
             objects::draw();
             builder::draw();
             speedometer::draw();
@@ -179,6 +187,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         break;
     case DLL_PROCESS_DETACH:
         firstperson::shutdown();  // puts the game's camera call and view request back (no natives)
+        camfov::shutdown();       // the game's FOV store back as it was (no natives)
         keyboardHandlerUnregister(ui::onKeyboard);
         scriptUnregister(module);
         break;

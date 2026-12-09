@@ -49,7 +49,7 @@
 //   blipcheck            log every lab blip: does it exist, and how far is it from its entity (does it follow?)
 //   blipclear [clear]    REMOVE_BLIP every lab blip, by pointer as in GTA V and RDR2 (or _CLEAR_BLIP by id with "clear")
 #include "kerosene.h"
-namespace features { void labLaunch(int level); }  // sh_powers.h
+namespace features { void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
 
 #include <map>
 
@@ -273,6 +273,22 @@ void run(const std::vector<std::string>& lines) {
         const std::string cmd = util::lower(t[0]);
         auto arg = [&](size_t i) { return i < t.size() ? t[i] : std::string(); };
         util::log("lab: > %s", line.c_str());
+        // Kept out of the long chain below (the compiler limits how deep an else-if chain can nest).
+        if (cmd == "hulk") {  // hulk [become|normal|kick|grab|stomp|transform|hold TARGET]: Hulk Mode's state, or press one of its controls
+            if (arg(1) == "hold") hulk::labHold(entityArg(arg(2)));
+            else if (!arg(1).empty()) hulk::labAct(arg(1));
+            WAIT(0);
+            hulk::labState();
+            continue;
+        }
+        if (cmd == "camfov") {  // camfov: the Camera page's state
+            camfov::labState();
+            continue;
+        }
+        if (cmd == "qland") {  // qland MODE [HEIGHT]: how a super jump's landing is kept standing (sh_powers.h)
+            features::labQuickLand(atoi(arg(1).c_str()), arg(2).empty() ? 4.f : float(atof(arg(2).c_str())));
+            continue;
+        }
         if (cmd == "shot") shot(arg(1).empty() ? "shot" : arg(1));
         else if (cmd == "key") key(int(parseU64(arg(1))), std::max(1, int(parseU64(arg(2)))));
         else if (cmd == "wait") {
@@ -661,6 +677,10 @@ void run(const std::vector<std::string>& lines) {
                 const std::string a = arg(i);
                 if (a == "me" || a == "veh") {  // veh: the vehicle you're in (two cells, like me)
                     Entity p = a == "me" ? Entity(game::me()) : Entity(game::vehicle());
+                    nativePush64(p.a);
+                    nativePush64(p.b);
+                } else if (a == "$ped" || a == "$veh" || a == "$obj") {  // the lab's last spawn (two cells)
+                    const Entity p = entityArg(a);
                     nativePush64(p.a);
                     nativePush64(p.b);
                 } else if (a == "$r") {  // the previous native's first result cell
@@ -1586,6 +1606,7 @@ void run(const std::vector<std::string>& lines) {
             ui::close();
             util::log("lab: menu closed");
         } else if (cmd == "unload") {
+            hulk::reset();  // a car held overhead is put down (the next copy can't know it's there)
             g_unloaded = true;
             util::log("lab: unloaded (menu and features stopped; reload with ViceHook's Insert)");
         } else if (cmd == "del") {  // del TARGET

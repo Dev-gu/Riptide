@@ -1042,6 +1042,16 @@ void drawWaves(double now) {
         }
     }
 }
+}  // namespace
+
+// Hulk Mode's stomps and landings: the shockwave's dust rings at a spot, with or without the bang and the shake.
+void dustRing(Vector3 at, bool bang, float shake) {
+    if (bang) boom(add(at, v3(0, 0, -0.4f)), 12, 0.5f, true, shake, false);
+    g_waves.push_back({at, g_now, 0});
+}
+bool fairTarget(const Entity& e) { return fair(e); }
+
+namespace {
 void launchAll(double now) {
     int n = 0;
     for (const Entity& e : around(game::coords(game::me()), 40.f, 40, 24)) {

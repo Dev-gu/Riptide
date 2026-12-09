@@ -1,5 +1,34 @@
 # Riptide changelog
 
+## 1.5.0 (2026-12-09)
+
+Every item below was run in the game (LARP) before this build was handed over.
+
+- **Hulk Mode** (Player > Hulk Mode): **Turn Into Hulk** makes you Kyle's monster from the story (his own model, so
+  he walks, runs and swings with his own moves), with a ground shockwave as you change; **Back to Normal** puts you
+  back as yourself. While you're him:
+  - **Kick** (Y, controller R3): he swings with his own attack and everything in front of him flies: people, cars,
+    trucks. Tested: a pickup truck sent flying.
+  - **Grab / Throw** (H, controller d-pad right): lifts the nearest person into a bear hug, or a car onto his back;
+    press again to throw it where you're looking. A car with people inside: they're pulled out first, then he lifts
+    it. Tested with a person, an empty car and a car with a driver.
+  - **Stomp / Super Stomp** (N, controller d-pad down): on the ground he hops and slams down, knocking everything
+    round him over; in the air he slams straight down for a much bigger shockwave. Tested: a stomp threw a car and a
+    trailer, a super stomp from a jump threw 24 things.
+  - **Hulk Super Jump**: jump to leap far and high (takes over from Superhuman's Super Jump while you're him), and he
+    lands standing. Big landings shake the ground.
+  - **Can't Be Hurt** while you're him, camera shake, and every power and strength has its own setting (Powers,
+    Strength & Sizes), plus Keys and Controller pages to change the buttons. **Powers For Any Character** gives the
+    powers without the model.
+- **Camera** (Player > Camera): **Third Person FOV** and **First Person FOV** (40% to 250% of the game's own view,
+  eased so it never jumps), **Fisheye** (an ultra-wide lens with soft round dark edges, Fisheye Strength 1-10), and
+  **Keep Aim Zoom** (aiming keeps the game's own zoom). Tested at 70%, 100%, 140% and with the fisheye. The fisheye
+  is a very wide view with lens edges drawn over it: the overlay can't bend the game's picture, so it isn't a true
+  curved lens.
+- **Super Jump lands standing**: the curl-up hard landing that kept you on the ground for a couple of seconds after a
+  Sky jump is gone. About 4 m up the fall is cut short and the game lands it as a short drop, so you come down at
+  full speed and land on your feet, ready to run. Works for Superhuman and Hulk Mode (tested from Sky height).
+
 ## 1.4.2 (2026-12-09)
 
 - **Builder Mode places your saved objects**: Saved Objects is now the first shelf (Rocks & Stones and the last scan

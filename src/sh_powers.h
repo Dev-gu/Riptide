@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 
+#include "natives.h"
 #include "sh_state.h"
 
 namespace features {
@@ -46,4 +47,14 @@ void guardFor(uint64_t ms);
 // `now` is GetTickCount64(). Applies what `s` asks for and undoes what was switched off since the last call.
 void tick(const mods::State& s, uint64_t now);
 void labLaunch(int level);  // the lab: a super jump's launch right now, as if you had just jumped
+
+// Landing a big fall standing up (Superhuman's super jump and Hulk Mode's). The game picks its landing from how far
+// you fell: past about 8 m it is the curl-up "hard landing" that holds you on the ground for several seconds (seen
+// in play, 2026-12-09: a Sky jump curled up for 6 s, then crawled up). quickLand() is called every frame of the fall
+// with the fall speed (m/s, from where you were last frame); a few metres up it ends the fall the game is tracking
+// and lets you fall the rest of the way, so the game plays its ordinary landing. Returns true on the frame it acts.
+struct QuickLand { bool done = false; int mode = -1; };
+bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz);
+void labQuickLand(int mode, float height);
+void holdJump(bool hold);  // Hulk Mode's own super jump is on: Superhuman's waits  // the lab: try a variant (mode 0 off) at this height
 }  // namespace features

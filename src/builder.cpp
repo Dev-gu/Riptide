@@ -678,6 +678,8 @@ bool g_defaultsSet = [] {
 }  // namespace
 
 bool active() { return g_on; }
+std::string keyText(int vk) { return keyLabel(vk); }
+bool keyHeld(int vk) { return vkDown(vk); }
 
 void setActive(bool on) {
     if (on == g_on) return;

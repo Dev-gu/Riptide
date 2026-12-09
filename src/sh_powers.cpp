@@ -164,11 +164,42 @@ bool canFallFree(const Ped& p) {  // on foot and not climbing, swimming or under
            PED::GET_PED_PARACHUTE_STATE(p) <= 0;
 }
 
+// ---- landing standing up (sh_powers.h) ------------------------------------------------------------------
+int g_qlMode = 1;        // 1: end the tracked fall a few metres up (lab: qland)
+float g_qlHeight = 4.f;  // metres above the ground
+bool g_jumpHeld = false;  // Hulk Mode jumps instead (holdJump)
+}  // namespace
+
+bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz) {
+    if (q.done || g_qlMode <= 0 || vz > -9.f) return false;
+    const float above = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(p, FALSE);
+    if (above < 0.f) return false;
+    // This frame's step down, so a fast fall doesn't skip the window between two frames.
+    const float step = std::min(3.f, -vz / 30.f);
+    if (above > g_qlHeight + step) return false;
+    q.done = true;
+    q.mode = g_qlMode;
+    if (above < 0.6f) return false;  // already touching down: too late to change the landing
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(p, FALSE, FALSE);
+    const float down = g_qlMode == 2 ? std::max(vz, -12.f) : vz;
+    ENTITY::SET_ENTITY_VELOCITY(p, vec(vx, vy, down));
+    logf("quick land: at %.1f m, falling %.1f m/s (mode %d)", above, -vz, g_qlMode);
+    return true;
+}
+void holdJump(bool hold) { g_jumpHeld = hold; }
+void labQuickLand(int mode, float height) {
+    g_qlMode = mode;
+    g_qlHeight = std::clamp(height, 1.f, 12.f);
+    logf("quick land: mode %d at %.1f m", g_qlMode, g_qlHeight);
+}
+
+namespace {
 int g_labLaunch = -1;
+QuickLand g_ql;
 float g_jumpTop = 0.f;  // the highest it got
 struct JumpLog { int eased = 0, notFree = 0, ragdoll = 0, falling = 0; float fastest = 0.f, touch = 0.f; } g_jl;
 void tickJump(const State& s, const Ped& p, uint64_t now) {
-    if (!s.on[mods::kJump]) {
+    if (!s.on[mods::kJump] || g_jumpHeld) {
         g_airGuard = g_wasJumping = false;
         return;
     }
@@ -185,6 +216,7 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         g_jumpTop = ENTITY::GET_ENTITY_COORDS(p, FALSE).z;
         g_launchAt = now;
         g_groundSince = 0;
+        g_ql = QuickLand{};
     }
     g_wasJumping = jumping;
     if (!g_airGuard) {
@@ -195,6 +227,7 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
     {
         const bool free = canFallFree(p), rag = PED::IS_PED_RAGDOLL(p) != FALSE;
         if (g_opt.softLanding && free && !rag) { softLanding(p); ++g_jl.eased; }
+        else if (g_opt.jumpLandOnFeet && !rag) quickLand(p, g_ql, g_vx, g_vy, g_vz);
         else if (g_vz < -2.5f) ++(rag ? g_jl.ragdoll : g_jl.notFree);
         if (g_vz < g_jl.fastest) g_jl.fastest = g_vz;
         g_jumpTop = std::max(g_jumpTop, g_jumpPos.z);
@@ -1610,13 +1643,10 @@ void tick(const State& s, uint64_t now) {
     // anything else still can.
     const bool guard = (g_opt.ownHitGuard && now < g_guardUntil) || now < g_extGuardUntil;
     // A super jump with Land On Your Feet: proofs as well as no ragdoll (no-ragdoll alone makes the game play its
-    // hard-fall landing instead), and out of any fall the game started just before touching down.
-    // The game picks its landing from how far you fell, not how fast: anything past about 8 m is the crouch-and-roll
-    // "hard landing" (seen in play: a Sky jump curls up on the ground for a second). So just before the feet touch,
-    // the jump is ended and you're put down standing, still carrying your run.
-    // (1.4.1, Dev-gu: "no animation of me falling and then recovering") The landing is the game's own now: no
-    // ragdoll and no damage, so from high up it plays its falling pose and its hard-landing crouch and stand-up
-    // instead of tumbling. Earlier builds cut that short and set you down standing, which looked like no landing.
+    // hard-fall landing instead). The game picks its landing from how far you fell, not how fast: anything past about
+    // 8 m is the curl-up "hard landing" that keeps you on the ground for a couple of seconds. So about 4 m above the
+    // ground the fall is cut short (quickLand: its tasks cleared, its speed kept) and the game lands it as a short
+    // drop: you come down at full speed and land standing, checked in game from Sky height (1.5.0).
     const bool airFeet = g_airGuard && g_opt.jumpLandOnFeet;
     if (guard || airFeet) {
         proofMe(p, slow);

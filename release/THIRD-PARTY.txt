@@ -45,6 +45,10 @@ Blip natives and names (MIT) - openrage, https://github.com/ragetools/openrage
   game build 1.0.2.1: the blip natives' arguments as the game's scripts pass them, and the blip style, icon and
   modifier names Kerosene hashes. No openrage code is included.
 
+Camera field of view (MIT) - ChuangHoward902/gta6-fov-wheel
+  Player > Camera changes the field of view at the same place in the game's camera code (game build 1.0.2.1)
+  that gta6-fov-wheel found. Riptide's code (src/camfov.cpp) is its own.
+
 MinHook (BSD 2-Clause) - https://github.com/TsudaKageyu/minhook
   Linked into ViceHook.dll. Copyright (C) 2009-2017 Tsuda Kageyu.
 

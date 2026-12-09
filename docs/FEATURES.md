@@ -38,3 +38,7 @@ Riptide 1.1.0 (all checked in game): **Ped spawner live preview** and **Spawn Op
 (main menu: oriented model boxes for peds, vehicles and objects, ped body parts and skeleton, aim inspector), and the
 **Fun** page (meteor shower and strikes, orbital strike, shockwave, launch, black hole, tornado, earthquake, fireworks,
 car and ped rain, Keep Me Safe).
+
+Riptide 1.5.0 (all checked in game): **Hulk Mode** (Player > Hulk Mode: become Kyle's monster and back; kick, grab and
+throw people and cars, stomp, super stomp, Hulk super jump, every power with its own setting and rebindable keys),
+the **Camera** page (third and first person field of view, fisheye), and Super Jump landing standing from any height.

@@ -18,7 +18,9 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 |---|---|
 | **Builder Mode** (Page Up) | Fly a free cam and build: your saved objects, rocks, vehicles and peds as a see-through ghost where you aim, placed with a click (Choose an Object lists them all). Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
-| **Superhuman** | Strength (throw people and cars), Super Jump (High / Higher / Sky, no ragdoll, the game's own landing), invincibility, fast run, all with fine settings. |
+| **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
+| **Superhuman** | Strength (throw people and cars), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
+| **Camera** | Third person and first person field of view (40-250%), and a fisheye lens with round edges. |
 | **Player** | God mode, Keep Perfect Stats (health, every vital, stamina, clean), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |
@@ -95,6 +97,7 @@ other mod uses it).
 | Free Cam (darner) | F10 |
 | No Clip | F11 |
 | First Person | F5 |
+| Hulk Mode: kick, grab / throw, stomp | Y, H, N (controller: R3, d-pad right, d-pad down) |
 | Ghost Observer | F6 |
 | Clean recording (hide everything Riptide draws) | F12 |
 
@@ -132,6 +135,8 @@ in [CHANGELOG.md](CHANGELOG.md).
 
 - **Kerosene** by ACDevkit (MIT): the base Riptide is forked from. Its licence is kept in `LICENSE` and its README
   in `README-Kerosene.md`.
+- **gta6-fov-wheel** by ChuangHoward902 (MIT): the Camera page changes the field of view at the same place in the
+  game's camera code that it found.
 - **ViceHook** (MIT), the script hook Riptide runs on, and the other projects listed in
   [release/THIRD-PARTY.txt](release/THIRD-PARTY.txt).
 - Location positions: GTA VI Landmarks Data by GTADB.ORG and contributors (CC BY 4.0).

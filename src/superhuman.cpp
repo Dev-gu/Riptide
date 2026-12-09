@@ -62,7 +62,7 @@ const Flag kFlags[] = {
      "Nothing hurts you from take-off to landing."},
     {"soft_landing", "Super Jump: Slow Fall", &features::Options::softLanding, kBody, "Floats you down slowly and eases you onto the ground. Off: you fall at normal speed and land with the game's own landing."},
     {"jump_on_feet", "Super Jump: Land On Your Feet", &features::Options::jumpLandOnFeet, kBody,
-     "No tumbling and no damage from take-off to landing, even from Sky: you fall upright and the game plays its own landing and get-up."},
+     "No tumbling and no damage from take-off to landing, even from Sky: you fall upright at full speed and land standing, ready to run (no curl-up on the ground)."},
     {"infinite_stamina", "Fast Running: Endless Stamina", &features::Options::infiniteStamina, kBody, "Sprint forever while Fast Running is on."},
 };
 struct Num {

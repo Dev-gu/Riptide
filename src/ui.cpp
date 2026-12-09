@@ -880,7 +880,7 @@ int logoTex() {
         const float pw = be32(16), ph = be32(20);  // PNG IHDR
         if (pw > 0.f && ph > 0.f) g_logoAspect = pw / ph;
         else g_logo = -1;
-        util::log(g_logo >= 0 ? "%s loaded" : "Riptide\%s not found: drawing the wordmark", file);
+        util::log(g_logo >= 0 ? "%s loaded" : "Riptide\\%s not found: drawing the wordmark", file);
     }
     return g_logo;
 }

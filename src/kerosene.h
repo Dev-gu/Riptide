@@ -199,6 +199,30 @@ bool position(Vector3* out);  // camera position while active
 void builderInput(bool on);   // Builder Mode is flying it: arrows, Q/E and Z/X are Builder's keys
 void recoverAfterReload();
 }  // namespace freecam
+// Fun's helpers that Hulk Mode uses (fun.cpp).
+namespace fun {
+void dustRing(Vector3 at, bool bang, float shake);  // a shockwave's dust rings racing out from `at`
+bool fairTarget(const Entity& e);                   // not you, your ride, your guards or the spawner's preview
+}  // namespace fun
+// Hulk Mode: become Kyle's monster and kick, grab, throw, stomp and super jump (hulk.cpp).
+namespace hulk {
+int buildMenu();
+void tick(double now);
+void draw();
+bool active();      // you're the Hulk right now (or Powers For Any Character is on)
+void reset();       // Unload / Turn Everything Off: drop what you hold, powers off (you stay who you are)
+void labState();    // lab: Hulk Mode's state
+void labAct(const std::string& action);  // lab: kick, grab, stomp, become, normal
+void labHold(const Entity& e);           // lab: grab this car or person
+}  // namespace hulk
+// Camera: field of view for third and first person, and a fisheye lens (camfov.cpp).
+namespace camfov {
+int buildMenu();
+void tick(double now);
+void draw();
+void shutdown();    // DLL unload: the game's code back as it was (no natives)
+void labState();
+}  // namespace camfov
 // Builder Mode: a free cam placer for objects, vehicles and peds; pick up and move what's there (builder.cpp).
 namespace builder {
 int buildMenu();
@@ -206,6 +230,8 @@ void tick(double now, float dt);
 void draw();
 bool active();
 void setActive(bool on);
+std::string keyText(int vk);  // a key, mouse or controller button's name ("K", "Middle Click", "R3")
+bool keyHeld(int vk);         // that key, mouse or controller button is down (mouse buttons only with the game in front)
 void reset();       // Unload / Turn Everything Off: out of Builder Mode, its ghost gone
 void labState();    // lab: what Builder holds
 void labAct(const std::string& action);  // lab: press a Builder control by its ini name (place, mode, next...)

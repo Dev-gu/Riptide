@@ -147,6 +147,7 @@ int buildMenu() {
             vehicles::reset();
             builder::reset();
             fun::reset();
+            hulk::reset();
             objects::reset();
             npc::reset();
             util::notify("All Riptide effects off");
@@ -172,6 +173,7 @@ int buildMenu() {
             vehicles::reset();
             builder::reset();
             fun::reset();
+            hulk::reset();
             objects::reset();
             npc::reset();
             superhuman::reset(false);  // off now; your saved Superhuman settings come back next time
