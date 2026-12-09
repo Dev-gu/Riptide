@@ -20,7 +20,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
 | **Superhuman** | Strength (throw people and cars), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
-| **Camera** | Third person and first person field of view (40-250%), and a fisheye lens with round edges. |
+| **Camera** | Third person and first person field of view (40-250%), changed separately. |
 | **Player** | God mode, Keep Perfect Stats (health, every vital, stamina, clean), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |

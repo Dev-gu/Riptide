@@ -1,4 +1,4 @@
-// Riptide - Camera: a wider (or narrower) field of view for third person and first person, and a fisheye lens.
+// Riptide - Camera: a wider (or narrower) field of view for third person and first person.
 //
 // How (game build 1.0.2.1 only; the same place ChuangHoward902's gta6-fov-wheel (MIT) changes it):
 //   Every camera frame the game builds is copied by one function, which stores the frame's field of view (degrees,
@@ -7,10 +7,8 @@
 //   a stub of its own (a page near the game, never freed): when the frame being written is the drawn one, the stub
 //   multiplies the value by Riptide's number and caps it at 150 degrees; any other frame is stored as it was.
 //   The menu sets the number every frame (third or first person, eased so a change never jumps).
-// The fisheye lens is the widest view plus round dark lens edges drawn over the picture: the overlay can't bend the
-// game's picture (it is a separate window that only draws), so the curve of a real fisheye isn't possible.
 // What keeps it from hurting anything:
-//   - nothing changes until a row is moved off 100% (or Fisheye is on);
+//   - nothing changes until a row is moved off 100%;
 //   - the build stamp, image size, the store's 5 bytes and the getter's bytes are checked first; anything else
 //     (another FOV mod there, another build) leaves the game alone and says why;
 //   - the 5 bytes are swapped in one 16-byte atomic write, and put back the same way on Off, Unload and reload.
@@ -27,9 +25,6 @@ constexpr uint64_t kGetterRva = 0x053D3CD0;  // vmovss xmm0, [rip+disp]; ret: th
 const uint8_t kStore[5] = {0xC5, 0xFA, 0x11, 0x41, 0x50};
 
 int g_third = 100, g_first = 100;   // %
-bool g_fisheye = false;
-int g_fishStrength = 6;             // 1-10
-bool g_lensEdge = true;
 bool g_keepAim = true;              // aiming keeps the game's own zoom
 float g_cur = 1.f;                  // the number in force now (eased)
 
@@ -198,20 +193,15 @@ bool firstPerson() {
     return CAM::IS_FIRST_PERSON_CAMERA_ACTIVE(FALSE, FALSE, FALSE) != FALSE;
 }
 
-float fishMul() { return 1.55f + 0.1f * float(std::clamp(g_fishStrength, 1, 10)); }  // 1.65x .. 2.55x
 float target() {
     if (g_keepAim && PLAYER::IS_PLAYER_FREE_AIMING(game::player())) return 1.f;
-    if (g_fisheye) return fishMul();
     return float(firstPerson() ? g_first : g_third) / 100.f;
 }
-bool wanted() { return g_fisheye || g_third != 100 || g_first != 100; }
+bool wanted() { return g_third != 100 || g_first != 100; }
 
 const persist::Reg kPrefs([] {
     persist::addInt("cam_fov_third", &g_third, 40, 250);
     persist::addInt("cam_fov_first", &g_first, 40, 250);
-    persist::addBool("cam_fisheye", &g_fisheye);
-    persist::addInt("cam_fisheye_strength", &g_fishStrength, 1, 10);
-    persist::addBool("cam_lens_edge", &g_lensEdge);
     persist::addBool("cam_keep_aim_zoom", &g_keepAim);
 });
 }  // namespace
@@ -239,38 +229,15 @@ void tick(double) {
     g_lastFov = CAM::GET_FINAL_RENDERED_CAM_FOV();
 }
 
-// The fisheye's lens edges: a dark round frame, darker towards the corners, drawn as horizontal bars outside a
-// circle (three rings, each more see-through). Sizes are in units of the window's height (0.5: half of it).
-void draw() {
-    if (!g_fisheye || !g_lensEdge || !g_patched || ui::hidden() || ui::isOpen()) return;
-    const float aspect = std::max(0.5f, ui::winAspect());
-    const int rows = 180;  // thin strips: 64 showed steps along the edge at 1080p
-    const float outer = 0.98f - 0.03f * float(std::clamp(g_fishStrength, 1, 10));  // strength 6: 0.80
-    // a dark rim that fades in over a few rings, so the lens edge is soft
-    constexpr int kRings = 6;
-    const float ringR[kRings] = {outer, outer - 0.02f, outer - 0.04f, outer - 0.065f, outer - 0.09f, outer - 0.12f};
-    const uint32_t ringA[kRings] = {0xF0, 0x70, 0x48, 0x30, 0x1C, 0x10};
-    for (int ring = 0; ring < kRings; ++ring) {
-        const float rr = ringR[ring];
-        for (int i = 0; i < rows; ++i) {
-            const float y0 = float(i) / rows, y1 = float(i + 1) / rows;
-            const float cy = (y0 + y1) * 0.5f - 0.5f;
-            const float half = std::fabs(cy) < rr ? std::sqrt(rr * rr - cy * cy) : 0.f;
-            const float halfW = half / aspect;  // in units of the window's width
-            const float left = 0.5f - halfW, right = 0.5f + halfW;
-            if (left > 0.f) ui::rect(0.f, y0, left, y1 - y0, ringA[ring]);
-            if (right < 1.f) ui::rect(right, y0, 1.f - right, y1 - y0, ringA[ring]);
-        }
-    }
-}
+void draw() {}  // nothing drawn on screen: only the view changes
 
 void shutdown() {
     unpatch();
 }
 
 void labState() {
-    util::log("lab: camfov: state %d (%s) patched %d mul %.3f target %.3f first %d fov %.2f third %d%% first %d%% fisheye %d",
-              g_state, g_why.c_str(), g_patched, g_cur, target(), firstPerson(), CAM::GET_FINAL_RENDERED_CAM_FOV(), g_third, g_first, g_fisheye);
+    util::log("lab: camfov: state %d (%s) patched %d mul %.3f target %.3f first %d fov %.2f third %d%% first %d%%",
+              g_state, g_why.c_str(), g_patched, g_cur, target(), firstPerson(), CAM::GET_FINAL_RENDERED_CAM_FOV(), g_third, g_first);
 }
 
 int buildMenu() {
@@ -280,13 +247,9 @@ int buildMenu() {
               "How much of the world you see in third person. 100% is the game's own; higher is wider, lower zooms in.")
         .integer("First Person FOV", &g_first, 40, 250, 5, "%d%%",
                  "How much you see in first person (Player > First Person). 100% is the game's own.")
-        .toggle("Fisheye", &g_fisheye, "An ultra-wide lens with round dark edges, like an action camera. Overrides the two rows above while on.")
-        .integer("Fisheye Strength", &g_fishStrength, 1, 10, 1, "%d", "How wide the fisheye lens is.")
-        .toggle("Fisheye Lens Edges", &g_lensEdge, "The round dark edges of the fisheye (drawn on Riptide's overlay, so they don't show in OBS Game Capture).")
         .toggle("Keep Aim Zoom", &g_keepAim, "Aiming goes back to the game's own zoom, so guns aim the way they always do.")
         .action("Reset Camera", "Back to the game's own view.", [] {
             g_third = g_first = 100;
-            g_fisheye = false;
             ui::refresh();
             util::notify("Camera back to the game's own view");
         })

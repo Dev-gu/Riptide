@@ -41,4 +41,6 @@ car and ped rain, Keep Me Safe).
 
 Riptide 1.5.0 (all checked in game): **Hulk Mode** (Player > Hulk Mode: become Kyle's monster and back; kick, grab and
 throw people and cars, stomp, super stomp, Hulk super jump, every power with its own setting and rebindable keys),
-the **Camera** page (third and first person field of view, fisheye), and Super Jump landing standing from any height.
+the **Camera** page (third and first person field of view), and Super Jump landing standing from any height.
+
+Riptide 1.5.1: the fisheye was taken off the Camera page; it keeps the two field of view settings.

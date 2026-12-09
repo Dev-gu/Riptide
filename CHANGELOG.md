@@ -1,5 +1,10 @@
 # Riptide changelog
 
+## 1.5.1 (2026-12-09)
+
+- **Fisheye removed** from Player > Camera. The page keeps Third Person FOV and First Person FOV (40% to 250%),
+  Keep Aim Zoom and Reset Camera. Tested in game: 140% third person still widens the view.
+
 ## 1.5.0 (2026-12-09)
 
 Every item below was run in the game (LARP) before this build was handed over.
