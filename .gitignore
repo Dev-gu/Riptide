@@ -46,3 +46,11 @@ research/*/*
 tools/re/wardrobe/
 research/vicerpf-src/
 tests/sim/native_db.inc
+
+# ---- Riptide: personal working notes and the local play-test kit (paths on one PC) ----------
+PLAN.md
+PROGRESS.md
+tools/playtest/
+tools/banner_preview.png
+tools/pricedown_preview.png
+/riptide-*.png

@@ -4,6 +4,8 @@
 // completes: tried in game 2026-12-01). Model keys are 64-bit, built from model names
 // (util::modelKey), and the list only shows models the game accepts (models::validateSome).
 #include "kerosene.h"
+#include "persist.h"
+#include "place.h"
 
 namespace vehicles {
 namespace {
@@ -13,6 +15,21 @@ Vehicle g_last;
 int g_catMenu = -1, g_searchMenu = -1;
 int g_cat = 0;
 std::string g_lastName;
+bool g_keepYours = true;   // spawned cars are yours: kept from despawning, unlocked, not stolen, no hotwiring
+bool g_noAlarm = true;     // the alarm of a car you get into is switched off
+
+// ---- live preview ----
+bool g_preview = true;
+Vehicle g_prev;
+uint64_t g_prevKey = 0, g_want = 0, g_prevFailed = 0;
+double g_wantSince = 0, g_groundAt = 0;
+bool g_prevJob = false, g_groundOk = false;
+float g_groundZ = 0.f, g_viewHdg = 0.f;
+std::string g_wantName;
+place::Adjust g_adj;       // moved, turned, flipped from where it would go
+int g_placeMenu = -1;
+Vector3 g_prevAt{};        // where the preview stands (its centre), for the spawn
+float g_prevHdg = 0.f;
 
 // ---- options state ----
 bool g_god = false, g_autoRepair = false;
@@ -21,7 +38,6 @@ int g_topSpeed = 0;    // percent added (MODIFY_VEHICLE_TOP_SPEED)
 double g_nextSlow = 0;
 const float kPower[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 10.0f, 25.0f, 50.0f};
 const char* const kPowerNames[] = {"x1 (stock)", "x1.5", "x2", "x3", "x5", "x10", "x25", "x50"};
-int g_rgb[6] = {255, 62, 165, 46, 230, 255};  // primary R G B, secondary R G B (kept for when a setter exists)
 
 bool shown(const models::Model& m) { return m.state >= 0 || g_showRejected; }
 
@@ -31,8 +47,53 @@ std::string modelDesc(const models::Model& m) {
                      (unsigned long long)m.key, st);
 }
 
+// A car you made is yours: it doesn't despawn when you drive off, opens without breaking in, isn't stolen (no
+// wanted level for driving it) and starts without hotwiring.
+void makeYours(const Vehicle& v) {
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
+    VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER(v, TRUE);
+    VEHICLE::SET_VEHICLE_IS_STOLEN(v, FALSE);
+    VEHICLE::SET_VEHICLE_DOORS_LOCKED(v, 1);
+    VEHICLE::SET_VEHICLE_ALARM(v, FALSE);
+}
+
+bool previewFor(uint64_t key) { return game::exists(g_prev) && g_prevKey == key; }
+constexpr const char* kPrevVar = "RIPTIDE_VEH_PREVIEW";
+void dropPreview() {
+    if (game::exists(g_prev)) game::deleteEntity(g_prev);
+    g_prev = Vehicle{};
+    g_prevKey = 0;
+    place::notePreview(kPrevVar, g_prev, 0);
+}
+
+// The preview, made real where it stands.
+void promote(const std::string& label) {
+    Vehicle v = g_prev;
+    const uint64_t key = g_prevKey;
+    g_prev = Vehicle{};
+    g_prevKey = 0;
+    place::notePreview(kPrevVar, g_prev, 0);
+    g_want = 0;  // no new preview of the same one on top of it
+    g_prevFailed = key;
+    ENTITY::RESET_ENTITY_ALPHA(v);
+    ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
+    ENTITY::SET_ENTITY_COLLISION(v, TRUE, TRUE, FALSE);
+    ENTITY::FREEZE_ENTITY_POSITION(v, FALSE);
+    if (!g_adj.any()) VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(v, FALSE, 0, FALSE);
+    VEHICLE::SET_VEHICLE_ENGINE_ON(v, TRUE, TRUE, FALSE);
+    if (g_keepYours) makeYours(v);
+    Vehicle old = g_last;
+    if (g_spawnInside) PED::SET_PED_INTO_VEHICLE(game::me(), v, -1);
+    if (g_despawnPrev && game::exists(old) && old != v && game::vehicle() != old) game::deleteEntity(old);
+    g_last = v;
+    g_lastName = label;
+    util::log("vehicles: %s spawned where its preview stood", label.c_str());
+    util::notify("Spawned %s", label.c_str());
+}
+
 // label: what to show (the typed text for typed spawns, the pretty name for list entries).
 void spawn(uint64_t key, const std::string& label) {
+    if (previewFor(key)) return promote(label);
     jobs::post(("Spawning " + label).c_str(), [key, label] {
         Ped p = game::me();
         if (!p.valid()) return;
@@ -65,6 +126,7 @@ void spawn(uint64_t key, const std::string& label) {
             util::notify("Couldn't spawn %s (ViceHook.log has the reason)", label.c_str());
             return;
         }
+        if (g_keepYours) makeYours(v);
         if (inside) PED::SET_PED_INTO_VEHICLE(game::me(), v, -1);
         if (g_despawnPrev && game::exists(old) && old != v) {
             // Never pull a car out from under the player: only when they're not in it any more.
@@ -109,7 +171,7 @@ void addModelItems(ui::Menu& menu, const std::vector<int>& idx, const std::strin
         seen.push_back(m.key);
         uint64_t key = m.key;
         std::string pretty = models::prettyName(m.name);
-        menu.action(pretty, modelDesc(m), [key, pretty] { spawn(key, pretty); });
+        menu.action(pretty, modelDesc(m), [key, pretty] { spawn(key, pretty); }).tag(key);
         if (m.state < 0) menu.na();
     }
 }
@@ -141,6 +203,171 @@ Vehicle needVehicle() {
     if (!v.valid()) util::notify("Get in a vehicle first");
     return v;
 }
+
+// ---- live preview: the highlighted vehicle stands see-through in front of you ----------------------------
+bool onSpawnList() {
+    if (!g_preview || !ui::isOpen() || game::vehicle().valid()) return false;  // not while you're driving
+    const int cur = ui::currentMenu();
+    return cur == g_catMenu || cur == g_searchMenu;
+}
+
+float lengthOf(uint64_t key, float* bottom) {
+    engine::Vec3 mn{}, mx{};
+    if (!hitbox::bounds(key, &mn, &mx)) { *bottom = -0.5f; return 5.f; }
+    *bottom = mn.z;
+    return std::max(mx.y - mn.y, mx.x - mn.x);
+}
+
+// Its ground point: out along where you look, far enough that a bus or a plane clears you; it faces across your
+// view so you see it side on (Turn changes that).
+Vector3 spot(uint64_t key, double now, float* hdg) {
+    const Entity me = game::me();
+    const Vector3 at = game::coords(me);
+    const Vector3 fwd = game::rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2));
+    float fx = fwd.x, fy = fwd.y;
+    const float l = std::sqrt(fx * fx + fy * fy);
+    if (l < 0.05f) { const float h = game::heading(me); fx = -std::sin(h); fy = std::cos(h); }
+    else fx /= l, fy /= l;
+    g_viewHdg = std::atan2(-fx, fy);
+    float bottom = 0;
+    const float d = std::max(6.f, lengthOf(key, &bottom) * 0.5f + 3.5f);
+    Vector3 p = game::vec(at.x + fx * d, at.y + fy * d, at.z);
+    if (now >= g_groundAt) {
+        g_groundAt = now + 0.2;
+        float z = 0;
+        g_groundOk = game::groundZ(game::vec(p.x, p.y, at.z + 4.f), &z) && std::fabs(z - at.z) < 10.f;
+        if (g_groundOk) g_groundZ = z;
+    }
+    p.z = g_groundOk ? g_groundZ : at.z - 1.0f;
+    *hdg = g_viewHdg + 1.5707963f;  // side on
+    return p;
+}
+
+// Where its centre goes and which way it faces, with the hand adjustments.
+Vector3 posed(uint64_t key, double now, float* hdg) {
+    float base = 0, bottom = 0;
+    Vector3 g = spot(key, now, &base);
+    lengthOf(key, &bottom);
+    g = place::moved(g, g_viewHdg, g_adj);
+    if (g_adj.right != 0.f || g_adj.fwd != 0.f) {  // moved: the ground at the new spot
+        float gz = 0;
+        if (game::groundZ(game::vec(g.x, g.y, g.z + 3.f), &gz) && std::fabs(gz - (g.z - g_adj.up)) < 6.f) g.z = gz + g_adj.up;
+    }
+    // Upside down, its roof is what rests on the ground.
+    engine::Vec3 mn{}, mx{};
+    const bool flipped = std::abs(g_adj.roll) > 90;
+    if (hitbox::bounds(key, &mn, &mx)) g.z += flipped ? mx.z + 0.05f : -mn.z + 0.05f;
+    else g.z += 0.6f;
+    *hdg = base;
+    return g;
+}
+
+void makePreview(uint64_t key) {
+    g_prevJob = true;
+    jobs::post("Vehicle preview", [key] {
+        struct Done { ~Done() { g_prevJob = false; } } done;
+        if (g_want != key) return;
+        if (!game::loadModel(key, 5000) || !game::modelIsVehicle(key)) {
+            game::releaseModel(key);
+            g_prevFailed = key;
+            return;
+        }
+        if (g_want != key || !game::exists(game::me())) { game::releaseModel(key); return; }
+        float hdg = 0;
+        const Vector3 at = posed(key, util::now(), &hdg);
+        Vehicle v;
+        const bool ok = game::createVehicle(key, game::vec(at.x, at.y, at.z + 0.3f), hdg, &v);
+        game::releaseModel(key);
+        if (!ok || !game::exists(v)) { g_prevFailed = key; return; }
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
+        ENTITY::FREEZE_ENTITY_POSITION(v, TRUE);
+        ENTITY::SET_ENTITY_COLLISION(v, FALSE, FALSE, FALSE);
+        ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
+        ENTITY::SET_ENTITY_ALPHA(v, 175, FALSE);
+        VEHICLE::SET_VEHICLE_DOORS_LOCKED(v, 2);
+        VEHICLE::SET_VEHICLE_ENGINE_ON(v, FALSE, TRUE, TRUE);
+        if (g_want != key || game::exists(g_prev)) {
+            game::deleteEntity(v);
+            return;
+        }
+        g_prev = v;
+        g_prevKey = key;
+        place::notePreview(kPrevVar, g_prev, key);
+    });
+}
+
+void tickPreview(double now) {
+    static bool recovered = false;
+    if (!recovered) { recovered = true; place::recoverPreview(kPrevVar); }
+    uint64_t want = 0;
+    const ui::Item* it = onSpawnList() ? ui::currentItem() : nullptr;
+    if (it && it->tag) want = it->tag;
+    static uint64_t picked = 0;  // the last one highlighted in a list: what Position, Turn & Flip places
+    static std::string pickedName;
+    if (it && it->tag) picked = it->tag, pickedName = it->label;
+    if (g_preview && ui::isOpen() && ui::currentMenu() == g_placeMenu) {  // adjusting it
+        want = picked, it = nullptr;
+        if (want != g_want) g_wantName = pickedName;
+    }
+    if (want != g_want) {
+        g_want = want;
+        g_wantSince = now;
+        if (it) g_wantName = it->label;
+        if (want != g_prevFailed) g_prevFailed = 0;
+    }
+    if (game::exists(g_prev) && g_prevKey != g_want) dropPreview();
+    if (!game::exists(g_prev)) g_prev = Vehicle{};
+    if (g_want && !g_prev.valid() && !g_prevJob && g_want != g_prevFailed && now - g_wantSince > 0.25 && !jobs::busy())
+        makePreview(g_want);
+    if (!game::exists(g_prev)) return;
+    float hdg = 0;
+    g_prevAt = posed(g_prevKey, now, &hdg);
+    g_prevHdg = hdg;
+    place::pose(g_prev, g_prevAt, hdg, g_adj);
+}
+}  // namespace
+
+bool isPreview(const Entity& e) { return game::exists(g_prev) && e == g_prev; }
+bool isPreviewHandle(const engine::Handle& h) { return isPreview(toEntity(h)); }
+void claim(const Vehicle& v) { if (game::exists(v)) makeYours(v); }
+
+void reset() {
+    g_want = 0;
+    dropPreview();
+}
+
+void draw() {
+    if (ui::hidden() || !game::exists(g_prev)) return;
+    hitbox::drawEntity(toHandle(g_prev), 0x3EE0F0FF, 0, 2.f);
+    engine::Vec3 mn{}, mx{};
+    const bool sized = hitbox::bounds(g_prevKey, &mn, &mx);
+    const Vector3 top = game::vec(g_prevAt.x, g_prevAt.y, g_prevAt.z + (sized ? std::max(mx.z, -mn.z) + 0.4f : 1.8f));
+    float x, y;
+    if (!hitbox::projectPoint(engine::Vec3{top.x, top.y, top.z}, &x, &y)) return;
+    std::string sub = sized ? util::fmt("%.1f m long  |  select to spawn%s", mx.y - mn.y, g_spawnInside ? " and get in" : "")
+                            : std::string("select to spawn");
+    const std::string adj = place::describe(g_adj);
+    if (!adj.empty()) sub += "  |  " + adj;
+    ui::text(g_wantName, x + ui::PX(1), y + ui::PY(1), 0.016f, 0x000000C0, 1);
+    ui::text(g_wantName, x, y, 0.016f, 0xFFFFFFFF, 1);
+    ui::text(sub, x + ui::PX(1), y + ui::PY(19), 0.0115f, 0x000000C0, 1);
+    ui::text(sub, x, y + ui::PY(18), 0.0115f, 0x9FE8F0FF, 1);
+}
+
+namespace {
+// The alarm of a car you're in or getting into is switched off as soon as it sounds.
+void tickAlarm(double now) {
+    static double next = 0;
+    if (!g_noAlarm || now < next) return;
+    next = now + 0.25;
+    const engine::Handle h = engine::ped::vehicleUsing(toHandle(game::me()));
+    const Entity v = toEntity(h);
+    if (!game::exists(v)) return;
+    if (VEHICLE::IS_VEHICLE_ALARM_ACTIVATED(v)) {
+        VEHICLE::SET_VEHICLE_ALARM(v, FALSE);
+        util::log("vehicles: alarm switched off");
+    }
+}
 }  // namespace
 
 int buildSpawner() {
@@ -165,8 +392,19 @@ int buildSpawner() {
         addModelItems(m, all, m.filter);
     };
 
+    g_placeMenu = ui::create("Position, Turn & Flip", "vehicle_place");
+    ui::get(g_placeMenu).rebuild = [](ui::Menu& m) {
+        m.info("Placing", "The last vehicle you highlighted stays up while you adjust it here: go back to the list and select it "
+               "to spawn it there.", [] { return g_wantName.empty() ? std::string("highlight one in a list first") : g_wantName; });
+        place::addRows(m, &g_adj, place::kMove | place::kTurn | place::kFlip, "vehicle");
+    };
+
     ui::get(id).rebuild = [](ui::Menu& m) {
-        m.toggle("Spawn Inside", &g_spawnInside, "Seat you in the driver's seat as soon as it spawns. Off: it appears 6 m in front of you.")
+        m.toggle("Live Preview", &g_preview, "The highlighted vehicle stands see-through in front of you, side on, with its box, "
+                 "before you spawn it. Selecting the row makes it real right there.", [] { if (!g_preview) reset(); })
+            .link("Position, Turn & Flip", g_placeMenu, "Move where it goes left, right, nearer, further or up, turn it, or flip "
+                  "it over. The preview shows it.")
+            .toggle("Spawn Inside", &g_spawnInside, "Seat you in the driver's seat as soon as it spawns.")
             .toggle("Despawn Previous", &g_despawnPrev, "Delete the last vehicle you spawned when you spawn the next one (never while you're sitting in it).")
             .action("Delete Last Spawned", "Remove the last vehicle you spawned.", [] {
                 if (!game::exists(g_last)) return util::notify("Nothing to delete");
@@ -221,6 +459,10 @@ int buildOptions() {
             if (v.valid()) for (int t = 0; t < 8; ++t) VEHICLE::SET_VEHICLE_TYRE_FIXED(v, t);
         })
         .toggle("Auto Repair", &g_autoRepair, "Keep the vehicle you're in fully repaired.")
+        .toggle("Spawned Cars Stay Yours", &g_keepYours, "Cars you spawn don't despawn when you leave them, open without "
+                "breaking a window, aren't counted as stolen and start without hotwiring.")
+        .toggle("Auto Remove Car Alarms", &g_noAlarm, "A car's alarm is switched off the moment it goes off while you're getting "
+                "in or driving it.")
         .toggle("Indestructible", &g_god, "Your vehicle can't be damaged and its tyres can't burst.", [] {
             Vehicle v = game::vehicle();
             if (!g_god && v.valid()) {
@@ -268,27 +510,13 @@ int buildOptions() {
             if (!v.valid()) return;
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(game::me(), FALSE, FALSE);
             util::notify(game::deleteEntity(v) ? "Vehicle deleted" : "Couldn't delete the vehicle");
-        })
-        // ---- Paint and parts: N/A. They go through the mod shop's own script (item database), see the Apply Custom Paint text. ----
-        .integer("Primary Red", &g_rgb[0], 0, 255, 5, "%d", "Custom primary colour (red).").na()
-        .integer("Primary Green", &g_rgb[1], 0, 255, 5, "%d", "Custom primary colour (green).").na()
-        .integer("Primary Blue", &g_rgb[2], 0, 255, 5, "%d", "Custom primary colour (blue).").na()
-        .integer("Secondary Red", &g_rgb[3], 0, 255, 5, "%d", "Custom secondary colour (red).").na()
-        .integer("Secondary Green", &g_rgb[4], 0, 255, 5, "%d", "Custom secondary colour (green).").na()
-        .integer("Secondary Blue", &g_rgb[5], 0, 255, 5, "%d", "Custom secondary colour (blue).").na()
-        .action("Apply Custom Paint",
-                "Not possible yet: GTA VI 1.0.2.1 has no GTA V-style colour setter. Paint and parts are item-database items "
-                "that the mod shop's own script fits, and the game ignores the calls from a plugin outside the shop.",
-                {}).na()
-        .action("Upgrade Parts (Engine, Brakes, Gearbox)",
-                "Not possible yet: parts are fitted by the mod shop's own script, and the fit / remove calls do nothing "
-                "outside it (checked in 1.0.2.1). Engine Power and Top Speed Boost above are the performance options "
-                "that work.",
-                {}).na();
+        });
     return id;
 }
 
 void tick(double now) {
+    tickPreview(now);
+    tickAlarm(now);
     Vehicle v = game::vehicle();
     if (!v.valid()) return;
     if (g_power > 0) VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE(v, kPower[g_power]);
@@ -306,5 +534,18 @@ void tick(double now) {
         s_topApplied = v;
     }
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addBool("vehicle_spawn_inside", &g_spawnInside);
+    persist::addBool("vehicle_despawn_previous", &g_despawnPrev);
+    persist::addBool("vehicle_auto_repair", &g_autoRepair);
+    persist::addBool("vehicle_preview", &g_preview);
+    persist::addBool("vehicle_keep_yours", &g_keepYours);
+    persist::addBool("vehicle_no_alarm", &g_noAlarm);
+    persist::addBool("vehicle_indestructible", &g_god);
+    persist::addInt("vehicle_engine_power", &g_power, 0, int(sizeof(kPower) / sizeof(kPower[0])) - 1);
+    persist::addInt("vehicle_top_speed_boost", &g_topSpeed, 0, 100);
+});
 
 }  // namespace vehicles

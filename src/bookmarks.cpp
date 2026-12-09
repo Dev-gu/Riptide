@@ -1,5 +1,6 @@
 // Kerosene - coordinate bookmarks: named X, Y, Z spots saved to Kerosene\bookmarks.txt.
 #include "kerosene.h"
+#include "persist.h"
 
 namespace bookmarks {
 namespace {
@@ -16,7 +17,7 @@ constexpr size_t kUndoDepth = 10;
 std::wstring path() { return util::dataDir() + L"bookmarks.txt"; }
 
 void save() {
-    std::string out = "# Kerosene bookmarks: name|x|y|z|heading (radians). Edit freely while the game is closed.\n";
+    std::string out = "# Riptide bookmarks: name|x|y|z|heading (radians). Edit freely while the game is closed.\n";
     for (const Mark& m : g_marks)
         out += util::fmt("%s|%.3f|%.3f|%.3f|%.4f\n", m.name.c_str(), m.pos.x, m.pos.y, m.pos.z, m.heading);
     if (!util::writeFile(path(), out)) util::notify("Couldn't save bookmarks.txt");
@@ -28,19 +29,61 @@ std::string clean(std::string s) {
     return s.empty() ? util::fmt("Spot %zu", g_marks.size() + 1) : s;
 }
 
+// Exactly to p (typed coordinates, a bookmark): held there, frozen, while the collision around it streams in, so you
+// stay on the floor you asked for instead of dropping through or being pushed up onto the roof.
 void teleportTo(Vector3 p, float heading, bool haveHeading) {
     Vector3 cam;
     if (freecam::position(&cam) && freecam::active()) {
         util::notify("Freecam is on: use Move Player to Camera, or turn it off first");
         return;
     }
-    Entity e = game::mover();
     rememberSpot();
-    STREAMING::REQUEST_COLLISION_AT_COORD(p);
-    game::teleport(e, p);
-    if (haveHeading) ENTITY::SET_ENTITY_HEADING(e, heading);
+    jobs::post("Teleporting", [p, heading, haveHeading] {
+        Entity e = game::mover();
+        ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
+        STREAMING::SET_FOCUS_POS_AND_VEL(p, game::vec(0, 0, 0));
+        for (int t = 0; t < 6000; t += 50) {
+            STREAMING::REQUEST_COLLISION_AT_COORD(p);
+            game::teleport(e, p);
+            if (haveHeading) ENTITY::SET_ENTITY_HEADING(e, heading);
+            if (t >= 200 && ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(e)) break;
+            WAIT(50);
+        }
+        STREAMING::CLEAR_FOCUS();
+        ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
+    });
 }
 
+void teleportToLookImpl();
+// ---- Teleport to Where You Look ---------------------------------------------------------------------
+bool g_lookOn = true;
+
+// Where the middle of the screen points at, up to 1.5 km out: a floor or a roof is stood on; a wall puts you at its
+// foot on your side (the floor below where you looked, so a window on the 20th floor lands you inside on the 20th,
+// not on the street); a vehicle, on its roof.
+bool lookSpot(Vector3* out) {
+    const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD();
+    const Vector3 d = game::rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2));
+    const Vector3 farEnd = game::vec(c.x + d.x * 1500.f, c.y + d.y * 1500.f, c.z + d.z * 1500.f);
+    Entity hitE;
+    Vector3 at{}, n{};
+    if (!game::rayHit(c, farEnd, 1 | 2 | 16, game::mover(), &hitE, &at, &n)) return false;
+    if (n.z > 0.6f) {  // something to stand on
+        *out = game::vec(at.x, at.y, at.z + 1.0f);
+        return true;
+    }
+    // A wall or a steep slope: step back toward the camera, out of it, then find the floor under that.
+    const float hd = std::sqrt(d.x * d.x + d.y * d.y);
+    const float bx = hd > 0.01f ? d.x / hd : 0.f, by = hd > 0.01f ? d.y / hd : 0.f;
+    const float x = at.x - bx * 0.8f, y = at.y - by * 0.8f;
+    const std::vector<float> floors = game::floorsAt(x, y, at.z + 0.5f);
+    if (floors.empty()) {
+        *out = game::vec(x, y, at.z + 1.0f);
+        return true;
+    }
+    *out = game::vec(x, y, floors.front() + 1.0f);
+    return true;
+}
 // Back to the last spot you teleported from. It's a place you were standing, so it's put back exactly,
 // held there until the ground around it has streamed in (no fall through unloaded collision).
 void undoTeleport() {
@@ -69,18 +112,8 @@ void waypoint() {
     jobs::post("Teleporting to waypoint", [] {
         Vector3 d = MAP::_GET_WAYPOINT_COORDS();
         Entity e = game::mover();
-        for (int t = 0; t < 4000; t += 50) {
-            STREAMING::REQUEST_COLLISION_AT_COORD(game::vec(d.x, d.y, 800.f));
-            float z = 0;
-            if (game::groundZ(d, &z)) {
-                game::teleport(e, game::vec(d.x, d.y, z + 1.0f));
-                return util::notify("Teleported to the waypoint");
-            }
-            game::teleport(e, game::vec(d.x, d.y, 800.f));
-            WAIT(50);
-        }
-        if (d.z > 1.f) game::teleport(e, game::vec(d.x, d.y, d.z + 1.0f));
-        util::notify("The ground didn't load: placed at the waypoint height");
+        game::teleportToGround(e, d.x, d.y, d.z);  // waits for the ground; falls back to the map's height there
+        util::notify("Teleported to the waypoint");
     });
 }
 
@@ -124,7 +157,6 @@ int buildMenu() {
     g_markMenu = ui::create("Bookmark", "bookmark");
 
     ui::get(g_listMenu).rebuild = [](ui::Menu& m) {
-        m.link("Locations", locations::menuId(), "1,400+ named places in Leonida: search, nearest, by region or category.");
         m.action("Save Current Location...", "Name it, and it's saved to bookmarks.txt (vehicle position when driving).", [] {
              ui::textInput("Name this location:", util::fmt("Spot %zu", g_marks.size() + 1), [](const std::string& s) {
                  Entity e = game::mover();
@@ -144,7 +176,16 @@ int buildMenu() {
                     ui::refresh();
                 });
             })
-            .action("Teleport to Waypoint", "Waits for the ground to load before dropping you.", [] { waypoint(); })
+            .action("Teleport to Waypoint", "Waits for the ground to load before dropping you (on the floor nearest the "
+                    "waypoint's height when the map gives one). Hotkey: End unless changed (Menu Settings > Hotkeys).", [] { waypoint(); })
+            .toggle("Teleport to Where You Look", &g_lookOn, "Its hotkey (Home unless changed, Menu Settings > Hotkeys) takes you "
+                    "to whatever the middle of the screen points at: a floor or roof, the foot of a wall on your side, a car's roof.")
+            .action("Teleport to Where You Look Now", "The same as its hotkey.", [] {
+                const bool was = g_lookOn;
+                g_lookOn = true;
+                teleportToLook();
+                g_lookOn = was;
+            })
             .action("Undo Last Teleport", "Go back to where you were before your last teleport (waypoint, bookmark, coordinates, "
                     "Go to Ped, Move Player to Camera, teleport gun). Press again to keep going back, up to 10 jumps.",
                     [] { undoTeleport(); })
@@ -153,7 +194,8 @@ int buildMenu() {
                 const float d = game::dist(game::coords(game::mover()), g_undo.back().pos);
                 return d < 1000.f ? util::fmt("%.0f m back", d) : util::fmt("%.1f km back", d / 1000.f);
             })
-            .action("Go to Coordinates...", "Type X Y Z (spaces or commas).", [] {
+            .action("Go to Coordinates...", "Type X Y Z (spaces or commas). You land exactly there, held until the floor has loaded: "
+                    "an upper floor inside a building stays an upper floor.", [] {
                 ui::textInput("Coordinates X Y Z:", "", [](const std::string& s) {
                     Vector3 p;
                     if (!parseXYZ(s, &p)) return util::notify("Type three numbers, e.g. 120.5 -340 21");
@@ -214,5 +256,20 @@ int buildMenu() {
     };
     return g_listMenu;
 }
+
+void toWaypoint() { waypoint(); }
+
+bool lookTeleportOn() { return g_lookOn; }
+void teleportToLook() {
+    if (!g_lookOn) return;
+    if (freecam::active()) return util::notify("Turn the freecam off first (or use Move Player to Camera)");
+    Vector3 to;
+    if (!lookSpot(&to)) return util::notify("Nothing to teleport to there (too far, or only sky)");
+    const Vector3 from = game::coords(game::mover());
+    teleportTo(to, game::heading(game::mover()), true);
+    util::notify("Teleported %.0f m to where you looked", game::dist(from, to));
+}
+
+const persist::Reg kPrefs([] { persist::addBool("tp_look", &g_lookOn); });
 
 }  // namespace bookmarks

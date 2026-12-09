@@ -105,7 +105,7 @@ static void saveOriginal() {
     ini.load(util::dataDir() + L"state.ini");
     ini.set("original_ped", g_original.valid() ? util::fmt("%016llX:%016llX", (unsigned long long)g_original.a, (unsigned long long)g_original.b) : "");
     ini.set("original_char", g_original.valid() ? util::fmt("%08X", g_originalChar) : "");
-    ini.save(util::dataDir() + L"state.ini", "# Kerosene runtime state (used to recover after a hot reload)\n");
+    ini.save(util::dataDir() + L"state.ini", "# Riptide runtime state (used to recover after a hot reload)\n");
 }
 static void loadOriginal() {
     static bool done = false;
@@ -256,6 +256,19 @@ bool rebuildStoryCharacter(uint32_t hash) {
         if (hp > 0) ENTITY::SET_ENTITY_HEALTH(np, std::max(hp, ENTITY::GET_ENTITY_MAX_HEALTH(np, FALSE)), Entity{}, FALSE, FALSE);
         deleteEntity(temp);
         g_showUntil = util::now() + 2.0;
+        // The respawned character can be put back at its story spot a few frames later (in play this moved Dev-gu away
+        // on a wardrobe change), so hold it where you were for a moment.
+        if (!(seat >= -1 && exists(veh))) {
+            for (int i = 0; i < 30; ++i) {
+                WAIT(50);
+                if (!exists(np) || me() != np) break;
+                const float off = dist(coords(np), pos);
+                if (off > 2.5f) {
+                    util::log("wardrobe rebuild: the new ped was moved %.0f m away: put back", off);
+                    placeLike(np, pos, h, veh, seat);
+                }
+            }
+        }
     } else if (hidden) {
         g_original = np;
         saveOriginal();
@@ -482,6 +495,92 @@ bool groundZ(Vector3 at, float* z) {
     return std::isfinite(*z);
 }
 
+static bool sane(float z) { return std::isfinite(z) && z > -100.f && z < 1500.f; }
+bool rayHit(Vector3 from, Vector3 to, int flags, const Entity& ignore, Entity* hitEnt, Vector3* hitAt, Vector3* normal) {
+    const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, flags, ignore, 7);
+    alignas(16) uint64_t hit[2] = {}, end[2] = {}, nrm[2] = {}, ent[2] = {};
+    const uint32_t st = vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, end, nrm, ent, FALSE);
+    if (st != 2 || !(hit[0] & 0xFF)) return false;
+    if (hitAt) memcpy(hitAt, end, sizeof(Vector3));
+    if (normal) memcpy(normal, nrm, sizeof(Vector3));
+    if (hitEnt) { hitEnt->a = ent[0]; hitEnt->b = ent[1]; }
+    return true;
+}
+
+std::vector<float> floorsAt(float x, float y, float top) {
+    std::vector<float> out;
+    float from = top;
+    int rays = 0;
+    for (int i = 0; i < 120 && from > -60.f; ++i) {
+        Vector3 at{}, n{};
+        ++rays;
+        if (!rayHit(vec(x, y, from), vec(x, y, -80.f), 1 | 16, me(), nullptr, &at, &n)) break;
+        // Something you can stand on faces up; a ledge, a railing or a sloped wall under the ray doesn't count,
+        // but the ray goes on through it all the same. A ray that starts inside a slab hits right where it starts:
+        // skip on down through it.
+        const bool stuck = from - at.z < 0.05f;
+        if (!stuck && n.z > 0.6f && (out.empty() || out.back() - at.z > 1.6f)) out.push_back(at.z);
+        from = at.z - (stuck ? 0.5f : 0.2f);
+    }
+    return out;
+}
+
+// Teleport onto a floor at x, y. The streaming focus goes to the spot, you're held frozen just above the map's own
+// height for that point (GET_APPROX_HEIGHT_FOR_POINT, which needs nothing loaded) for up to 10 s while the
+// collision loads, then you're put on a real floor: the one nearest hintZ when there is a height to go by (a
+// saved spot, typed coordinates, a penthouse's upper floor), else the top one. If it still hasn't loaded, you land
+// on the map's height instead of a guess. (Before 1.4 it always landed on the top surface: Dev-gu, 2026-12-09,
+// "it will teleport me on top of the building because it doesn't go for exact coordinates".)
+bool teleportToGround(Entity e, float x, float y, float hintZ, float* landedZ) {
+    const bool haveHint = sane(hintZ) && hintZ > 1.f;
+    float top = nativeOk(0x12754704D63DB404ull) ? PATHFIND::GET_APPROX_HEIGHT_FOR_POINT(x, y) : NAN;
+    float floor = nativeOk(0xB0D1AE7ACC9AEE5Cull) ? PATHFIND::GET_APPROX_FLOOR_FOR_POINT(x, y) : NAN;
+    if (!sane(top)) top = haveHint ? hintZ : 150.f;
+    if (haveHint) top = std::max(top, hintZ + 2.f);
+    if (!sane(floor) || floor > top) floor = std::min(top, haveHint ? hintZ : 0.f);
+    const float hold = top + 4.f;
+    const Vector3 focus = vec(x, y, haveHint ? hintZ : floor);
+    ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
+    STREAMING::SET_FOCUS_POS_AND_VEL(focus, vec(0, 0, 0));
+    float z = 0;
+    bool found = false;
+    for (int t = 0; t < 10000 && !found; t += 50) {
+        STREAMING::REQUEST_COLLISION_AT_COORD(focus);
+        STREAMING::REQUEST_ADDITIONAL_COLLISION_AT_COORD(vec(x, y, top));
+        teleport(e, vec(x, y, hold));
+        found = t >= 150 && groundZ(vec(x, y, 0), &z) && sane(z);
+        if (!found) WAIT(50);
+    }
+    if (found) {
+        // Give the interior a moment more to load its floors, then pick one.
+        std::vector<float> floors;
+        for (int t = 0; t < 1500; t += 100) {
+            floors = floorsAt(x, y, std::max(top, z) + 30.f);
+            if (!haveHint || std::any_of(floors.begin(), floors.end(), [&](float f) { return std::fabs(f - hintZ) < 2.5f; })) break;
+            STREAMING::REQUEST_COLLISION_AT_COORD(focus);
+            WAIT(100);
+        }
+        if (!floors.empty()) {
+            z = floors.front();
+            if (haveHint) {
+                // The floor at or just below the height asked for (a saved spot is about 1 m above its floor).
+                float best = 1e9f;
+                for (float f : floors) {
+                    const float d = hintZ >= f - 0.6f ? hintZ - f : (f - hintZ) * 3.f;
+                    if (d < best) best = d, z = f;
+                }
+            }
+        }
+    }
+    STREAMING::CLEAR_FOCUS();
+    const float land = found ? z + 1.0f : top + 1.0f;
+    teleport(e, vec(x, y, land));
+    ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
+    if (landedZ) *landedZ = land;
+    if (!found) util::log("teleport: ground at %.0f %.0f still loading after 10 s: placed on the map height %.1f", x, y, top);
+    return found;
+}
+
 Entity aimedEntity() {
     Entity target;
     if (!PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(player(), reinterpret_cast<Any>(&target))) return Entity{};
@@ -495,13 +594,28 @@ void trackAim(double now) {
     if (isPed(e) && e != me() && !ENTITY::IS_ENTITY_DEAD(e) && !bodyguards::isBodyguard(e)) {
         g_aimedPed = e;
         g_aimedAt = now;
+        return;
+    }
+    // No gun: LT (or the right mouse button) only looks. While it's held, the ped in the middle of the screen is
+    // remembered the same way, ten times a second (Dev-gu, 2026-12-07: "Aim at a ped first" with LT and no gun).
+    static double next = 0;
+    if (now < next) return;
+    next = now + 0.1;
+    util::Pad pad{};
+    const bool lt = (util::padState(&pad) && pad.leftTrigger > 80) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+    if (!lt) return;
+    const Ped p = lookedAtPed(6.f);
+    if (p.valid()) {
+        g_aimedPed = p;
+        g_aimedAt = now;
     }
 }
 Ped recentAimedPed(double maxAge) {
     Entity now = aimedEntity();
     if (isPed(now) && !bodyguards::isBodyguard(now)) return now;
-    if (!g_aimedPed.valid() || util::now() - g_aimedAt > maxAge || !exists(g_aimedPed) || ENTITY::IS_ENTITY_DEAD(g_aimedPed)) return Ped{};
-    return g_aimedPed;
+    if (g_aimedPed.valid() && util::now() - g_aimedAt <= maxAge && exists(g_aimedPed) && !ENTITY::IS_ENTITY_DEAD(g_aimedPed)) return g_aimedPed;
+    // With no gun in hand the game has no free-aim target (LT just looks): the ped in the middle of the screen.
+    return lookedAtPed(6.f);
 }
 
 // ---- nearby entities ------------------------------------------------------------------------------------
@@ -633,7 +747,7 @@ std::vector<Vehicle> vehiclesNear(const Ped& who, int max) {
 // ---- camera rotation units ---------------------------------------------------------------------------
 namespace {
 int g_degVotes = 0, g_radVotes = 0;
-int g_units = 0;  // 0 unknown (assume degrees, as GTA V), 1 degrees, 2 radians
+int g_units = 0;  // 0 unknown (assume radians: every GTA VI build so far; GTA V was degrees), 1 degrees, 2 radians
 
 Vector3 dirFrom(Vector3 rot, bool degrees) {
     const float k = degrees ? 0.01745329252f : 1.0f;
@@ -647,7 +761,7 @@ Vector3 norm(Vector3 v) {
 }
 }  // namespace
 
-bool rotIsDegrees() { return g_units != 2; }
+bool rotIsDegrees() { return g_units == 1; }
 
 void learnRotationUnits() {
     if (g_units != 0 || !CAM::IS_GAMEPLAY_CAM_RENDERING()) return;
@@ -667,6 +781,26 @@ void learnRotationUnits() {
 }
 
 Vector3 rotToDir(Vector3 rot) { return dirFrom(rot, rotIsDegrees()); }
+
+// The live ped nearest the middle of the screen (the camera's line), within maxDeg of it and 150 m: what you
+// look at with LT and no gun, where the game reports no aim target (Dev-gu, 2026-12-07).
+Ped lookedAtPed(float maxDeg) {
+    const Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD();
+    const Vector3 dir = rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2));
+    const float minCos = std::cos(maxDeg * 0.01745329252f);
+    Ped best;
+    float bestCos = minCos;
+    for (const Ped& p : nearbyPeds(150.f, 64)) {
+        if (!exists(p) || ENTITY::IS_ENTITY_DEAD(p) || bodyguards::isBodyguard(p)) continue;
+        const Vector3 c = coords(p);  // the ped's middle, about chest-low
+        const float dx = c.x - cam.x, dy = c.y - cam.y, dz = c.z + 0.2f - cam.z;
+        const float l = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (l < 0.5f) continue;
+        const float cs = (dx * dir.x + dy * dir.y + dz * dir.z) / l;
+        if (cs > bestCos) bestCos = cs, best = p;
+    }
+    return best;
+}
 
 // ---- world to screen ---------------------------------------------------------------------------------
 bool worldToScreen(Vector3 w, float* sx, float* sy) {

@@ -37,6 +37,7 @@ bool known() { return table().build == getGameVersion(); }
 namespace world {
 H player() { return Hd(game::me()); }
 H playerVehicle() { return Hd(game::vehicle()); }
+void setRelationship(int rel, uint32_t a, uint32_t b) { PED::SET_RELATIONSHIP_BETWEEN_GROUPS(rel, a, b); }
 int wantedLevel() {
     const uint64_t id = table().vicehook.getPlayerWantedLevel;
     return id ? vh::invoke<int>(id, game::player()) : 0;  // takes the player index, not the ped
@@ -113,6 +114,11 @@ void setInvincible(H e, bool on) {
     ENTITY::SET_ENTITY_CAN_BE_DAMAGED(E(e), on ? FALSE : TRUE);
 }
 void keep(H e) { ENTITY::SET_ENTITY_AS_MISSION_ENTITY(E(e), TRUE, TRUE); }
+void release(H e) {
+    Entity x = E(e);
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(x, FALSE, TRUE);
+    ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(reinterpret_cast<Any>(&x));
+}
 void teleport(H e, Vec3 at) { game::teleport(E(e), toVector3(at)); }
 bool remove(H& e) {
     Entity x = E(e);
@@ -124,12 +130,22 @@ uint64_t model(H e) { return game::modelOf(E(e)); }
 bool damagedByAnyPed(H e) { return ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(E(e)) != FALSE; }
 bool damagedBy(H v, H a) { return ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(E(v), E(a), TRUE, FALSE) != FALSE; }
 void clearDamage(H e) { ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(E(e)); }
+void damageFromSide(H e, uint32_t side, bool allowed) { ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP(E(e), allowed ? TRUE : FALSE, side); }
 }  // namespace entity
 
 // ---- ped -------------------------------------------------------------------------------------
 namespace ped {
 bool isPlayer(H p) { return PED::IS_PED_A_PLAYER(E(p)) != FALSE; }
 bool isHuman(H p) { return PED::IS_PED_HUMAN(E(p)) != FALSE; }
+bool headPosition(H p, Vec3* out) {
+    static const int kHead = int(util::joaat("skel_head"));
+    const Vector3 o = game::coords(E(p));
+    const Vector3 b = PED::GET_PED_BONE_COORDS(E(p), kHead, game::vec(0, 0, 0));
+    if (b.x == 0.f && b.y == 0.f && b.z == 0.f) return false;
+    if (game::dist(b, o) > 3.f) return false;
+    *out = toVec3(b);
+    return true;
+}
 bool isRagdoll(H p) { return PED::IS_PED_RAGDOLL(E(p)) != FALSE; }
 bool isFalling(H p) { return PED::IS_PED_FALLING(E(p)) != FALSE; }
 bool isShooting(H p) { return PED::IS_PED_SHOOTING(E(p)) != FALSE; }
@@ -153,6 +169,7 @@ bool isKilled(H p) {
     if (entity::health(p) <= down && entity::maxHealth(p) > down * 3) return true;
     return entity::isDead(p);
 }
+bool inMelee(H p) { return PED::IS_PED_IN_MELEE_COMBAT(E(p)) != FALSE; }
 bool inAnyVehicle(H p) { return PED::IS_PED_IN_ANY_VEHICLE(E(p), FALSE, FALSE, FALSE) != FALSE; }
 
 void ignoreEvents(H p) {
@@ -172,6 +189,29 @@ void resistKnockdown(H p) {
     PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(E(p), 1);
 }
 void giveWeaponSet(H p, int index) { game::giveWeaponSet(E(p), index); }
+void drawBestWeapon(H p) {
+    const Hash best = WEAPON::GET_BEST_PED_WEAPON(E(p), FALSE, FALSE);
+    if (best) WEAPON::SET_CURRENT_PED_WEAPON(E(p), best, TRUE, 0, FALSE, FALSE, 0);
+}
+bool isArmed(H p) { return WEAPON::IS_PED_ARMED(E(p), 4) != FALSE; }  // 4: guns
+uint32_t armGun(H p, int set, std::string* why, bool upgrade) { return weapons::armPed(E(p), set, why, upgrade); }
+uint32_t weaponInHand(H p) {
+    alignas(16) uint64_t out[2] = {};
+    vh::invoke<uint64_t>(0x465FE2ABC5781BB4ull, E(p), out, 0, FALSE);  // GET_CURRENT_PED_WEAPON(ped, Hash*, int, bool)
+    return uint32_t(out[0]);
+}
+int ammoInHand(H p) {
+    const uint32_t w = weaponInHand(p);
+    if (!w) return -1;
+    const Hash type = WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON(E(p), w);
+    return type ? WEAPON::GET_PED_AMMO_BY_TYPE(E(p), type) : -1;
+}
+void fistsOnly(H p) {
+    Hash fist = WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(E(p));
+    if (!fist) fist = 0x5595784Fu;  // "Unarmed"
+    WEAPON::_REMOVE_ALL_PED_AMMO(E(p));
+    WEAPON::SET_CURRENT_PED_WEAPON(E(p), fist, TRUE, 0, FALSE, FALSE, 0);
+}
 const char* const* weaponSetNames() { return game::kWeaponSetNames; }
 int weaponSetCount() { return game::kWeaponSetCount; }
 

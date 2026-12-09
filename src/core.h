@@ -51,7 +51,7 @@
 namespace util {
 std::string fmt(const char* f, ...);
 void notify(const char* f, ...);  // corner notification (skipped in clean recording mode) + log
-void log(const char* f, ...);     // ViceHook.log, prefixed "[Kerosene]"
+void log(const char* f, ...);     // ViceHook.log, prefixed "[Riptide]"
 std::string upper(std::string s);
 std::string lower(std::string s);
 std::string trim(const std::string& s);
@@ -73,6 +73,10 @@ double now();                                  // seconds, high resolution
 // SDL, PlayStation pads included), else from XInput. False without a pad.
 struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry; };
 bool padState(Pad* out);
+// The Xbox Elite / Pro back paddles (paddles.cpp, Windows.Gaming.Input): bits 0-3 are P1-P4 held now.
+uint32_t paddles();
+bool paddlesSeen();          // a controller has answered through Windows.Gaming.Input
+void fakePaddles(int bits);  // the simulator's paddles (-1: the real ones)
 
 // key=value file with [no sections]; keeps unknown keys when saving.
 struct Ini {
@@ -145,6 +149,7 @@ struct Item {
     int target = -1;
     Badge badge = Badge::None;
     std::function<std::string()> value;  // optional right-hand text (Action/Info/Link)
+    uint64_t tag = 0;                    // what the row stands for, for features that follow the highlight (a model key)
     bool adjustable() const { return type == Type::Toggle || type == Type::Int || type == Type::Float || type == Type::List; }
 };
 
@@ -169,6 +174,7 @@ struct Menu {
     Menu& exp();                       // marks the last item experimental (EXP badge)
     Menu& na();                        // marks the last item unavailable (N/A badge, does nothing)
     Menu& val(std::function<std::string()> v);  // right-hand text for the last item
+    Menu& tag(uint64_t t);                      // ui::Item::tag of the last item
 };
 
 int create(const char* title, const char* image = nullptr);
@@ -180,13 +186,33 @@ void close();
 bool isOpen();
 void refresh();  // re-run the current menu's rebuild()
 int currentMenu();
+const Item* currentItem();
+// Lab (play-testing) only: open the menu at a path of row labels (the last one highlighted), press / adjust the
+// highlighted row, move the highlight, and list the open page's rows with their values.
+bool labNav(const std::vector<std::string>& path, std::string* err);
+bool labPress();
+bool labAdjust(int dir);
+bool labMove(int rows);
+std::string labRows();  // the highlighted row of the open menu (nullptr when closed or empty)
+int labMenuCount();
+std::string labPage(int id);  // rebuilds the page as entering it would; "Title (n rows)"
+int labItemCount(int id);
+std::string labItemLabel(int id, int k);
+bool labItemAdjustable(int id, int k);
+std::string labItemValue(int id, int k);
+bool labItemPoke(int id, int k, int dir);
 void textInput(const std::string& prompt, const std::string& initial, std::function<void(const std::string&)> done);
 bool textInputActive();
 
 // Input as ViceHook reports it to plugins (keeps working while the game's input is blocked).
 void onKeyboard(DWORD key, WORD repeats, BYTE scan, BOOL ext, BOOL alt, BOOL wasDown, BOOL isUp);
+bool paddlePressed(int n);  // paddle Pn (1-4) went down this frame
+bool padAttackPressed();    // the Bodyguards Attack pad shortcut (settings.padAttack) went down this frame
+const char* padMenuName(); // "P1" or "RB+Left": what opens the menu on a pad now
+double padToggleAt();  // when an RB pad shortcut (RB + d-pad left or right) was last pressed (util::now()), 0: never
 bool keyDown(int vk);
 bool keyPressed(int vk);  // went down this frame
+bool usingPad();          // the last button pressed was on a controller
 
 void tick(double now, float dt);  // input, navigation, menu drawing
 bool hidden();                    // clean recording mode: draw nothing
@@ -202,12 +228,16 @@ float PY(float py);
 float winAspect();  // width / height
 void rect(float x, float y, float w, float h, uint32_t rgba);
 void text(const std::string& s, float x, float cy, float size, uint32_t rgba, int align);
+// A solid straight line between two window points (fractions 0..1), thickness in pixels. The overlay draws
+// rectangles only, so a slanted line is a run of short axis-aligned bars (one per pixel step across, capped);
+// it is clipped to the window first. Cheap for near-flat lines, about 1 rect per `thick` pixels at 45 degrees.
+void line(float x0, float y0, float x1, float y1, float thickPx, uint32_t rgba);
 uint32_t accent();
 uint32_t accent2();
 
 struct Settings {
     float x = 0.030f, y = 0.070f, width = 0.250f;
-    int accent = 5;             // Christmas (Limited), the holiday default
+    int accent = 0;             // Riptide
     bool showLogo = true;
     bool snow = true;           // Christmas (and themes with snow=1): falling snow in the banner
     float textNudge = 0.0f;
@@ -215,14 +245,17 @@ struct Settings {
     bool cleanMode = false;     // clean recording: hide all Kerosene drawing and notifications
     bool showHints = true;      // footer key hints
     bool pricedown = true;      // page titles in Pricedown (Kerosene\pricedown letter images)
-    int keys[5] = {0, 0, 0, 0, 0}; // hotkeys by ui::Hotkey; 0: automatic (see hotkey())
+    int keys[16] = {};                   // hotkeys by ui::Hotkey (room to grow); 0: automatic (see hotkey())
+    // the owner's controller (Turtle Beach) sends nothing for its back buttons, so the RB combos are the defaults.
+    int padMenu = 0;            // pad button that opens / closes the menu: 0 RB + d-pad left only, 1-4 paddle P1-P4 (RB + left still works)
+    int padAttack = 1;          // sends the bodyguards at what you aimed at: 0 none, 1 RB + d-pad right, 2-5 paddle P1-P4
 };
 extern Settings settings;
 
 // Hotkeys, set in Menu Settings > Hotkeys or settings.ini (menu_key, clean_key, ghost_key, noclip_key, first_person_key: a key
-// name such as F6, or auto). Automatic: F7 / F8 / F9 / F11 / F5, but F6 / F10 / F9 / F11 / F5 under darner, which uses F1-F3,
-// F7 and F8 itself, and F7 / F8 / F6 / F11 / F5 under larp, which uses F9 and F10.
-enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Count };
+// name such as F6, or auto). Automatic: F7 / F8 / F9 / F11 / F5, but F4 / F12 / F6 / F11 / F5 / F10 under darner, which uses F1-F3,
+// F7, F8 and F9 itself, and F7 / F8 / F6 / F11 / F5 under larp, which uses F9 and F10.
+enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Count };
 int hotkey(Hotkey h);                       // the key in effect
 int autoHotkey(Hotkey h);                   // the automatic key on this emulator
 const char* hotkeyLabel(Hotkey h);          // "Open / Close Menu"
@@ -237,6 +270,8 @@ const char* layerName();                    // "VIctory", "darner", "larp (CNF)"
 // The next key pressed goes to `done` (0: Esc, cancelled), not to the menu. Runs on the UI fiber.
 void captureKey(std::function<void(int)> done);
 bool capturingKey();
+void captureAnyKey(std::function<void(int)> done);  // any key or pad button (Builder Mode's controls); Esc cancels
+void finishCapture(int vk);                         // a capture's key found another way (a mouse button)
 // Themes: the built-in ones (kAccentNames, by settings.accent 0..kAccentCount-1), then every
 // Kerosene\themes\*.ini file, in name order. settings.accent indexes this combined list.
 std::vector<std::string> themeNames();
@@ -257,6 +292,7 @@ int buildMenu();
 void tick(double now);
 bool isBodyguard(const engine::Handle& e);
 void spawnSquad(int n);
+bool adopt(const engine::Handle& p);  // this ped joins you like a mind-controlled person; false: full or not a ped
 void dismissAll();
 void logState();  // lab: each guard's group, relationship, distance, combat state
 }  // namespace bodyguards
@@ -271,6 +307,49 @@ void tick(double now);
 void draw();
 bool enabled();
 }  // namespace speedometer
+// Hitboxes: the game's own 3D bounds of peds, vehicles and objects, ped body parts and skeletons, and an aim
+// inspector (hitbox.cpp). The drawing helpers are for other features too (the Ped Spawner's preview, Fun).
+namespace vehicles {
+bool isPreviewHandle(const engine::Handle& h);  // the spawner's see-through preview (the ESP leaves it alone)
+}  // namespace vehicles
+namespace hitbox {
+int buildMenu();
+void tick(double now);
+void draw();
+void reset();
+bool active();
+bool bounds(uint64_t model, engine::Vec3* mn, engine::Vec3* mx);  // GET_MODEL_DIMENSIONS, cached; false: no usable size
+// style for peds: 0 bounding box, 1 body parts, 2 skeleton, 3 box + skeleton (others always get their box)
+void drawEntity(const engine::Handle& e, uint32_t rgba, int style, float thickPx);
+bool screenRect(const engine::Handle& h, float* x0, float* y0, float* x1, float* y1);  // the box's screen extent (ESP)
+bool projectPoint(engine::Vec3 w, float* x, float* y);  // window fractions; also a little off screen; false behind
+void drawLine3(engine::Vec3 a, engine::Vec3 b, uint32_t rgba, float thickPx);  // clipped at the camera
+}  // namespace hitbox
+// Fun: meteor showers, strikes, vortexes and other world-scale effects (fun.cpp).
+namespace fun {
+int buildMenu();
+void labMeteor(float dx, float dy, int size);  // lab: one meteor at your feet + (dx, dy), with the page's settings
+void labState();                               // lab: log what Fun has going (props, orbiters, meteors)
+void recoverAfterReload();                     // the rocks a copy unloaded by Insert left: removed
+void tick(double now);
+void draw();
+void reset();
+}  // namespace fun
+// Object Spawner: any object model, found by aiming, a scan around you, or a typed key (objects.cpp).
+namespace objects {
+int buildMenu();
+void tick(double now);
+void draw();
+void reset();
+void labState();             // lab: log what the spawner holds
+void labSpawn(uint64_t key);  // lab: spawn that model with the page's options
+void labScan();              // lab: Scan Around Me
+struct Shelf {               // one shelf of models for Builder Mode
+    std::string name;
+    std::vector<std::pair<std::string, uint64_t>> items;
+};
+std::vector<Shelf> catalog();  // the presets, your saved objects and the last scan's finds
+}  // namespace objects
 // Visuals: ped and vehicle ESP, waypoint marker, crosshair, radar, info panel (visuals.cpp).
 namespace visuals {
 void load();       // settings.ini: vis_*

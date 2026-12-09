@@ -1,11 +1,11 @@
-KEROSENE {VERSION}  -  install guide
-====================================
+RIPTIDE {VERSION}  -  install guide for darner
+=============================================
 
-A story-mode mod menu for GTA VI (Xbox Series 1.0.2.1), for VIctory, foxhound, darner and Ocean Drive.
-Offline only. It never touches online play.
+An all-in-one story-mode mod menu for GTA VI (Xbox Series build 1.0.2.1).
+Story mode only. It never touches online play.
 
-Playing under larp (CNF), GIMZZY's larp build or larp-amd? Download Kerosene-{VERSION}-larp.zip instead: it is laid out for larp
-and has its own install guide.
+Playing under LARP (LarpCity)? Download Riptide-{VERSION}-larp.zip instead: it is laid out for LARP and has
+its own guide.
 
 
 INSTALL (2 minutes)
@@ -13,81 +13,64 @@ INSTALL (2 minutes)
 
 1. Close the game.
 
-2. Open your emulator's mods folder. Paste the line for your emulator into the
-   address bar of any File Explorer window and press Enter:
+2. Open darner's mods folder. Paste this into the address bar of any File Explorer window and press Enter:
 
-      VIctory, foxhound or Ocean Drive:   %LOCALAPPDATA%\victory\mods
-                             (Ocean Drive loads mods from there, not from its own folder)
-      darner:                %LOCALAPPDATA%\darner\mods
+      %LOCALAPPDATA%\darner\mods
 
    No mods folder yet? Create a folder named "mods" there.
 
-3. Open the "mods" folder in this zip and copy EVERYTHING in it into that folder:
+3. Open the "mods" folder in this zip and copy EVERYTHING in it into darner's mods folder:
 
-      ViceHook.dll        the script hook Kerosene runs on (larp-support build, reports 0.3.2)
-      Kerosene.asi        the menu
-      Kerosene\           its data folder (keep the name)
+      ViceHook.dll        the script hook Riptide runs on (0.3.2, larp-support build)
+      Riptide.asi         the menu
+      Riptide\            its data folder (keep the name)
 
    If Windows asks, choose "Replace the files in the destination".
 
-4. Start the game. A message says "Kerosene ... ready" and names the key that opens the menu:
+4. Start the game through darner. A message says "Riptide ... ready".
 
-      VIctory / foxhound / Ocean Drive:   F7
-      darner:               F6      (darner uses F7 itself)
-      Controller:           RB + d-pad left   (PlayStation: R1 + left)
+      Open the menu:   F4
+      Controller:      RB + d-pad left
 
-   You can change the keys in Menu Settings > Hotkeys.
-
-   Ocean Drive keeps F1 for its own settings. It doesn't pick up a PlayStation pad by itself: start
-   DS4Windows (or Steam Input) before the game, so the pad shows up as an Xbox pad. Xbox pads work as they are.
+   Every key can be changed in Menu Settings > Hotkeys. darner keeps F1-F3 and F7-F9 for itself
+   (F9 is its mouse aiming toggle), so Riptide won't let a hotkey be set to those.
 
 
-CONTROLS
---------
+KEYS
+----
 
-   Move               Up / Down
-   Change a value     Left / Right   (also pages through long lists)
-   Select             Enter          (controller: A / cross)
-   Back               Backspace      (controller: B / circle)
-   Ghost Observer     F9
-   Noclip             F11
-   First Person       F5
-   Clean recording    F8  (F10 under darner): hides everything Kerosene draws, for OBS
+   Open / close menu          F4  (controller: RB + d-pad left)
+   Move / change a value      Up / Down, Left / Right
+   Select / back              Enter / Backspace   (controller: A / B)
+   Free Cam                   F10
+   No Clip                    F11 or Shift + F10
+   Move player to the camera  Ctrl + F10
+   Teleport to waypoint       End
+   Teleport to where you look Home
+   Builder Mode               Page Up
+   First Person               F5
+   Ghost Observer             F6
+   Clean recording            F12  (hides everything Riptide draws, for OBS)
 
 
 UPDATING
 --------
 
-Copy the new "mods" folder over the old one and replace the files. Your settings, bookmarks
-and saved outfits are not in the zip, so they are kept. Don't delete the Kerosene folder first.
+Copy the new "mods" folder over the old one and replace the files. Your settings, saved outfits and saved
+spots are not in the zip, so they are kept. Don't delete the Riptide folder first.
 
 
 UNINSTALL
 ---------
 
-Delete Kerosene.asi and the Kerosene folder from your mods folder. Leave ViceHook.dll if
-other mods use it.
+Delete Riptide.asi and the Riptide folder from darner's mods folder. Leave ViceHook.dll if other mods use it.
 
 
 IF THE MENU DOESN'T OPEN
 ------------------------
 
-- No "Kerosene ... ready" message: ViceHook.dll and Kerosene.asi must be in the SAME mods
-  folder, and the Kerosene folder must sit next to them.
-- Under darner, use the ViceHook.dll from this zip. Older ViceHook builds can't find the game there.
-- The message says "untested game build": Kerosene is made for Xbox Series 1.0.2.1. Other
-  builds may not work.
-- Still stuck? ViceHook.log in the mods folder shows what happened. Include it when you report
-  a problem.
-
-
-GOOD TO KNOW
-------------
-
-- Rows marked EXP are experimental. Rows marked N/A can't work in this game build yet; the row
-  says what to use instead. Menu Settings > Diagnostics checks everything live.
-- Not affiliated with Rockstar Games or Take-Two Interactive. This zip contains no game files.
-- Licences for Kerosene, ViceHook and the data they use are in the "licenses" folder.
-
-Website:  https://kerosene.gg
-Source:   https://github.com/ACDevkit/Kerosene
+- No "Riptide ... ready" message: ViceHook.dll and Riptide.asi must be in the SAME mods folder, and the
+  Riptide folder must sit next to them.
+- Use the ViceHook.dll from this zip. Older ViceHook builds can't find the game under darner.
+- Riptide is made for Xbox Series build 1.0.2.1. Other builds may not work.
+- Still stuck? ViceHook.log in the mods folder shows what happened. Include it when you ask for help.

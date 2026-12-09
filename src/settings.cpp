@@ -1,5 +1,7 @@
-// Kerosene - Menu settings, diagnostics, about. Settings live in Kerosene\settings.ini.
+// Riptide - Menu settings, diagnostics, about. Settings live in Kerosene\settings.ini.
 #include "kerosene.h"
+#include "persist.h"
+#include "superhuman.h"
 
 extern bool g_unloaded;  // main.cpp
 
@@ -49,20 +51,21 @@ void load() {
     ui::reloadThemes();
     s.accent = std::max(0, std::min(ui::themeCount() - 1, ini.geti("accent", s.accent)));
     if (int t = ui::themeByFile(ini.get("theme_file")); t >= 0) s.accent = t;  // custom themes are kept by file name
-    // The 2026 holiday edition starts in the Christmas theme once; a theme picked after that is kept.
-    if (!ini.geti("holiday_2026", 0)) s.accent = ui::kChristmasAccent;
     s.showLogo = ini.geti("show_logo", s.showLogo) != 0;
     s.snow = ini.geti("snow", s.snow) != 0;
     s.showHints = ini.geti("show_hints", s.showHints) != 0;
     s.pricedown = ini.geti("pricedown_headings", s.pricedown) != 0;
     s.textNudge = std::max(-0.3f, std::min(0.3f, ini.getf("text_nudge", s.textNudge)));
     s.experimental = ini.geti("experimental", s.experimental) != 0;
+    s.padMenu = std::max(0, std::min(4, ini.geti("pad_menu", s.padMenu)));
+    // pad_attack_v2: the values moved (1 is now RB + d-pad right); an older pad_attack (paddles only) is ignored.
+    s.padAttack = std::max(0, std::min(5, ini.geti("pad_attack_v2", s.padAttack)));
     for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
         const ui::Hotkey h = ui::Hotkey(i);
         const std::string v = util::lower(util::trim(ini.get(ui::hotkeyIniKey(h), "auto")));
         s.keys[i] = (v.empty() || v == "auto") ? 0 : ui::keyFromName(v);
         if (!s.keys[i] && !v.empty() && v != "auto")
-            util::log("settings: %s = %s is not a key Kerosene can use; using %s", ui::hotkeyIniKey(h), v.c_str(),
+            util::log("settings: %s = %s is not a key Riptide can use; using %s", ui::hotkeyIniKey(h), v.c_str(),
                       ui::keyName(ui::autoHotkey(h)).c_str());
     }
     // Clean recording mode always starts off, so a fresh game never hides the menu's notifications.
@@ -77,19 +80,20 @@ void save() {
     ini.setf("menu_width", s.width);
     ini.seti("accent", s.accent);
     ini.set("theme_file", ui::themeFile(s.accent));
-    ini.seti("holiday_2026", 1);
     ini.seti("show_logo", s.showLogo);
     ini.seti("snow", s.snow);
     ini.seti("show_hints", s.showHints);
     ini.seti("pricedown_headings", s.pricedown);
     ini.setf("text_nudge", s.textNudge);
     ini.seti("experimental", s.experimental);
+    ini.seti("pad_menu", s.padMenu);
+    ini.seti("pad_attack_v2", s.padAttack);
     for (int i = 0; i < int(ui::Hotkey::Count); ++i)
         ini.set(ui::hotkeyIniKey(ui::Hotkey(i)), s.keys[i] ? ui::keyName(s.keys[i]) : std::string("auto"));
-    ini.save(path(), "# Kerosene settings (written by the menu; safe to edit while the game is closed)\n"
-                     "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, first_person_key): F1-F12, Home, End, Page Up, Page Down, Delete,\n"
-                     "# Num *, Num /, Num -, Num +, Scroll Lock, Pause, or auto (F7/F8/F9/F11/F5; F6/F10/F9/F11/F5 under darner;\n"
-                     "# F7/F8/F6/F11/F5 under larp)\n");
+    ini.save(path(), "# Riptide settings (written by the menu; safe to edit while the game is closed)\n"
+                     "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, first_person_key, freecam_key, waypoint_key): F1-F12, Home, End,\n"
+                     "# Page Up, Page Down, Delete, Num *, Num /, Num -, Num +, Scroll Lock, Pause, or auto\n"
+                     "# (auto under darner: F4/F12/F6/F11/F5/F10/End). Shift + the Free Cam key toggles No Clip, Ctrl + it moves you to the camera.\n");
 }
 
 int buildMenu() {
@@ -99,37 +103,38 @@ int buildMenu() {
     int keysM = ui::create("Hotkeys", "hotkeys");
     std::vector<std::string> accents = ui::themeNames();
     ui::Settings& s = ui::settings;
-    auto persist = [] { save(); };
+    auto saveNow = [] { save(); };
 
     ui::get(id)
-        .real("Position X", &s.x, 0.0f, 0.75f, 0.005f, "%.3f", "Horizontal position (0 = left edge). Saved automatically.", persist)
-        .real("Position Y", &s.y, 0.0f, 0.40f, 0.005f, "%.3f", "Vertical position (0 = top edge).", persist)
-        .real("Menu Width", &s.width, 0.20f, 0.34f, 0.005f, "%.3f", "Width as a fraction of the screen.", persist)
+        .real("Position X", &s.x, 0.0f, 0.75f, 0.005f, "%.3f", "Horizontal position (0 = left edge). Saved automatically.", saveNow)
+        .real("Position Y", &s.y, 0.0f, 0.40f, 0.005f, "%.3f", "Vertical position (0 = top edge).", saveNow)
+        .real("Menu Width", &s.width, 0.20f, 0.34f, 0.005f, "%.3f", "Width as a fraction of the screen.", saveNow)
         .list("Accent Color", &s.accent, accents, "Neon accent for the selection bar, sliders and gradients. Christmas (Limited) adds a red and green banner, falling snow and a candy-cane title bar. "
-              "Custom themes: drop a .ini file in Kerosene\\themes and it's listed here (see themes\\README.txt). "
-              "A theme file you're editing is re-read as soon as you save it.", persist)
-        .action("Reload Themes", "Re-scan Kerosene\\themes for theme files (also done every time the menu opens).", [] {
+              "Custom themes: drop a .ini file in Riptide\\themes and it's listed here (see themes\\README.txt). "
+              "A theme file you're editing is re-read as soon as you save it.", saveNow)
+        .action("Reload Themes", "Re-scan Riptide\\themes for theme files (also done every time the menu opens).", [] {
             int n = ui::reloadThemes();
             util::notify("%d custom theme%s found", n, n == 1 ? "" : "s");
         })
-        .toggle("Show Logo Banner", &s.showLogo, "The Kerosene banner (Kerosene\\banner.png) in the header, or the drawn wordmark.", persist)
-        .toggle("Snow", &s.snow, "Falling snow in the banner on the Christmas theme (and custom themes with snow=1). Off: the menu is completely still while you aren't moving through it.", persist)
-        .toggle("Footer Key Hints", &s.showHints, "Show the controls under the menu.", persist)
-        .toggle("Pricedown Headings", &s.pricedown, "Page titles in the GTA Pricedown font. Off: the overlay's Segoe UI.", persist)
-        .real("Text Vertical Nudge", &s.textNudge, -0.30f, 0.30f, 0.02f, "%+.2f", "Raise or lower text inside its rows if it sits off-centre on your setup.", persist)
+        .toggle("Show Logo Banner", &s.showLogo, "The Riptide banner (Riptide\\banner.png) in the header, or the drawn wordmark.", saveNow)
+        .toggle("Snow", &s.snow, "Falling snow in the banner on the Christmas theme (and custom themes with snow=1). Off: the menu is completely still while you aren't moving through it.", saveNow)
+        .toggle("Footer Key Hints", &s.showHints, "Show the controls under the menu.", saveNow)
+        .toggle("Pricedown Headings", &s.pricedown, "Page titles in the GTA Pricedown font. Off: the overlay's Segoe UI.", saveNow)
+        .real("Text Vertical Nudge", &s.textNudge, -0.30f, 0.30f, 0.02f, "%+.2f", "Raise or lower text inside its rows if it sits off-centre on your setup.", saveNow)
         .toggle("Experimental Options", &s.experimental,
-                "EXP options are built on natives whose GTA VI arguments aren't confirmed in game yet. Off: they're locked.", persist)
+                "EXP options are built on natives whose GTA VI arguments aren't confirmed in game yet. Off: they're locked.", saveNow)
         .toggle("Clean Recording Mode", &s.cleanMode,
-                "For OBS: while the menu is closed, Kerosene draws nothing (no marker, freecam bar or notifications). Hotkey: see Hotkeys.")
-        .link("Hotkeys", keysM, "The keys that open the menu, toggle clean recording, Ghost Observer, Noclip and First Person. Press one, then the new key.")
+                "For OBS: while the menu is closed, Riptide draws nothing (no marker, freecam bar or notifications). Hotkey: see Hotkeys.")
+        .link("Hotkeys", keysM, "The keys that open the menu, toggle clean recording, Ghost Observer, No Clip, First Person and Free Cam. Press one, then the new key.")
         .link("Diagnostics", diag, "What this game build supports, checked live.")
-        .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Kerosene folder.", [] {
+        .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Riptide folder.", [] {
             models::load();
             bookmarks::load();
             locations::load();
             util::notify("Data files reloaded");
         })
-        .action("Turn Everything Off", "Switch off every Kerosene effect: player, world, visuals, NPC, freecam, noclip.", [] {
+        .action("Turn Everything Off", "Switch off every Riptide effect: Superhuman powers, player, world, visuals, NPC, free cam, noclip.", [] {
+            superhuman::reset(true);
             freecam::ghost(false);
             freecam::setActive(false);
             noclip::off();
@@ -137,8 +142,14 @@ int buildMenu() {
             player::reset();
             world::reset();
             visuals::reset();
+            hitbox::reset();
+            peds::reset();
+            vehicles::reset();
+            builder::reset();
+            fun::reset();
+            objects::reset();
             npc::reset();
-            util::notify("All Kerosene effects off");
+            util::notify("All Riptide effects off");
         })
         .action("Reset UI", "Default position, size and colours.", [] {
             ui::Settings keep = ui::settings;
@@ -148,7 +159,7 @@ int buildMenu() {
             save();
             util::notify("Menu UI reset");
         })
-        .action("Unload Kerosene", "Turns everything off and ignores the menu key until the game restarts (or ViceHook's Insert reload).", [] {
+        .action("Unload Riptide", "Turns everything off and ignores the menu key until the game restarts (or ViceHook's Insert reload).", [] {
             freecam::ghost(false);
             freecam::setActive(false);
             noclip::off();
@@ -156,10 +167,18 @@ int buildMenu() {
             player::reset();
             world::reset();
             visuals::reset();
+            hitbox::reset();
+            peds::reset();
+            vehicles::reset();
+            builder::reset();
+            fun::reset();
+            objects::reset();
             npc::reset();
+            superhuman::reset(false);  // off now; your saved Superhuman settings come back next time
+            persist::hold();           // and so do your saved options
             ui::close();
             g_unloaded = true;
-            util::notify("Kerosene unloaded");
+            util::notify("Riptide unloaded");
         })
         .link("About", about, "Version, credits and licences.");
 
@@ -168,7 +187,7 @@ int buildMenu() {
         for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
             const ui::Hotkey h = ui::Hotkey(i);
             m.action(ui::hotkeyLabel(h),
-                     "Press this, then the key you want: F1-F12, Home, End, Page Up/Down, Delete, numpad * / - +, Scroll Lock "
+                     "Press this, then the key you want: F1-F12, Home, End, Page Up/Down, Delete, numpad */-+, Scroll Lock "
                      "or Pause. Esc cancels.",
                      [h] {
                          g_waiting = int(h);
@@ -201,24 +220,31 @@ int buildMenu() {
                     return ui::settings.keys[int(h)] ? name : name + " (auto)";
                 });
         }
-        m.action("Reset Hotkeys", "Back to automatic: F7 / F8 / F9 / F11 / F5 under VIctory, F6 / F10 / F9 / F11 / F5 under darner (it uses F7 and F8), "
-                 "F7 / F8 / F6 / F11 / F5 under larp (it uses F9 and F10).", [] {
+        m.action("Reset Hotkeys", "Back to automatic. Under darner: F4 menu, F12 clean recording, F6 Ghost Observer, F11 No Clip, F5 First Person, "
+                 "F10 Free Cam, End Teleport to Waypoint, Home Teleport to Where You Look, Page Up Builder Mode (darner keeps F1-F3 and F7-F9 for itself).", [] {
                 for (int& k : ui::settings.keys) k = 0;
                 save();
-                util::notify("Hotkeys reset: %s / %s / %s / %s / %s", ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str(),
-                             ui::keyName(ui::hotkey(ui::Hotkey::CleanMode)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::Ghost)).c_str(),
-                             ui::keyName(ui::hotkey(ui::Hotkey::Noclip)).c_str(), ui::keyName(ui::hotkey(ui::Hotkey::FirstPerson)).c_str());
+                std::string all;
+                for (int i = 0; i < int(ui::Hotkey::Count); ++i) all += (i ? " / " : "") + ui::keyName(ui::hotkey(ui::Hotkey(i)));
+                util::notify("Hotkeys reset: %s", all.c_str());
                 ui::refresh();
             })
-            .info("Pad", "On a pad the menu opens with RB + d-pad left (R1 + left on PlayStation). Not changeable.",
-                  [] { return std::string("RB + Left"); })
-            .info("Emulator", "The automatic keys depend on it: darner uses F1-F3, F7 and F8 for its own menus, larp F9 and F10.",
+            .list("Pad: Menu Button", &ui::settings.padMenu, {"RB + Left only", "Paddle P1", "Paddle P2", "Paddle P3", "Paddle P4"},
+                  "The back paddle that opens and closes the menu (Xbox Elite / Pro controllers; leave the paddles unmapped in the "
+                  "Xbox Accessories app). RB + d-pad left always works too.", [] { save(); })
+            .list("Pad: Guards Attack", &ui::settings.padAttack, {"Off", "RB + Right", "Paddle P1", "Paddle P2", "Paddle P3", "Paddle P4"},
+                  "What sends your bodyguards at the person you aimed at (hold LT on them, or look at them): RB + d-pad right, "
+                  "or a back paddle (Xbox Elite controllers only; other makes' back buttons send nothing Riptide can read).",
+                  [] { save(); })
+            .info("Paddles", "Whether a controller has answered through Windows.Gaming.Input (where the paddles are read).",
+                  [] { return std::string(util::paddlesSeen() ? "Controller found" : "No controller seen yet"); })
+            .info("Emulator", "The automatic keys depend on it: darner uses F1-F3 and F7-F9 for its own menus and mouse aiming, larp F9 and F10.",
                   [] { return std::string(ui::layerName()); });
     };
 
     ui::get(diag).rebuild = [](ui::Menu& m) {
-        m.info("Kerosene", "Plugin version.", [] { return std::string("v" KEROSENE_VERSION_STRING); })
-            .info("Game Build", "Kerosene was built and checked against " KEROSENE_GAME_BUILD_STR ".", [] {
+        m.info("Riptide", "Plugin version.", [] { return std::string("v" KEROSENE_VERSION_STRING); })
+            .info("Game Build", "Riptide was built and checked against " KEROSENE_GAME_BUILD_STR ".", [] {
                 uint32_t v = getGameVersion();
                 return v == KEROSENE_GAME_BUILD ? std::string(KEROSENE_GAME_BUILD_STR " (OK)") : util::fmt("%u (untested)", v);
             })
@@ -248,12 +274,15 @@ int buildMenu() {
     };
 
     ui::get(about)
-        .info("Kerosene", "A story-mode menu for GTA VI under VIctory, built on the ViceHook SDK.", [] { return std::string("v" KEROSENE_VERSION_STRING); })
+        .info("Riptide", "An all-in-one story-mode menu for GTA VI under darner, built on the ViceHook SDK.", [] { return std::string("v" KEROSENE_VERSION_STRING); })
+        .info("Based On", "Riptide's menu engine, spawner and most features come from Kerosene by ACDevkit (MIT licence, see LICENSE). "
+              "Superhuman, Money & Bank, No Trackers, the Free Cam keys and Saved Outfits were folded in from the owner's own mods.",
+              [] { return std::string(RIPTIDE_BASED_ON); })
         .info("Target", "", [] { return std::string(KEROSENE_GAME_BUILD_STR); })
         .info("ViceHook", "Script hook, overlay and spawn calls: github.com/0x000NULL/vicehook (MIT).")
         .info("GTA VI NativeDB", "Native names and signatures: ScriptHook VI's NativeDB (CC BY 4.0), github.com/modpapi/scripthook-vi.")
         .info("Model Names", "Public GTA VI name list (ViceViewerVI, MIT; OpenVI-CE file list). Keys are MurmurHash3 of the names.")
-        .info("Offline Only", "Story mode only. Kerosene never touches online play.");
+        .info("Offline Only", "Story mode only. Riptide never touches online play.");
     return id;
 }
 

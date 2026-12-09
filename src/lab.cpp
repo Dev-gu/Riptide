@@ -49,6 +49,11 @@
 //   blipcheck            log every lab blip: does it exist, and how far is it from its entity (does it follow?)
 //   blipclear [clear]    REMOVE_BLIP every lab blip, by pointer as in GTA V and RDR2 (or _CLEAR_BLIP by id with "clear")
 #include "kerosene.h"
+namespace features { void labLaunch(int level); }  // sh_powers.h
+
+#include <map>
+
+extern bool g_unloaded;  // main.cpp
 
 #ifndef _WIN32
 namespace lab { void tick(double) {} }  // the simulator has no window, input or files to watch
@@ -59,6 +64,32 @@ FILETIME g_stamp{};
 double g_nextCheck = 0;
 Ped g_lastPed;
 Vehicle g_lastVeh;  // vcreate
+Entity g_lastObj;   // obj / ray
+std::vector<Entity> g_rowObjs;  // objrow
+int g_labCam = -1;              // camlook / objrow: a script camera
+// A script camera at `eye` looking at `at` (type 0x019286A9 renders in this build: freecam_cam_hash)
+void labCamLook(Vector3 eye, Vector3 at, float fov = 55.f) {
+    if (g_labCam < 0) {
+        g_labCam = CAM::CREATE_CAMERA(0x019286A9u, FALSE);
+        if (g_labCam < 0) { util::log("lab: camera not created"); return; }
+        CAM::SET_CAM_ACTIVE(g_labCam, TRUE);
+        CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+    }
+    const float dx = at.x - eye.x, dy = at.y - eye.y, dz = at.z - eye.z;
+    const float h = std::sqrt(dx * dx + dy * dy);
+    const float pitch = std::atan2(dz, h), yaw = std::atan2(-dx, dy);  // radians; dirFrom's inverse
+    const float k = game::rotIsDegrees() ? 57.2957795f : 1.f;
+    CAM::SET_CAM_COORD(g_labCam, eye, FALSE);
+    CAM::SET_CAM_ROT(g_labCam, game::vec(pitch * k, 0.f, yaw * k), 2, FALSE);
+    CAM::SET_CAM_FOV(g_labCam, fov);
+}
+void labCamOff() {
+    if (g_labCam < 0) return;
+    CAM::SET_CAM_ACTIVE(g_labCam, FALSE);
+    CAM::DESTROY_CAM(g_labCam, FALSE);
+    CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
+    g_labCam = -1;
+}
 alignas(16) uint64_t g_last[8] = {};  // the last inventory GUID found
 
 uint64_t g_bufs[4][64];
@@ -75,6 +106,8 @@ uint64_t modelArg(const std::string& s) {
 Entity entityArg(const std::string& s) {
     if (s == "$ped") return g_lastPed;
     if (s == "$veh") return g_lastVeh;
+    if (s == "$obj") return g_lastObj;
+    if (s == "aim") return game::aimedEntity();
     if (s == "myveh") return game::vehicle();
     if (s == "me") return game::me();
     auto c = s.find(':');
@@ -245,6 +278,63 @@ void run(const std::vector<std::string>& lines) {
         else if (cmd == "wait") {
             const double end = util::now() + parseU64(arg(1)) / 1000.0;
             while (util::now() < end) WAIT(0);
+        } else if (cmd == "sweep") {  // sweep FROM TO: open pages FROM..TO and flip every setting on them, then put it back
+            const int from = arg(1).empty() ? 0 : int(parseU64(arg(1)));
+            const int to = arg(2).empty() ? ui::labMenuCount() - 1 : std::min(ui::labMenuCount() - 1, int(parseU64(arg(2))));
+            // Left alone: switches that take the camera or controls away, unload, or ask the game for a story switch.
+            const char* skip[] = {"Free Cam", "No Clip", "Experimental Options", "Enable Paddles", "Pause Game"};
+            int pages = 0, flipped = 0, bad = 0;
+            for (int id = from; id <= to; ++id) {
+                util::log("lab: sweep page %d %s", id, ui::labPage(id).c_str());
+                ++pages;
+                for (int k = 0; k < ui::labItemCount(id); ++k) {
+                    if (!ui::labItemAdjustable(id, k)) continue;
+                    const std::string label = ui::labItemLabel(id, k);
+                    bool skipIt = false;
+                    for (const char* s : skip) skipIt = skipIt || label == s;
+                    if (skipIt) { util::log("lab: sweep   skip %s", label.c_str()); continue; }
+                    const std::string v0 = ui::labItemValue(id, k);
+                    ui::labItemPoke(id, k, +1);
+                    for (int w = 0; w < 6; ++w) WAIT(0);
+                    if (ui::labItemValue(id, k) == v0) {  // at the top already: go down and back up
+                        ui::labItemPoke(id, k, -1);
+                        for (int w = 0; w < 6; ++w) WAIT(0);
+                        ui::labItemPoke(id, k, +1);
+                    } else {
+                        ui::labItemPoke(id, k, -1);
+                    }
+                    for (int w = 0; w < 3; ++w) WAIT(0);
+                    const std::string v1 = ui::labItemValue(id, k);
+                    ++flipped;
+                    if (v1 != v0) { ++bad; util::log("lab: sweep   NOT PUT BACK %s: %s -> %s", label.c_str(), v0.c_str(), v1.c_str()); }
+                }
+            }
+            util::log("lab: sweep done: %d pages, %d settings flipped and put back, %d not put back", pages, flipped, bad);
+        } else if (cmd == "meteor") {  // meteor DX DY SIZE: one meteor at your feet + (DX, DY) m
+            fun::labMeteor(float(std::atof(arg(1).c_str())), float(std::atof(arg(2).c_str())), arg(3).empty() ? 1 : std::atoi(arg(3).c_str()));
+        } else if (cmd == "fun") {  // fun: what the Fun page has going
+            fun::labState();
+        } else if (cmd == "objs") {  // objs: what the Object Spawner holds
+            objects::labState();
+        } else if (cmd == "ospawn") {  // ospawn KEY: the Object Spawner spawns it (after the lab run: the worker is held)
+            objects::labSpawn(modelArg(arg(1)));
+        } else if (cmd == "oscan") {  // oscan: the Object Spawner's Scan Around Me (after the lab run)
+            objects::labScan();
+        } else if (cmd == "vitals") {  // vitals MS: wait MS, logging your lowest health and whether you went down
+            const double end = util::now() + parseU64(arg(1)) / 1000.0;
+            const Ped me = game::me();
+            const int start = ENTITY::GET_ENTITY_HEALTH(me);
+            int low = start, downs = 0;
+            bool was = false;
+            while (util::now() < end) {
+                low = std::min(low, int(ENTITY::GET_ENTITY_HEALTH(me)));
+                const bool down = PED::IS_PED_RAGDOLL(me) != FALSE;
+                if (down && !was) ++downs;
+                was = down;
+                WAIT(0);
+            }
+            util::log("lab: vitals health %d -> lowest %d, knocked down %d times, alive %d", start, low, downs,
+                      ENTITY::IS_ENTITY_DEAD(me) ? 0 : 1);
         } else if (cmd == "state") logState(arg(1).empty() ? "state" : arg(1).c_str());
         else if (cmd == "vcreate") {  // vcreate MODEL: a vehicle 6 m ahead, kept as $veh (name or 0x key)
             const uint64_t key = modelArg(arg(1).empty() ? "cheetah2" : arg(1));
@@ -1020,6 +1110,57 @@ void run(const std::vector<std::string>& lines) {
             const Vector3 p = game::coords(game::mover());
             util::log("lab: undo from %.1f %.1f %.1f", p.x, p.y, p.z);
             bookmarks::undo();
+        } else if (cmd == "jump") {  // jump: the game's own jump task on you, then the flight traced until you've landed
+            Ped e = game::me();
+            // jump [LEVEL]: the game's jump task; with a level (0 High, 1 Higher, 2 Sky) Super Jump's launch is forced at
+            // that level too, in case the task's jump isn't seen as one. Then the flight traced until you've landed.
+            // "jump watch": no task, wait up to 10 s for you to jump yourself (keys sent from outside), then trace.
+            const bool watch = arg(1) == "watch";
+            if (!watch) TASK::TASK_JUMP(e, TRUE);
+            int jf = -1;
+            for (int i = 0; i < (watch ? 600 : 30) && jf < 0; ++i) { WAIT(0); if (PED::IS_PED_JUMPING(e)) jf = i; }
+            util::log("lab: jump: jumping after %d frames", jf);
+            if (!watch && !arg(1).empty()) features::labLaunch(atoi(arg(1).c_str()));
+            const double t0 = util::now();
+            float top = game::coords(e).z, z0 = top, minVz = 0;
+            int rag = 0, frames = 0, fallF = 0;
+            bool left = false;
+            while (util::now() - t0 < 14.0) {
+                WAIT(0);
+                ++frames;
+                const Vector3 c = game::coords(e);
+                static float lastZ = 0;
+                static double lastT = 0;
+                const double tn = util::now();
+                if (lastT > 0 && tn - lastT > 0.001 && tn - lastT < 0.2) minVz = std::min(minVz, float((c.z - lastZ) / (tn - lastT)));
+                lastZ = c.z;
+                lastT = tn;
+                top = std::max(top, c.z);
+                if (PED::IS_PED_RAGDOLL(e)) ++rag;
+                if (PED::IS_PED_FALLING(e)) ++fallF;
+                if (c.z > z0 + 1.f) left = true;
+                if (left && !ENTITY::IS_ENTITY_IN_AIR(e) && !PED::IS_PED_FALLING(e) && c.z < z0 + 3.f && util::now() - t0 > 1.0) break;
+            }
+            util::log("lab: jump %.1f m up, fastest fall %.1f m/s, ragdoll frames %d, falling frames %d, of %d, %.1f s", top - z0, -minVz, rag, fallF, frames, util::now() - t0);
+        } else if (cmd == "vdmg") {  // vdmg X Y Z DAMAGE RADIUS: SET_VEHICLE_DAMAGE on the last spawned vehicle (offsets in its axes)
+            const Entity v = g_lastVeh;
+            const bool ok = game::nativeOk(0xA1DD317EA8FD4F29ull);
+            const float before = game::exists(v) ? VEHICLE::GET_VEHICLE_BODY_HEALTH(v) : -1.f;
+            if (ok && game::exists(v)) {
+                VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(v, TRUE);
+                vh::invoke<void>(0xA1DD317EA8FD4F29ull, v, float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())),
+                                 float(atof(arg(4).c_str())), float(atof(arg(5).c_str())), TRUE);
+            }
+            util::log("lab: vdmg native %s, body %.0f -> %.0f", ok ? "present" : "MISSING", before, game::exists(v) ? VEHICLE::GET_VEHICLE_BODY_HEALTH(v) : -1.f);
+        } else if (cmd == "floors") {  // floors X Y: every floor straight down there; tpz X Y Z: teleportToGround with a height
+            const std::vector<float> f = game::floorsAt(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), 400.f);
+            std::string out;
+            for (float z : f) out += util::fmt(" %.1f", z);
+            util::log("lab: floors (%zu):%s", f.size(), out.c_str());
+        } else if (cmd == "tpz") {
+            float z = 0;
+            const bool ok = game::teleportToGround(game::mover(), float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), &z);
+            util::log("lab: tpz landed %.1f (%s)", z, ok ? "floor" : "map height");
         } else if (cmd == "where") {
             const Vector3 p = game::coords(game::mover());
             util::log("lab: at %.1f %.1f %.1f heading %.1f", p.x, p.y, p.z, game::heading(game::mover()));
@@ -1055,7 +1196,10 @@ void run(const std::vector<std::string>& lines) {
             // tp X Y Z [HEADING_RAD]: move the player
             Ped e = game::me();
             bookmarks::rememberSpot();
-            game::teleport(e, game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str()))));
+            if (arg(3).empty() || atof(arg(3).c_str()) == 0.0)  // no Z: find the ground
+                game::teleportToGround(e, float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), 100.f);
+            else
+                game::teleport(e, game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str()))));
             if (!arg(4).empty()) ENTITY::SET_ENTITY_HEADING(e, float(atof(arg(4).c_str())));  // radians
         } else if (cmd == "goto") {
             // goto E DIST SPEED: run straight ahead
@@ -1106,6 +1250,347 @@ void run(const std::vector<std::string>& lines) {
             util::log("lab: ragdoll %d", PED::IS_PED_RAGDOLL(e) ? 1 : 0);
             util::log("lab: %s %.2f: avg speed %.2f m/s over %d frames, moved %.2f m in %.2f s (%.2f m/s)", cmd.c_str(), val,
                       n ? sum / n : 0.0, n, game::dist(p0, p1), dt, game::dist(p0, p1) / dt);
+        } else if (cmd == "dims") {
+            // dims TARGET [KEY]: GET_MODEL_DIMENSIONS with the full 64-bit model key (TARGET's model, or KEY)
+            const Entity e = entityArg(arg(1).empty() ? "me" : arg(1));
+            const uint64_t key = arg(2).empty() ? game::modelOf(e) : modelArg(arg(2));
+            alignas(16) float mn[4] = {}, mx[4] = {};
+            nativeInit(0x2FAB58182347222Aull);
+            nativePush64(key);
+            nativePush64(reinterpret_cast<uint64_t>(mn));
+            nativePush64(reinterpret_cast<uint64_t>(mx));
+            nativeCall();
+            util::log("lab: dims %016llX min (%.3f, %.3f, %.3f) max (%.3f, %.3f, %.3f)", (unsigned long long)key, mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]);
+        } else if (cmd == "bones") {
+            // bones TARGET: GTA VI bone ids are joaat(lower-case GTA V bone name); logs each bone's offset from the entity
+            const Entity e = entityArg(arg(1).empty() ? "me" : arg(1));
+            const Vector3 o = game::coords(e);
+            static const char* const kB[] = {"skel_root", "skel_pelvis", "skel_spine_root", "skel_spine0", "skel_spine1", "skel_spine2",
+                "skel_spine3", "skel_neck_1", "skel_head", "skel_l_clavicle", "skel_l_upperarm", "skel_l_forearm", "skel_l_hand",
+                "skel_r_clavicle", "skel_r_upperarm", "skel_r_forearm", "skel_r_hand", "skel_l_thigh", "skel_l_calf", "skel_l_foot",
+                "skel_l_toe0", "skel_r_thigh", "skel_r_calf", "skel_r_foot", "skel_r_toe0", "skel_neck0", "skel_neck1", "skel_neck_2",
+                "skel_l_finger00", "skel_r_finger00", "ik_head", "facial_facialroot", "skel_spine4", "skel_head_nub"};
+            for (const char* b : kB) {
+                const int h = int(util::joaat(b));
+                const int idx = PED::GET_PED_BONE_INDEX(e, h);
+                const Vector3 c = PED::GET_PED_BONE_COORDS(e, h, game::vec(0, 0, 0));
+                const Vector3 w = idx >= 0 ? ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(e, idx) : Vector3{};
+                util::log("lab: bone %-18s %08X idx %4d coords (%+.2f, %+.2f, %+.2f) world-by-idx (%+.2f, %+.2f, %+.2f)", b, uint32_t(h), idx,
+                          c.x - o.x, c.y - o.y, c.z - o.z, idx >= 0 ? w.x - o.x : 0.f, idx >= 0 ? w.y - o.y : 0.f, idx >= 0 ? w.z - o.z : 0.f);
+            }
+        } else if (cmd == "builder") {
+            // builder on | off | state | ACTION (place, mode, next, turn_l, ...): Builder Mode by script
+            const std::string a = arg(1);
+            if (a == "on") builder::setActive(true);
+            else if (a == "off") builder::setActive(false);
+            else if (!a.empty() && a != "state") builder::labAct(a);
+            builder::labState();
+        } else if (cmd == "rayz") {
+            // rayz X Y FLAGS: straight down from 30 m above X, Y; what it hits first
+            const float x = float(atof(arg(1).c_str())), y = float(atof(arg(2).c_str()));
+            Entity e;
+            Vector3 at{}, n{};
+            const bool hit = game::rayHit(game::vec(x, y, 60.f), game::vec(x, y, -20.f), int(parseU64(arg(3))), game::me(), &e, &at, &n);
+            util::log("lab: rayz %s at z %.2f entity %s model %016llX", hit ? "hit" : "miss", at.z, e.valid() && game::exists(e) ? "yes" : "no",
+                      e.valid() && game::exists(e) ? (unsigned long long)game::modelOf(e) : 0ull);
+        } else if (cmd == "rayveh") {
+            // rayveh FLAGS: straight down onto each of the 4 nearest vehicles (not yours)
+            int n = 0;
+            for (const Vehicle& v : game::vehiclesNear(game::me(), 16)) {
+                if (n++ >= 4) break;
+                const Vector3 c = game::coords(v);
+                Entity e;
+                Vector3 at{}, nn{};
+                const bool hit = game::rayHit(game::vec(c.x, c.y, c.z + 20.f), game::vec(c.x, c.y, c.z - 20.f), int(parseU64(arg(1))), game::me(), &e, &at, &nn);
+                util::log("lab: rayveh %016llX (%.1f, %.1f) z %.2f frozen? coll %d: %s at z %.2f entity %s", (unsigned long long)game::modelOf(v), c.x, c.y, c.z,
+                          int(ENTITY::GET_ENTITY_COLLISION_DISABLED(v)), hit ? "hit" : "miss", at.z, e.valid() && e == v ? "that car" : e.valid() ? "other" : "none");
+            }
+        } else if (cmd == "vbones") {
+            // vbones TARGET: a vehicle's wheel bones by hash and by name
+            const Entity e = entityArg(arg(1).empty() ? "myveh" : arg(1));
+            const Vector3 o = game::coords(e);
+            static const char* const kB[] = {"wheel_lf", "wheel_rf", "wheel_lr", "wheel_rr", "chassis", "bodyshell", "door_dside_f", "bonnet", "boot"};
+            for (const char* b : kB) {
+                const int byHash = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(e, int(util::joaat(b)));
+                const int byName = vh::invoke<int>(0x3893EDB145357016ull, e, b);
+                const int idx = byHash >= 0 ? byHash : byName;
+                const Vector3 w = idx >= 0 ? ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(e, idx) : o;
+                util::log("lab: vbone %-14s by hash %4d by name %4d world (%+.2f, %+.2f, %+.2f)", b, byHash, byName, w.x - o.x, w.y - o.y, w.z - o.z);
+            }
+        } else if (cmd == "rot") {
+            const Entity e = entityArg(arg(1).empty() ? "me" : arg(1));
+            const Vector3 r = ENTITY::GET_ENTITY_ROTATION(e, 2), f = ENTITY::GET_ENTITY_FORWARD_VECTOR(e);
+            const Vector3 o = game::coords(e), a = game::offset(e, 0, 1, 0), u = game::offset(e, 0, 0, 1), rr = game::offset(e, 1, 0, 0);
+            util::log("lab: rot (%.3f, %.3f, %.3f) heading %.3f fwd (%.3f, %.3f, %.3f) offset fwd (%.3f, %.3f, %.3f) up (%.3f, %.3f, %.3f) right (%.3f, %.3f, %.3f)",
+                      r.x, r.y, r.z, game::heading(e), f.x, f.y, f.z, a.x - o.x, a.y - o.y, a.z - o.z, u.x - o.x, u.y - o.y, u.z - o.z,
+                      rr.x - o.x, rr.y - o.y, rr.z - o.z);
+        } else if (cmd == "alpha") {
+            const Entity e = entityArg(arg(1));
+            ENTITY::SET_ENTITY_ALPHA(e, int(parseU64(arg(2))), FALSE);
+            util::log("lab: alpha -> %d", ENTITY::GET_ENTITY_ALPHA(e));
+        } else if (cmd == "freeze") {
+            const Entity e = entityArg(arg(1));
+            ENTITY::FREEZE_ENTITY_POSITION(e, arg(2) != "0");
+            util::log("lab: freeze %s", arg(2).c_str());
+        } else if (cmd == "collide") {
+            const Entity e = entityArg(arg(1));
+            ENTITY::SET_ENTITY_COLLISION(e, arg(2) != "0", arg(2) != "0", FALSE);
+            util::log("lab: collide %s", arg(2).c_str());
+        } else if (cmd == "gravity") {
+            const Entity e = entityArg(arg(1));
+            ENTITY::SET_ENTITY_HAS_GRAVITY(e, arg(2) != "0");
+            util::log("lab: gravity %s", arg(2).c_str());
+        } else if (cmd == "vel") {
+            const Entity e = entityArg(arg(1));
+            ENTITY::SET_ENTITY_VELOCITY(e, game::vec(float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), float(atof(arg(4).c_str()))));
+            WAIT(0);
+            const Vector3 v = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE);
+            util::log("lab: vel now (%.2f, %.2f, %.2f)", v.x, v.y, v.z);
+        } else if (cmd == "move") {  // move TARGET R F U: put it at an offset from you
+            const Entity e = entityArg(arg(1));
+            game::teleport(e, game::offset(game::me(), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), float(atof(arg(4).c_str()))));
+        } else if (cmd == "rocket") {
+            // rocket WEAPON [UP] [SPEED] [OWNER]: SHOOT_SINGLE_BULLET_BETWEEN_COORDS from UP m above a point 25 m ahead down to it
+            const uint32_t w = arg(1).empty() ? 0xFFE8A461u : hashArg(arg(1));
+            const float up = arg(2).empty() ? 60.f : float(atof(arg(2).c_str()));
+            const float speed = arg(3).empty() ? -1.f : float(atof(arg(3).c_str()));
+            Vector3 to = game::offset(game::me(), 0, 25, 0);
+            float z = 0;
+            if (game::groundZ(to, &z)) to.z = z;
+            const Vector3 from = game::vec(to.x + 8.f, to.y + 8.f, to.z + up);
+            const Entity owner = arg(4) == "me" ? Entity(game::me()) : Entity{};
+            nativeInit(0x389F90D37989AB34ull);
+            const Vector3 args3[2] = {from, to};
+            for (const Vector3& v : args3) { uint64_t c[2]; memcpy(c, &v, 16); nativePush64(c[0]); nativePush64(c[1]); }
+            nativePush64(250);  // damage
+            nativePush64(1);    // p3
+            nativePush64(w);
+            nativePush64(owner.a); nativePush64(owner.b);
+            nativePush64(1);    // audible
+            float sp = speed; uint32_t spb; memcpy(&spb, &sp, 4); nativePush64(spb);
+            nativePush64(0);
+            nativeCall();
+            util::log("lab: rocket %08X from (%.1f, %.1f, %.1f) to (%.1f, %.1f, %.1f) speed %.1f", w, from.x, from.y, from.z, to.x, to.y, to.z, speed);
+        } else if (cmd == "boom") {  // boom TYPE SIZE [AHEAD]: ADD_EXPLOSION ahead of you
+            Vector3 at = game::offset(game::me(), 0, arg(3).empty() ? 20.f : float(atof(arg(3).c_str())), 0);
+            float z = 0;
+            if (game::groundZ(at, &z)) at.z = z;
+            FIRE::ADD_EXPLOSION(at, int(parseU64(arg(1))), arg(2).empty() ? 1.f : float(atof(arg(2).c_str())), TRUE, FALSE, 1.0f);
+            util::log("lab: boom type %s at (%.1f, %.1f, %.1f)", arg(1).c_str(), at.x, at.y, at.z);
+        } else if (cmd == "shake") {  // shake NAME AMP: SHAKE_GAMEPLAY_CAM(joaat-free int? try a name hash), amplitude
+            CAM::SHAKE_GAMEPLAY_CAM(int(hashArg(arg(1))), float(atof(arg(2).c_str())));
+            util::log("lab: shake %s %s", arg(1).c_str(), arg(2).c_str());
+        } else if (cmd == "fire") {  // fire [AHEAD]: START_SCRIPT_FIRE
+            Vector3 at = game::offset(game::me(), 0, arg(1).empty() ? 8.f : float(atof(arg(1).c_str())), 0);
+            float z = 0;
+            if (game::groundZ(at, &z)) at.z = z;
+            const int f = FIRE::START_SCRIPT_FIRE(at, 25.0f, 0, 1.0f, 0);
+            util::log("lab: fire -> %d", f);
+        } else if (cmd == "obj") {  // obj NAME|0xKEY [AHEAD]: spawnObject, kept as $obj ($veh slot is separate)
+            const uint64_t key = modelArg(arg(1));
+            const bool loaded = game::loadModel(key, 5000);
+            Object o;
+            const BOOL ok = spawnObject(key, game::offset(game::me(), 0, arg(2).empty() ? 5.f : float(atof(arg(2).c_str())), 1.f), &o);
+            if (ok) g_lastObj = o;
+            util::log("lab: obj %016llX loaded %d -> %s %llX:%llX", (unsigned long long)key, loaded ? 1 : 0, ok ? "ok" : "FAILED",
+                      (unsigned long long)o.a, (unsigned long long)o.b);
+        } else if (cmd == "valid") {  // valid NAME...: is each model name known to the game (and what kind)
+            for (size_t i = 1; i < t.size(); ++i) {
+                const uint64_t key = modelArg(t[i]);
+                util::log("lab: valid %s %016llX valid %d veh %d ped %d", t[i].c_str(), (unsigned long long)key,
+                          game::modelValid(key) ? 1 : 0, game::modelIsVehicle(key) ? 1 : 0, game::modelIsPed(key) ? 1 : 0);
+            }
+        } else if (cmd == "validfile") {  // validfile FILE: each name in lab\FILE (one per line); logs the ones the game knows
+            int k = 0, hits = 0;
+            std::string acc;
+            for (const std::string& l : util::readLines(util::dataDir() + L"lab\\" + util::toWide(arg(1)))) {
+                const std::string nm = util::trim(l);
+                if (nm.empty()) continue;
+                const uint64_t key = util::modelKey(nm);
+                if (game::modelValid(key)) {
+                    const bool veh = game::modelIsVehicle(key), ped = game::modelIsPed(key);
+                    acc += util::fmt("%s%s ", nm.c_str(), veh ? "(veh)" : ped ? "(ped)" : "");
+                    if (++hits % 8 == 0) { util::log("lab: validfile %s", acc.c_str()); acc.clear(); }
+                }
+                if (++k % 200 == 0) WAIT(0);
+            }
+            if (!acc.empty()) util::log("lab: validfile %s", acc.c_str());
+            util::log("lab: validfile %d valid of %d", hits, k);
+        } else if (cmd == "light") {  // light SECONDS R G B RANGE INTENSITY [AHEAD] [UP]: DRAW_LIGHT_WITH_RANGE every frame
+            const Vector3 at = game::offset(game::me(), 0, arg(7).empty() ? 6.f : float(atof(arg(7).c_str())),
+                                            arg(8).empty() ? 1.5f : float(atof(arg(8).c_str())));
+            const int frames = int(float(atof(arg(1).c_str())) * 60.f);
+            for (int i = 0; i < frames; ++i) {
+                GRAPHICS::DRAW_LIGHT_WITH_RANGE(at, atoi(arg(2).c_str()), atoi(arg(3).c_str()), atoi(arg(4).c_str()),
+                                                float(atof(arg(5).c_str())), float(atof(arg(6).c_str())));
+                WAIT(0);
+            }
+            util::log("lab: light done (%d frames)", frames);
+        } else if (cmd == "bolt") {  // bolt [AHEAD]: _FORCE_LIGHTNING_FLASH_AT_COORDS that far ahead (default 30 m)
+            const Vector3 at = game::offset(game::me(), 0, arg(1).empty() ? 30.f : float(atof(arg(1).c_str())), 0.f);
+            MISC::_FORCE_LIGHTNING_FLASH_AT_COORDS(at);
+            util::log("lab: bolt at (%.1f, %.1f, %.1f)", at.x, at.y, at.z);
+        } else if (cmd == "efly") {  // efly TARGET SECONDS: move it from 60 m up ahead down to the ground ahead, a frame at a time
+            const Entity e = entityArg(arg(1));
+            const float secs = arg(2).empty() ? 2.f : float(atof(arg(2).c_str()));
+            const Vector3 to = game::offset(game::me(), 0, 25.f, -1.f), from = game::vec(to.x + 40.f, to.y + 40.f, to.z + 60.f);
+            ENTITY::SET_ENTITY_COLLISION(e, FALSE, FALSE, FALSE);
+            const int frames = int(secs * 60.f);
+            for (int i = 0; i <= frames; ++i) {
+                const float u = float(i) / float(frames);
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(e, game::vec(from.x + (to.x - from.x) * u, from.y + (to.y - from.y) * u, from.z + (to.z - from.z) * u), FALSE, FALSE, FALSE, 0.f);
+                ENTITY::SET_ENTITY_ROTATION(e, game::vec(float(i) * 7.f, float(i) * 4.f, 0.f), 2, FALSE);
+                if (i % 6 == 0) FIRE::ADD_EXPLOSION(game::coords(e), 0, 0.25f, FALSE, FALSE, 0.f);
+                WAIT(0);
+            }
+            util::log("lab: efly done at (%.1f, %.1f, %.1f)", game::coords(e).x, game::coords(e).y, game::coords(e).z);
+        } else if (cmd == "objscan") {  // objscan [RANGE]: rays all round the camera; every object model hit, with its size
+            const float range = arg(1).empty() ? 120.f : float(atof(arg(1).c_str()));
+            const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD();
+            std::map<uint64_t, int> seen;
+            std::map<uint64_t, Entity> one;
+            int rays = 0;
+            for (int el = -40; el <= 10; el += 3)
+                for (int az = 0; az < 360; az += 3) {
+                    const float e = float(el) * 0.0174533f, z = float(az) * 0.0174533f;
+                    const Vector3 to = game::vec(c.x + std::cos(z) * std::cos(e) * range, c.y + std::sin(z) * std::cos(e) * range, c.z + std::sin(e) * range);
+                    const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(c, to, -1, game::me(), 7);
+                    alignas(16) uint64_t hit[2] = {}, endc[2] = {}, norm[2] = {}, ent[2] = {};
+                    vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, endc, norm, ent, FALSE);
+                    ++rays;
+                    if (rays % 40 == 0) WAIT(0);
+                    Entity en; en.a = ent[0]; en.b = ent[1];
+                    if (!(hit[0] & 0xFF) || !game::exists(en) || !ENTITY::IS_ENTITY_AN_OBJECT(en)) continue;
+                    const uint64_t m = game::modelOf(en);
+                    if (!seen[m]++) one[m] = en;
+                }
+            util::log("lab: objscan %d rays, %d object models", rays, int(seen.size()));
+            for (auto& [m, n] : seen) {
+                engine::Vec3 mn{}, mx{};
+                const bool ok = hitbox::bounds(m, &mn, &mx);
+                const Vector3 at = game::coords(one[m]);
+                util::log("lab: objscan model %016llX hits %d size %.2f x %.2f x %.2f at (%.1f, %.1f, %.1f) dist %.0f", (unsigned long long)m, n,
+                          ok ? mx.x - mn.x : 0.f, ok ? mx.y - mn.y : 0.f, ok ? mx.z - mn.z : 0.f, at.x, at.y, at.z, game::dist(at, c));
+            }
+        } else if (cmd == "objrow") {  // objrow KEY...: those objects in a row 10 m ahead of you, frozen, a camera on them
+            const Vector3 me = game::coords(game::me());
+            const Vector3 ahead = game::offset(game::me(), 0, 1.f, 0);
+            const float fl = std::max(0.01f, std::sqrt((ahead.x - me.x) * (ahead.x - me.x) + (ahead.y - me.y) * (ahead.y - me.y)));
+            const Vector3 fw = game::vec((ahead.x - me.x) / fl, (ahead.y - me.y) / fl, 0.f);
+            const Vector3 rt = game::vec(fw.y, -fw.x, 0.f);
+            const int n = int(t.size()) - 1;
+            const float gap = 4.5f;
+            const Vector3 mid = game::vec(me.x + fw.x * 10.f, me.y + fw.y * 10.f, me.z + 2.0f);
+            for (int i = 0; i < n; ++i) {
+                const uint64_t key = modelArg(t[size_t(i) + 1]);
+                const float side = (float(i) - float(n - 1) * 0.5f) * gap;
+                const Vector3 p = game::vec(mid.x + rt.x * side, mid.y + rt.y * side, mid.z);
+                Object o;
+                const bool loaded = game::loadModel(key, 3000);
+                const BOOL ok = loaded && spawnObject(key, p, &o);
+                if (ok) { ENTITY::FREEZE_ENTITY_POSITION(o, TRUE); g_rowObjs.push_back(o); g_lastObj = o; }
+                const Vector3 got = ok ? game::coords(o) : p;
+                util::log("lab: objrow %d %016llX loaded %d spawned %d at (%.1f, %.1f, %.1f)", i, (unsigned long long)key, loaded ? 1 : 0,
+                          ok ? 1 : 0, got.x, got.y, got.z);
+            }
+            const float back = std::max(8.f, float(n) * gap * 0.95f);
+            labCamLook(game::vec(mid.x - fw.x * back, mid.y - fw.y * back, mid.z + 2.5f), mid);
+        } else if (cmd == "camlook") {  // camlook X Y Z DIST YAWDEG HEIGHT: a script camera DIST m from the point, looking at it
+            const Vector3 at = game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())));
+            const float dist = float(atof(arg(4).c_str())), yaw = float(atof(arg(5).c_str())) * 0.0174533f;
+            labCamLook(game::vec(at.x + std::sin(yaw) * dist, at.y - std::cos(yaw) * dist, at.z + float(atof(arg(6).c_str()))), at);
+        } else if (cmd == "camoff") {
+            labCamOff();
+        } else if (cmd == "objclear") {
+            for (Entity& e : g_rowObjs) game::deleteEntity(e);
+            labCamOff();
+            util::log("lab: objclear %d", int(g_rowObjs.size()));
+            g_rowObjs.clear();
+        } else if (cmd == "ray") {  // ray [DIST]: a probe from the camera along its aim; logs what it hit
+            const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD();
+            const Vector3 d = game::rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2));
+            const float len = arg(1).empty() ? 150.f : float(atof(arg(1).c_str()));
+            const Vector3 to = game::vec(c.x + d.x * len, c.y + d.y * len, c.z + d.z * len);
+            const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(c, to, -1, game::me(), 7);
+            alignas(16) uint64_t hit[2] = {}, endc[2] = {}, norm[2] = {}, ent[2] = {};
+            const uint32_t st = vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, endc, norm, ent, FALSE);
+            Entity e; e.a = ent[0]; e.b = ent[1];
+            const float* ep = reinterpret_cast<const float*>(endc);
+            const bool ex = game::exists(e);
+            util::log("lab: ray status %u hit %d at (%.1f, %.1f, %.1f) entity %llX:%llX exists %d ped %d veh %d obj %d model %016llX", st, int(hit[0] & 0xFF),
+                      ep[0], ep[1], ep[2], (unsigned long long)e.a, (unsigned long long)e.b, ex ? 1 : 0, ex && ENTITY::IS_ENTITY_A_PED(e) ? 1 : 0,
+                      ex && ENTITY::IS_ENTITY_A_VEHICLE(e) ? 1 : 0, ex && ENTITY::IS_ENTITY_AN_OBJECT(e) ? 1 : 0,
+                      (unsigned long long)(ex ? game::modelOf(e) : 0));
+            if (ex) g_lastObj = e;
+        } else if (cmd == "pos") {  // pos TARGET: where it is, relative to you too
+            const Entity e = entityArg(arg(1));
+            const Vector3 c = game::coords(e), m = game::coords(game::me());
+            float gz = 0;
+            const bool g = game::groundZ(c, &gz);
+            util::log("lab: pos (%.2f, %.2f, %.2f) rel you (%+.2f, %+.2f, %+.2f) ground %s %.2f heading %.2f", c.x, c.y, c.z, c.x - m.x, c.y - m.y,
+                      c.z - m.z, g ? "at" : "unknown", gz, game::heading(e));
+        } else if (cmd == "place") {  // place TARGET R F U: SET_ENTITY_COORDS_NO_OFFSET at an offset from you
+            const Entity e = entityArg(arg(1));
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(e, game::offset(game::me(), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), float(atof(arg(4).c_str()))),
+                                                FALSE, FALSE, FALSE, -1.0f);
+        } else if (cmd == "head") {  // head TARGET RADIANS
+            ENTITY::SET_ENTITY_HEADING(entityArg(arg(1)), float(atof(arg(2).c_str())));
+        } else if (cmd == "aboom") {  // aboom TYPE SIZE AHEAD UP [AUDIBLE] [INVISIBLE] [SHAKE]: an explosion in the air
+            const Vector3 at = game::offset(game::me(), 0, float(atof(arg(3).c_str())), float(atof(arg(4).c_str())));
+            FIRE::ADD_EXPLOSION(at, int(parseU64(arg(1))), float(atof(arg(2).c_str())), arg(5) != "0", arg(6) == "1",
+                                arg(7).empty() ? 0.f : float(atof(arg(7).c_str())));
+            util::log("lab: aboom type %s size %s", arg(1).c_str(), arg(2).c_str());
+        } else if (cmd == "efire") {  // efire TARGET: START_ENTITY_FIRE
+            const Entity e = entityArg(arg(1));
+            FIRE::START_ENTITY_FIRE(e, 1.0f, 0, 0);
+            util::log("lab: efire started");
+        } else if (cmd == "menu") {  // menu Row>Row>Row: open the menu there (the last row highlighted), as with the keys
+            std::vector<std::string> path;
+            for (const std::string& part : util::split(util::trim(line.substr(4)), '>'))
+                if (!util::trim(part).empty()) path.push_back(util::trim(part));
+            std::string err;
+            const bool ok = ui::labNav(path, &err);
+            util::log("lab: menu %s%s", ok ? "ok" : "FAILED: ", err.c_str());
+            util::log("lab: rows %s", ui::labRows().c_str());
+        } else if (cmd == "press") {  // press: Enter on the highlighted row
+            util::log("lab: press %s", ui::labPress() ? "ok" : "FAILED (menu closed?)");
+            WAIT(0);
+            util::log("lab: rows %s", ui::labRows().c_str());
+        } else if (cmd == "adj") {  // adj N: Left/Right N times on the highlighted row (negative: left)
+            const int n = atoi(arg(1).c_str());
+            bool ok = true;
+            for (int i = 0; i < std::abs(n); ++i) ok = ui::labAdjust(n < 0 ? -1 : 1) && ok;
+            util::log("lab: adj %d %s", n, ok ? "ok" : "FAILED");
+            util::log("lab: rows %s", ui::labRows().c_str());
+        } else if (cmd == "down") {  // down N: the highlight N rows down (negative: up)
+            util::log("lab: down %s", ui::labMove(atoi(arg(1).c_str())) ? "ok" : "FAILED");
+        } else if (cmd == "rows") {
+            util::log("lab: rows %s", ui::labRows().c_str());
+        } else if (cmd == "projtest") {  // projtest: the game's own projection vs hitbox.cpp's for a few points round you
+            const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD(), r = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
+            const Vector3 gc = CAM::GET_GAMEPLAY_CAM_COORD(), gr = CAM::GET_GAMEPLAY_CAM_ROT(2);
+            util::log("lab: cam final (%.2f %.2f %.2f) rot (%.3f %.3f %.3f) fov %.2f | gameplay (%.2f %.2f %.2f) rot (%.3f %.3f %.3f) fov %.2f | aspect %.3f",
+                      c.x, c.y, c.z, r.x, r.y, r.z, CAM::GET_FINAL_RENDERED_CAM_FOV(), gc.x, gc.y, gc.z, gr.x, gr.y, gr.z,
+                      CAM::GET_GAMEPLAY_CAM_FOV(), ui::winAspect());
+            const Entity me = game::me();
+            const Vector3 pts[] = {game::coords(me), game::offset(me, 0, 0, 0.7f), game::offset(me, 0, 0, -0.9f), game::offset(me, 1, 0, 0),
+                                   game::offset(me, 0, 5, 0), game::offset(me, 3, 8, 1)};
+            for (const Vector3& w : pts) {
+                alignas(16) float x[4] = {}, y[4] = {};
+                const BOOL on = GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(w, reinterpret_cast<Any>(x), reinterpret_cast<Any>(y));
+                float hx = -1, hy = -1;
+                const bool ok = hitbox::projectPoint(engine::Vec3{w.x, w.y, w.z}, &hx, &hy);
+                util::log("lab: proj (%.1f %.1f %.1f): game %d %.4f %.4f | ours %d %.4f %.4f", w.x, w.y, w.z, on, x[0], y[0], ok, hx, hy);
+            }
+        } else if (cmd == "close") {
+            ui::close();
+            util::log("lab: menu closed");
+        } else if (cmd == "unload") {
+            g_unloaded = true;
+            util::log("lab: unloaded (menu and features stopped; reload with ViceHook's Insert)");
+        } else if (cmd == "del") {  // del TARGET
+            Entity e = entityArg(arg(1));
+            util::log("lab: del -> %s", game::deleteEntity(e) ? "gone" : "still there");
         } else {
             util::log("lab: unknown command %s", cmd.c_str());
         }

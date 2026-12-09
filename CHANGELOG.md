@@ -1,4 +1,183 @@
-# Kerosene changelog
+# Riptide changelog
+
+## 1.4.1 (2026-12-09)
+
+- **Super Jump falls for real**: you come down at the game's own speed instead of floating, in the game's falling
+  pose, and from high up the game's own hard landing and get-up play (still no ragdoll and no damage). Seen in game:
+  a Higher jump fell at 23 m/s, landed, and got up from hands and knees. The old float is still there as
+  Superhuman > Super Jump: Slow Fall (now off by default).
+
+## 1.4.0 (2026-12-09)
+
+Every item below was run in the game (LARP) before this build was handed over, unless it says otherwise.
+
+- **Menu rework**: the main menu is now Player, Vehicles, Weapons, Spawn & Build, Teleport, World, Visuals and Menu
+  Settings. Nothing is linked twice any more (Superhuman, Money & Bank, Animations, Hitboxes, Saved Locations and the
+  No Clip rows each live in one place). Wardrobe, Animations and Money & Bank are under Player.
+- **Builder Mode** (Spawn & Build, or Page Up): fly the Free Cam and build. Four modes: Objects, Vehicles, Peds, and
+  Move & Edit. A see-through ghost of the chosen model sits where the crosshair points (on the surface, or floating in
+  front of the camera with Snap off); Left Click / A puts it there. Move & Edit: whatever the crosshair is on shows its
+  hitbox; click to pick it up, carry it, turn it, click to drop it. Q/E turn, R/F height, T/G tilt, Z/X roll, V flip,
+  [ ] item, , . shelf, Tab mode, C copy what you point at, U undo, Delete delete, N snap. While Builder is on the
+  keyboard and the pad's d-pad / A / B are kept from the game and you can't fire. Every key and every controller
+  button is changeable (Builder Mode > Keyboard & Mouse / Controller).
+- **Vehicle Spawner live preview**: the highlighted car stands see-through where it will go, with its box and name;
+  selecting it makes that car real with you inside. **Position, Turn & Flip** moves it left / right / out / up, turns
+  it, flips it. The Ped Spawner has Position & Turn and the Object Spawner Position & Rotation (move, tilt, roll, flip).
+  They keep the last model you highlighted while you adjust.
+- **Vehicle Options**: Spawned Cars Stay Yours (owned, not stolen, unlocked), Auto Remove Car Alarms (both switchable;
+  the alarm switch was not tried on a car whose alarm was going off).
+- **ESP**: boxes come from each ped's skeleton and each vehicle's model, are clipped at the camera instead of filling
+  the screen, skip the spawner's preview, and Birds & Small Animals is its own switch (off).
+- **Hitboxes**: Body Parts are capsules along the bones with a sphere on the head; vehicles are a body on their real
+  wheels (wheel bones). The Aim Inspector hides in Builder Mode.
+- **Teleports land on the right floor**: a teleport to X Y Z inside a tall building lands on the floor at that height,
+  not the roof. **Teleport to Where You Look** (Home, switchable).
+- **Super Jump**: Land On Your Feet (on): no ragdoll and a held, eased fall, so Sky lands standing.
+- **Player > Keep Perfect Stats**: health, every vital, stamina and no blood or dirt, held all the time.
+- **New logo**: a neon "Riptide" script with a glowing swash under it (riptide-logo.png, made by tools/make_banner_neon.py from the owner's reference); the old banner.png stays as a fallback.
+- Hot reloads remove a preview the old copy left standing.
+- Lab: `floors`, `tpz`, `jump`, `vdmg`, `vbones`, `rayz`, `rayveh`, `builder on|off|state|ACTION`.
+
+## 1.3.0 (2026-12-09)
+
+- **Object Spawner** (main menu, under Peds): spawn any object model in the game in front of you. The game gives its
+  objects no names, only 64-bit keys, so there are three ways to find one:
+  - **Spawn Last Aimed Object**: aim at any object (a gun, the aim button or the Free Cam) and it's remembered; this
+    puts a copy in front of you.
+  - **Nearby Objects > Scan Around Me**: every object model within 80 m, nearest first; select one to spawn it.
+  - **Spawn by Key or Name**: a key as the Aim Inspector shows it (0x...), or a model name.
+  - **Saved Objects** (mods\Riptide\objects.txt): Save Last Spawned adds one with your own name for it; Remove Saved Objects.
+  - **Rocks & Stones**: the boulders and stones the meteor showers use.
+  - **Live Preview** (on by default): the highlighted object stands see-through exactly where it will go, out where
+    you're looking, with its box, its footprint on the ground, and its name and size. Selecting the row turns the
+    preview into the real object right there.
+  - **Object Options** (saved): Live Preview, distance, Frozen (or a loose object that falls and can be pushed about), On The
+    Ground, Solid, Turn, Despawn Previous, Show Its Hitbox. Delete Last / Delete All Spawned.
+- Play-tested in LARP: the scan found 22 models in the swamp, an aimed object, a scanned object, a frozen boulder and
+  a loose rock were spawned and sat on the ground, a save went to objects.txt, Delete All removed all four.
+- Lab: `objs`, `ospawn KEY`, `oscan`.
+
+## 1.2.0 (2026-12-08)
+
+Fun's effects are now things in the game's own world, so they show in recordings (OBS Game Capture records the
+game's picture, never Riptide's overlay). Every effect below was run in the game (LARP) with screenshots before this
+build was handed over.
+
+- **Meteors are real burning rocks**: boulders and rocks from the game's own map (found on Mount Kalaga), set on fire
+  and tumbling, with a trail of fireballs and smoke behind them and an orange glow that lights the ground below as
+  they come in. They come in slower and shallower, so you can watch them cross the sky, and hit whatever is in the way
+  (a building, a tree, a car) instead of passing through it. Huge meteors bring three more rocks with them.
+- **Rocks Stay After Impact** (on by default): the rock is left half buried in its crater, burning for a few seconds,
+  and removed after 30 s (the last 12 stay).
+- **Black Hole**: a ring of rocks and stones circling it (half of them burning), a violet light, dark smoke at its
+  centre and lightning striking into it (never within 15 m of you).
+- **Tornado**: a real column of smoke from the ground into the sky, rocks and stones whirling round it, and lightning
+  in the storm around it.
+- **Orbital Strike**: three lightning bolts, white flashes running down from the sky and a cold light that brightens
+  until it hits.
+- **Shockwave**: five rings of smoke thrown up along the ground, racing out from you.
+- **Fireworks**: rings of sparkling flashes round each burst, which also casts a coloured light. The bursts themselves
+  are the game's orange flashes; Draw On Screen Too adds the coloured sparks.
+- **Draw On Screen Too** (off by default): the old overlay glows on top (meteor streaks, the black hole's disc, the
+  tornado's shape, beams, rings and sparks). They don't record.
+- **Meteor Glow** replaces Glowing Streak (it's a real light now).
+- Fixed a crash (also in 1.1.0): the black hole, tornado and shockwave knocked out animals they caught (swamp birds),
+  which froze the game and then crashed it. They now knock out only people on foot; Superhuman's throws too.
+- After ViceHook's Insert reload, rocks the old copy left behind are removed.
+
+## 1.1.0 (2026-12-08)
+
+Every new command below was run in the game (LARP) during a play test of my own, with screenshots
+(`tools/playtest/shots`), before this build was handed over.
+
+- **Ped spawner with a live preview**: highlight a ped in any spawner list and it hovers in front of you, see-through and
+  turning, inside its hitbox with its skeleton, a ring on the ground where it will stand, and its name and height.
+  Selecting spawns it right there. Leaving the list or closing the menu removes the preview. **Spawn Options** (top of
+  the Ped Spawner): Live Preview, Preview Distance, How Many (1-10, in a ring), Behaviour (Their Own, Wander, Stand
+  Still, Attack You, Fight Anyone Nearby, Run From You, Join Your Bodyguards), Weapon (a gun set, drawn) and Invincible.
+  Delete Last / Delete All Spawned leave peds that joined your bodyguards (Bodyguards > Dismiss All removes them) and say so.
+- **Hitboxes** (main menu, and Visuals): the real 3D box of every ped, vehicle and object around you, turned with them,
+  from the game's own model sizes. Peds can show their box, body parts (head, chest, arms, legs as boxes), skeleton, or
+  box + skeleton; colours by kind (people, police, gangs, animals, vehicles, objects, you). Labels with name and
+  distance never sit on top of each other. **Aim Inspector**: aim at anything for a white box and a panel with its
+  name, type, size, health, speed and model. Range, counts, thickness, labels and your own hitbox are settings.
+- **Fun** page (main menu): Meteor Shower (intensity, area, safe zone, size, harmless blasts, fire trail, glowing streak,
+  camera shake, fires), Meteor Strike and Meteor Barrage on where you aim or your waypoint, Orbital Strike, Shockwave,
+  Launch Everything Up, Black Hole (three pull strengths), Tornado (picks up people and cars), Earthquake, Fireworks,
+  Car Rain, Ped Rain, Clear Rained Cars & Peds and Stop Everything Fun. **Keep Me Safe** (on by default) stops your own
+  meteors, strikes and shockwaves hurting you: a meteor at your feet left you untouched with it on and killed you with
+  it off (God Mode off for both).
+- Fixed: overlay drawings that follow things in the world (ESP, hitboxes) were placed with the camera's angles read as
+  degrees until the first calibration; the game gives radians, so they are right from the first frame now.
+- Fixed: Clear Area said "0 vehicles" when it had cleared them (they go a frame later); it counts them once gone.
+- Thick overlay lines are smooth instead of stair-stepped.
+- Simulator: Fun and Hitboxes are run in it too (144 checks, every native's argument count matches the NativeDB).
+
+## 1.0.0 (2026-12-07)
+
+First Riptide build, forked from Kerosene 0.9.0-alpha (ACDevkit, MIT).
+
+- New name, ocean look and banner. F4 opens the menu under darner.
+- Added Superhuman (all powers and fine settings), Money & Bank (bank balance first, typed amounts, automatic save
+  backup), No Trackers, Saved Outfits in the Wardrobe (Menyoo outfits carry over), and a Free Cam key (F10, Shift for
+  No Clip, Ctrl to move the player to the camera).
+- Ghost Observer moved to F6 under darner, since darner uses F9 for its mouse aiming toggle. F9 is now refused as a hotkey
+  under darner, like F1-F3, F7 and F8.
+- The Christmas theme is no longer forced on.
+- tools/migrate.py carries over ChronoSense, Superhuman, No Trackers, Free Cam and Menyoo outfit settings.
+
+Fixes the same day, after the first play test:
+
+- Bodyguards > Go After (replaces Rampage: Attack Everyone): Off, Gangs, Police, Civilians or Everyone. The squad goes after everyone of that group around you, nearest first, and still defends you from anyone who attacks you. Saved between sessions.
+- Shoves need an attack you pressed (left mouse, R, pad B or right trigger) in the last 1.2 s: in a club the game runs melee moves by itself to push through the crowd, and two people were thrown with no button pressed (13:27 and 13:38 play log). Punches that land are unchanged.
+- No one-hit kills, take two: the share a punch takes is counted from the person's health before the hit. The game's own punch had already taken its bite by then, so in the 13:25 play every first punch read as lethal. The log now shows health before, after, max and the share taken.
+- Under LARP, ESP, the speedometer and other overlay drawings no longer vanish after a menu closes: LARP's borderless window makes itself topmost whenever it's activated, covering ViceHook's overlay, so Riptide lifts the overlay back on top (checked 4 times a second).
+- No one-hit kills (2026-12-08, Dev-gu): every Super Strength punch still throws and ragdolls the person, but takes only part of their health (Strong 34%, Super 40%, Hulk 45%, head 50%). With Punches Can Kill on, about the third body punch (second to the head) kills; anyone left alive is proof against the landing for 3 s.
+- Gore taken out at the owner's word: in play tests no way of taking a head or limb off worked in this build without a visible blast (guns' head explode, point-blank shotgun rounds, an unseen blast). The Gore toggle is gone from Superhuman > Fighting; punches kill and bleed as before.
+- Menu polish (2026-12-08): long list values (Guard Type: Private Security) and info values use the free space left of them instead of being cut; shorter labels where they were cut (Fight Ends After, Ped Density, Pad: Menu Button, Pad: Guards Attack); the help box shows up to 4 lines and glides to its new height instead of jumping; Super Strength's help no longer mentions exploding heads; Current Weapon shows None instead of 0x00000000. The simulator now screenshots every main page.
+- RB + d-pad right sends the bodyguards at the person you aimed at (Menu Settings > Hotkeys > Pad: Bodyguards Attack; paddles are still options there). With RB held, d-pad right no longer moves the menu. the owner's Turtle Beach controller (10F5:7009) sends nothing for its back buttons (tools/padcheck shows what a controller sends), so the RB combos are the defaults now.
+- Squad fixes from the 21:06 play log: killed guards (left at 6-10 health, not flagged dead) are counted down and cleared; they had filled 17 of the 30 places. While you have guards, your own side can't hurt you (a squad firing past you hit you), and a guard steps 3.5 m aside when you stand between it and its target or walk into it. Guards run back to you only once you're 12 m from their place (was 7: half the squad was running instead of shooting) and fight again 4 m out. Attack Aimed Target takes half the squad (at least 3) when others are attacking you too; the newest order replaces older ones. A guard on someone 40+ m away switches to a nearer attacker nobody has. People taken from a gang are never sent at their own gang (they only ran from them). A guard is re-sent to its fight only after 5 s with no shot seen (a fresh task restarts its aim). The log shows combat tasks per guard, seconds since it fired, step-asides and any guard that hurt you.
+- Back paddles (Xbox Elite / Pro controller, read through Windows.Gaming.Input): P1 opens and closes the menu, P2 sends the bodyguards at the person you aimed at. Both are set in Menu Settings > Hotkeys (Pad: Open / Close Menu, Pad: Bodyguards Attack; settings.ini pad_menu, pad_attack). RB + d-pad left still works.
+- Fixed a regression from the previous build: Superhuman cleared your bodyguards' damage flags every frame, so nobody shooting the squad was ever seen (13 guards died before the first attacker was spotted). A guard that runs from two targets in a row stops being sent into fights for 60 s and just follows you (the converted cops ran from every target in turn). SWAT-style tactical units count as police.
+- Bodyguards: no friendly fire (your side can't hurt them). A guard that runs from its target three times in 10 s leaves it to the others for 30 s instead of being re-sent every second (the "stuck, switching" cops); a cop that won't fight a cop isn't sent at police for 60 s.
+- Mind-controlled cops fight for you: someone you take over is taken off the attacker list at once (the squad kept shooting the cops it had just converted, and they could only run). Superhuman punches in a locked-on fist fight throw at once: the game's paired melee move is cleared before the knockout (it held them up, "limp late").
+- Mind Control, Their Weapons = Weapons Above: only people who had a gun when taken get the new gun (on top of their own); the unarmed stay unarmed (the owner's call).
+- Your Superhuman punches no longer throw or burst your own bodyguards (two died that way in a crowd fight). Guards who already hold the gun aren't given it again while a give job is still running, and armed people whose best weapon reads 0 count as armed.
+- Superhuman punches in a crowd fight work again: the greeting guard (no throw without a melee move of yours) missed real punches; a fist fight, or a hit that takes 8+ health, now counts. Bodyguard guns: none of the loadout's guns are valid in this build, so nothing was given; the police's Schlamm DW-9 and Klose K17 are given instead. Attackers count out to 150 m on foot and 400 m in vehicles and aircraft.
+- Bodyguards actually carry guns: the log showed mind-controlled people on "Weapons Above" never held one (the game's loadout give does nothing for them), so they ran in with fists. Guards who should have a gun now get one through the inventory give, drawn, with an endless clip, and are checked again every 5 s. Attackers are looked for past your short nearby list (the foes' and guards' lists, and the people in vehicles and helicopters out to 250 m); only armed guards take an attacker in the air. The split counts only guards still on their feet, and a guard that goes quiet gets its fight back after 3 s instead of 6.
+- Saved outfits (Punisher) are put on live through the game's own outfit code (the call Menyoo makes, checked before
+  use), instead of rebuilding the character, which moved you. When the rebuild is still needed, you're held in place.
+- Ped ESP (and the rest of Visuals) shows as soon as you turn it on; it used to wait 10 s from that moment, so it looked
+  broken. The log now says how many peds were found and what hid the rest, 5 s after Show Peds goes on.
+- Superhuman: trailers, trucks and buses can be punched and kicked anywhere on their body, not just the wheels (reach
+  measured to their side, a head-height ray, and a melee move against their body counts when the game records no hit).
+  Dents land where you hit, on long vehicles too. A car punched 5 times blows up (Advanced > Car Hits to Explode, 0: never).
+- Bodyguards: Mind Control Everyone Nearby (radius 10-150 m; up to 30 with you; their own health; Their Weapons: their
+  own, the Weapons loadout, or fists only), Rampage: Attack Everyone, and Release Mind-Controlled.
+- Superhuman: people are only thrown by damage that came with a punch or kick of yours, and the game's shove flag only
+  counts when they actually move off (greeting people threw them). A car that survives EXPLODE_VEHICLE gets a car
+  explosion 1.5 s later.
+- Bodyguards: Recruit / Attack Aimed work without a gun (LT with no weapon: the ped in the middle of the screen).
+  Attack Aimed Target sends them to the target; unarmed ones always go to theirs. Weapons and Their Weapons apply to
+  the guards you already have, and the weapon is drawn. Mind-controlled people keep to their formation slots (they
+  no longer join the game's group). The squad's state goes to the log 3 s after an attack order.
+- Bodyguards defend you: Superhuman's No Disarms no longer holsters your bodyguards' guns; every guard joins a fight
+  (fewer foes than guards: they share; an ordered target is everyone's); only armed guards run back to their slot
+  mid-fight; a guard that flees its fight is sent back. LT with no gun remembers the ped in the middle of the screen.
+- RB + d-pad left (the menu) no longer leaves you in cover: a cover move right after it is cancelled.
+- Bodyguards split evenly across several attackers and re-split as attackers come and go. A person in a fist fight
+  within 4 m of you is an attacker too (invincible, you take no damage the game reports). A police attacker sets your
+  side and the police's to fight each other, so mind-controlled cops shoot cops. New foes go to the log with why.
+- Teleport to Waypoint has a hotkey: End (change it in Menu Settings > Hotkeys).
+- Teleports wait up to 10 s for the ground to stream in before landing; "the ground didn't load" should be rare.
+- New: Unlimited Special Ability (Player page), via the game's special-ability refill (checked before use).
+- Every option now saves to Riptide\options.ini as you change it and loads at start. migrate.py --vicex carries over
+  ViceX switches.
+- Removed rows that could only say "not possible here" (Reveal Map, mission skips, custom RGB paint, Upgrade Parts,
+  NPC animation and clothing rows).
+
+Kerosene's own history follows.
 
 Kerosene was called Vice VI up to 0.4.2-alpha; entries before 0.5.0 use the old names.
 

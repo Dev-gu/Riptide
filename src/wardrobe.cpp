@@ -1,4 +1,4 @@
-// Kerosene - wardrobe: the story characters' clothing, hair and cosmetics through the game's own inventory.
+// Riptide - wardrobe: the story characters' clothing, hair and cosmetics through the game's own inventory.
 //
 // GTA VI keeps Jason's and Lucia's clothes as inventory items (the same item database the shops sell from):
 //   root ─ character (item 0x4F31C2D3, one per story character) ─ wardrobe (0x350BCC77 in slot 0x3DABBFA7)
@@ -6,6 +6,7 @@
 // Reading that tree tells exactly what the character has on; _INVENTORY_EQUIP_ITEM_WITH_GUID puts an owned item
 // on, and VI_GIVE_ITEM_TO_PED_ASYNC adds one the character doesn't own yet.
 #include "kerosene.h"
+#include "persist.h"
 
 namespace wardrobe {
 namespace {
@@ -211,7 +212,7 @@ void saveOutfits(const util::Ini& ini) {
         const std::string& k = kv.first;
         if ((k.rfind("jason_", 0) == 0 || k.rfind("lucia_", 0) == 0) && k.find(' ') == std::string::npos) clean.set(k, kv.second);
     }
-    clean.save(outfitsPath(), "# Kerosene saved outfits: the item ids each character wears (Wardrobe > Outfits)\n");
+    clean.save(outfitsPath(), "# Riptide saved outfits: saved looks and the item ids each character wears (Wardrobe > Saved Outfits)\n");
 }
 void clearStoryOutfit();
 uint32_t charHash();
@@ -271,12 +272,19 @@ constexpr uint64_t kSetOutfit = 0x12E2F421D207632Dull;
 uint32_t charHash() { return whoMale() ? kJason : kLucia; }
 uint32_t storyOutfit() { return uint32_t(vh::invoke<int>(kGetOutfit, charHash())); }
 std::string storyKey() { return util::fmt("%s_story", whoMale() ? "jason" : "lucia"); }
+bool isLookPreset(uint32_t outfit);
+// You are playing the character this wardrobe is for, as yourself (not another ped): the live outfit path may be used.
+bool playingAsTarget() {
+    if (game::transformed()) return false;
+    const Ped p = PERSCHAR::_GET_PERSCHAR_PED_INDEX(PERSCHAR::VI_GET_PERSISTENT_CHARACTER(charHash()));
+    return game::exists(p) && p == game::me();
+}
 void clearStoryOutfit() {
     const uint32_t cur = storyOutfit();
     if (!cur) return;
     util::Ini ini;
     ini.load(outfitsPath());
-    if (ini.get(storyKey()).empty()) {
+    if (ini.get(storyKey()).empty() && !isLookPreset(cur)) {
         ini.set(storyKey(), util::fmt("%08X", cur));
         saveOutfits(ini);
     }
@@ -384,9 +392,112 @@ void restoreStoryOutfit() {
         ini.load(outfitsPath());
         const std::string saved = ini.get(storyKey());
         if (saved.empty()) return util::notify("No story outfit was replaced yet");
-        vh::invoke<void>(kSetOutfit, charHash(), uint32_t(strtoul(saved.c_str(), nullptr, 16)));
-        const bool built = game::rebuildStoryCharacter(charHash());
+        const uint32_t outfit = uint32_t(strtoul(saved.c_str(), nullptr, 16));
+        vh::invoke<void>(kSetOutfit, charHash(), outfit);
+        const bool built = (outfit && playingAsTarget() && outfitlive::apply(outfit)) || game::rebuildStoryCharacter(charHash());
         util::notify(built ? "%s is back in the story outfit" : "%s: the story outfit was set, but the character didn't rebuild", whoName());
+        ui::refresh();
+    });
+}
+
+// ---- Saved Outfits (Riptide): named looks, each a story-outfit preset (as Menyoo saves them) and/or the pieces worn.
+// outfits.ini: <who>_look_<n>=<name>|<preset hex, 0 for none>|<worn item ids>. The old numbered slots (<who>_1..5)
+// are listed too, as "Outfit <n>".
+struct Look { std::string key, name; uint32_t preset = 0; std::string items; };
+std::string who() { return whoMale() ? "jason" : "lucia"; }
+std::vector<Look> looks(const std::string& w) {
+    util::Ini ini;
+    ini.load(outfitsPath());
+    std::vector<Look> out;
+    for (const auto& kv : ini.kv) {
+        if (kv.first.rfind(w + "_look_", 0) == 0) {
+            const std::vector<std::string> f = util::split(kv.second, '|');
+            Look l;
+            l.key = kv.first;
+            l.name = f.size() > 0 ? util::trim(f[0]) : "";
+            l.preset = f.size() > 1 ? uint32_t(strtoul(util::trim(f[1]).c_str(), nullptr, 16)) : 0;
+            l.items = f.size() > 2 ? util::trim(f[2]) : "";
+            if (l.name.empty()) l.name = "Unnamed";
+            if (l.preset || !l.items.empty()) out.push_back(l);
+        } else if (kv.first.size() == w.size() + 2 && kv.first.rfind(w + "_", 0) == 0 && isdigit(uint8_t(kv.first.back())) &&
+                   !util::trim(kv.second).empty()) {
+            out.push_back(Look{kv.first, util::fmt("Outfit %c", kv.first.back()), 0, util::trim(kv.second)});
+        }
+    }
+    return out;
+}
+bool isLookPreset(uint32_t outfit) {
+    for (const char* w : {"jason", "lucia"})
+        for (const Look& l : looks(w))
+            if (l.preset && l.preset == outfit) return true;
+    return false;
+}
+void writeLooks(const std::string& w, const std::vector<Look>& ls) {
+    util::Ini ini, keep;
+    ini.load(outfitsPath());
+    for (const auto& kv : ini.kv)
+        if (kv.first.rfind(w + "_look_", 0) != 0 && !(kv.first.size() == w.size() + 2 && kv.first.rfind(w + "_", 0) == 0 && isdigit(uint8_t(kv.first.back()))))
+            keep.set(kv.first, kv.second);
+    int n = 0;
+    for (const Look& l : ls) keep.set(util::fmt("%s_look_%d", w.c_str(), ++n), util::fmt("%s|%08X|%s", l.name.c_str(), l.preset, l.items.c_str()));
+    saveOutfits(keep);
+}
+// Worker fiber: the pieces first (as Outfits always did), then the preset on top, then one rebuild.
+void applyLook(Look l) {
+    jobs::post(("Changing into " + l.name).c_str(), [l] {
+        // A full outfit alone (Punisher) doesn't need the wardrobe's contents; pieces do.
+        if (!reload() && !l.items.empty()) return util::notify("Wardrobe unavailable: %s", g_cWhy.c_str());
+        int n = 0;
+        if (!l.items.empty()) {
+            std::vector<uint32_t> want;
+            for (const std::string& h : util::split(l.items, ','))
+                if (uint32_t id = uint32_t(strtoul(h.c_str(), nullptr, 16))) want.push_back(id);
+            const std::vector<Owned> before = g_c.items;
+            for (const Owned& o : before) {
+                if (!o.worn || std::find(want.begin(), want.end(), o.item) != want.end() || !catalog(o.item)) continue;
+                const uint64_t g[2] = {o.guid[0], o.guid[1]};
+                equip(g_c.inv, g, false);
+                ++n;
+                WAIT(0);
+            }
+            for (uint32_t id : want) {
+                if (!owned(id)) ensureOwned(id);
+                const Owned* o = owned(id);
+                if (!o || o->worn) continue;
+                const uint64_t g[2] = {o->guid[0], o->guid[1]};
+                equip(g_c.inv, g, true);
+                ++n;
+                WAIT(0);
+            }
+        }
+        if (l.preset) {
+            const uint32_t cur = storyOutfit();
+            if (cur && cur != l.preset && !isLookPreset(cur)) {  // a mission outfit: kept for Restore Story Outfit
+                util::Ini ini;
+                ini.load(outfitsPath());
+                if (ini.get(storyKey()).empty()) {
+                    ini.set(storyKey(), util::fmt("%08X", cur));
+                    saveOutfits(ini);
+                }
+            }
+            vh::invoke<void>(kSetOutfit, charHash(), l.preset);  // the story character keeps it (saves, respawns)
+        } else {
+            clearStoryOutfit();
+        }
+        // A whole outfit goes on live through the game's outfit code (as Menyoo did it): no respawn, so you stay where
+        // you are. Pieces, or no live path, still need the rebuild.
+        bool live = false;
+        std::string why;
+        if (l.preset && n == 0 && playingAsTarget()) live = outfitlive::apply(l.preset, &why);
+        const bool built = live || game::rebuildStoryCharacter(charHash());
+        WAIT(live ? 600 : 200);
+        reload();
+        const uint32_t now = storyOutfit();
+        util::log("wardrobe: look \"%s\" on %s: preset %08X (now %08X), %d piece(s) changed, %s%s%s", l.name.c_str(), whoName(), l.preset,
+                  now, n, live ? "worn live" : built ? "rebuilt" : "not rebuilt", why.empty() ? "" : "; live: ", why.c_str());
+        if (l.preset && now != l.preset && !live) util::notify("%s: the game didn't take the %s outfit", whoName(), l.name.c_str());
+        else if (!built) util::notify("%s: %s is set, but the character didn't rebuild (change area or reload to see it)", whoName(), l.name.c_str());
+        else util::notify("%s: %s", whoName(), l.name.c_str());
         ui::refresh();
     });
 }
@@ -431,9 +542,13 @@ int buildMenu() {
     int body = ui::create("Hair & Body", "wardrobe_body");
     g_catMenu = ui::create("Category", "wardrobe_category");
     g_wearingMenu = ui::create("Wearing Now", "wardrobe_wearing");
-    g_outfitsMenu = ui::create("Outfits", "wardrobe_outfits");
+    g_outfitsMenu = ui::create("Saved Outfits", "wardrobe_outfits");
+    const int deleteMenu = ui::create("Delete a Saved Outfit");
 
     ui::get(id).rebuild = [clothing, body](ui::Menu& m) {
+        // Riptide: Saved Outfits first, it's what you come here for most.
+        m.link("Saved Outfits", g_outfitsMenu, "Your named looks (Punisher and the rest): wear one, save what you have on, or delete one.")
+            .val([] { return util::fmt("%zu", looks(who()).size()); });
         reload();
         if (g_cOk) rememberOriginal();
         header(m);
@@ -447,9 +562,6 @@ int buildMenu() {
                  [] { takeAll(); });
         m.link("Clothing", clothing, "Every top, jacket, pair of pants, shoes, hat, glasses, jewellery... Select any piece to put it on, owned or not.");
         m.link("Hair & Body", body, "Hairstyles, hair colour, facial hair, makeup, nails, tattoos, piercings, grills. Select any one to put it on.");
-        m.link("Outfits", g_outfitsMenu, "Save what you're wearing, change back, or go back to the original outfit.");
-        m.action("Restore Story Outfit", "Put back the mission outfit that was on before the first wardrobe change (the prison jumpsuit, for example).",
-                 [] { restoreStoryOutfit(); });
         m.toggle("Wardrobe Items Only", &g_ownedOnly, "On: list what the character owns. Off: the whole catalog. Selecting a piece adds it if needed, then puts it on or takes it off.",
                  [] {});
         m.toggle("Both Genders", &g_allGenders, "Also list items tagged for the other gender (they may not fit).", [] {});
@@ -506,32 +618,73 @@ int buildMenu() {
         }
     };
 
-    ui::get(g_outfitsMenu).rebuild = [](ui::Menu& m) {
+    ui::get(g_outfitsMenu).rebuild = [deleteMenu](ui::Menu& m) {
         reload();
         header(m);
+        const std::string w = who();
+        for (const Look& l : looks(w)) {
+            int pieces = 0;
+            for (const std::string& h : util::split(l.items, ',')) pieces += strtoul(h.c_str(), nullptr, 16) ? 1 : 0;
+            const std::string what = l.preset ? (pieces ? util::fmt("a full outfit plus %d piece%s", pieces, pieces == 1 ? "" : "s")
+                                                        : std::string("a full outfit"))
+                                              : util::fmt("%d piece%s", pieces, pieces == 1 ? "" : "s");
+            m.action(l.name, util::fmt("Change into %s (%s). The character respawns in it where they stand.", l.name.c_str(), what.c_str()),
+                     [l] { applyLook(l); })
+                .val([l] { return std::string(l.preset && storyOutfit() == l.preset ? "Wearing" : "Wear"); });
+        }
+        m.action("Save Current Look", "Type a name, and everything the character has on now (and any full outfit) is saved under it.", [] {
+            ui::textInput("Name for this look:", "", [](const std::string& raw) {
+                std::string name;
+                for (char c : util::trim(raw))
+                    if (c != '|' && c != '=') name += c;
+                if (name.empty()) return;
+                if (!reload()) return util::notify("Wardrobe unavailable: %s", g_cWhy.c_str());
+                const std::string w2 = who();
+                std::vector<Look> ls = looks(w2);
+                Look l{"", name, storyOutfit(), wornList()};
+                bool replaced = false;
+                for (Look& o : ls)
+                    if (util::lower(o.name) == util::lower(name)) o = l, replaced = true;
+                if (!replaced) ls.push_back(l);
+                writeLooks(w2, ls);
+                util::notify("%s \"%s\" for %s", replaced ? "Updated" : "Saved", name.c_str(), whoName());
+                ui::refresh();
+            });
+        });
+        m.link("Delete a Saved Outfit", deleteMenu, "Pick one to delete (press twice to confirm).");
         util::Ini ini;
         ini.load(outfitsPath());
-        const std::string who = whoMale() ? "jason" : "lucia";
-        const std::string orig = ini.get(who + "_original");
+        const std::string orig = ini.get(w + "_original");
         m.action("Original Outfit", "What the character wore when you first opened the Wardrobe.", [orig] {
             if (orig.empty()) return util::notify("No original outfit saved yet");
             applyList(orig, "the original outfit");
         });
-        for (int s = 1; s <= 5; ++s) {
-            const std::string key = util::fmt("%s_%d", who.c_str(), s), cur = ini.get(key);
-            m.action(util::fmt("Wear Outfit %d", s), cur.empty() ? "Empty: save one first." : "Change into this saved outfit.",
-                     [cur, s] { if (cur.empty()) return util::notify("Outfit %d is empty", s); applyList(cur, util::fmt("outfit %d", s)); })
-                .val([cur] { return std::string(cur.empty() ? "empty" : "saved"); });
-        }
-        for (int s = 1; s <= 5; ++s) {
-            const std::string key = util::fmt("%s_%d", who.c_str(), s);
-            m.action(util::fmt("Save Current As Outfit %d", s), "Remember everything the character is wearing now.", [key, s] {
-                if (!reload()) return util::notify("Wardrobe unavailable");
-                util::Ini in2;
-                in2.load(outfitsPath());
-                in2.set(key, wornList());
-                saveOutfits(in2);
-                util::notify("Saved outfit %d", s);
+        m.action("Restore Story Outfit", "Put back the mission outfit that was on before the first wardrobe change (the prison jumpsuit, for example).",
+                 [] { restoreStoryOutfit(); });
+    };
+    ui::get(deleteMenu).rebuild = [](ui::Menu& m) {
+        static std::string s_armed;
+        static double s_armedAt = 0;
+        header(m);
+        const std::string w = who();
+        const std::vector<Look> all = looks(w);
+        if (all.empty()) m.info("Nothing Saved", "No saved outfits for this character yet.");
+        for (const Look& l : all) {
+            const std::string name = l.name;
+            m.action(name, "Press twice within 3 seconds to delete this saved outfit.", [name] {
+                const double t = util::now();
+                if (s_armed != name || t - s_armedAt > 3.0) {
+                    s_armed = name;
+                    s_armedAt = t;
+                    return util::notify("Press again to delete \"%s\"", name.c_str());
+                }
+                s_armed.clear();
+                const std::string w2 = who();
+                std::vector<Look> ls = looks(w2), keep;
+                for (const Look& o : ls)
+                    if (o.name != name) keep.push_back(o);
+                writeLooks(w2, keep);
+                util::notify("Deleted \"%s\"", name.c_str());
                 ui::refresh();
             });
         }
@@ -545,5 +698,11 @@ void testWear(uint32_t id) {
     const CatItem* c = catalog(id);
     setPiece(id, c ? label(*c) : util::fmt("%08X", id), true);
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addBool("wardrobe_owned_only", &g_ownedOnly);
+    persist::addBool("wardrobe_both_genders", &g_allGenders);
+});
 
 }  // namespace wardrobe

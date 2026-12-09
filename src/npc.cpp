@@ -8,6 +8,7 @@
 // Tasks: GTA VI added arguments to the task natives; the values used are the neutral ones (0 / -1) and
 // are marked EXP until confirmed in game. Animations have no task native in this build (no TASK_PLAY_ANIM).
 #include "kerosene.h"
+#include "persist.h"
 
 namespace npc {
 namespace {
@@ -205,23 +206,18 @@ int buildMenu() {
             TASK::CLEAR_PED_TASKS(g_sel, FALSE, FALSE);
         }).exp()
         .list("Scenario", &g_scenario, scen,
-              "Scenarios from Kerosene\\scenarios.txt. Their GTA VI names aren't public yet: capture real ones with the "
+              "Scenarios from Riptide\\scenarios.txt. Their GTA VI names aren't public yet: capture real ones with the "
               "ViceHook console (trace TASK_START_SCENARIO*) and add them there.")
         .action("Play Scenario", "Start the scenario above on the selected ped.", [] {
             if (!needSel()) return;
-            if (g_scenarios.empty()) return util::notify("No scenarios in Kerosene\\scenarios.txt yet");
+            if (g_scenarios.empty()) return util::notify("No scenarios in Riptide\\scenarios.txt yet");
             hold(g_sel);
             TASK::TASK_START_SCENARIO_IN_PLACE_HASH(g_sel, g_scenarios[size_t(g_scenario)].second, 0, TRUE, 0, -1.0f, FALSE);
         }).exp()
-        .action("Play Animation",
-                "Not possible yet: GTA VI 1.0.2.1 has no animation task native (no TASK_PLAY_ANIM among the 6,829 known). "
-                "Use the behaviour commands and scenarios above.", {}).na()
         // ---- appearance ----
         .action("Next Outfit", "Swap the selected ped for the same character in its next outfit variant (_00 -> _01).",
                 [] { swapAppearance(+1); })
-        .action("Previous Outfit", "Swap the selected ped for its previous outfit variant.", [] { swapAppearance(-1); })
-        .action("Hair & Clothing Components",
-                "Not possible yet: no ped component/variation natives in this build. Outfit variants above are the working route.", {}).na();
+        .action("Previous Outfit", "Swap the selected ped for its previous outfit variant.", [] { swapAppearance(-1); });
     return id;
 }
 
@@ -252,7 +248,7 @@ void drawHud() {
     std::string label = util::fmt("%s  %.0f m  HP %d", selName().c_str(), d, ENTITY::GET_ENTITY_HEALTH(g_sel));
     float y = sy - ui::PY(26);
     float lw = float(util::utf8Len(label)) * 0.0125f * 0.56f / ui::winAspect();  // estimated text width
-    ui::rect(sx - lw * 0.5f - ui::PX(6), y - ui::PY(10), lw + ui::PX(12), ui::PY(20), 0x0A0713C8);
+    ui::rect(sx - lw * 0.5f - ui::PX(6), y - ui::PY(10), lw + ui::PX(12), ui::PY(20), 0x06111EC8);
     ui::text(label, sx, y, 0.0125f, 0xFFFFFFFF, 1);
     // Other scanned peds: small dots.
     if (g_scan)
@@ -264,5 +260,13 @@ void drawHud() {
             if (game::worldToScreen(h, &px, &py)) ui::rect(px - ui::PX(3), py - ui::PY(3), ui::PX(6), ui::PY(6), (a & 0xFFFFFF00u) | 0x90u);
         }
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addBool("npc_scan", &g_scan);
+    persist::addInt("npc_scan_radius", &g_radius, 5, 150);
+    persist::addBool("npc_marker", &g_marker);
+    persist::addBool("npc_lock_tasks", &g_lockTasks);
+});
 
 }  // namespace npc

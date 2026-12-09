@@ -1,5 +1,5 @@
 @echo off
-rem Kerosene - build Kerosene.asi with MSVC.
+rem Riptide - build Riptide.asi with MSVC.
 rem
 rem   Double-click this file. That's it.
 rem
@@ -53,7 +53,7 @@ if not exist "%VICEHOOK_SDK%\inc\natives.h" (
   echo Looked for:
   echo   %VICEHOOK_SDK%\inc\natives.h
   echo.
-  echo The SDK ships with Kerosene in sdk\vicehook. If you set VICEHOOK_SDK yourself, point it at
+  echo The SDK ships with Riptide in sdk\vicehook. If you set VICEHOOK_SDK yourself, point it at
   echo the folder that contains inc\natives.h, then run this again.
   goto fail
 )
@@ -76,15 +76,15 @@ if errorlevel 1 (
 set "VHLIBDIR=%~dp0build"
 :have_lib
 
-rem ---- 3. Kerosene.asi -------------------------------------------------------------------------
-echo Building Kerosene.asi...
-cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /I"%VICEHOOK_SDK%\inc" /Isrc /Fobuild\ src\*.cpp /link /LIBPATH:"%VHLIBDIR%" ViceHook.lib user32.lib gdi32.lib /OUT:build\Kerosene.asi
+rem ---- 3. Riptide.asi -------------------------------------------------------------------------
+echo Building Riptide.asi...
+cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /I"%VICEHOOK_SDK%\inc" /Isrc /Fobuild\ src\*.cpp /link /LIBPATH:"%VHLIBDIR%" ViceHook.lib user32.lib gdi32.lib /OUT:build\Riptide.asi
 if errorlevel 1 goto fail
 
 echo.
-echo Built build\Kerosene.asi
+echo Built build\Riptide.asi
 echo.
-echo To play it: copy build\Kerosene.asi, and the contents of data\ as a folder named Kerosene,
+echo To play it: copy build\Riptide.asi, and the contents of data\ as a folder named Riptide,
 echo into your mods folder next to ViceHook.dll. release.bat makes the ready-to-install zip.
 goto done
 

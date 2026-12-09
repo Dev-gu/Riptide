@@ -7,6 +7,7 @@
 // clips can't be played on their own in this build: the clip-playing native takes a script object whose layout
 // is reflection-driven (see CHANGELOG), so scenarios are the way in.
 #include "kerosene.h"
+#include "persist.h"
 
 namespace anims {
 namespace {
@@ -136,5 +137,12 @@ int buildMenu() {
     };
     return id;
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addInt("animations_play_on", &g_target, 0, int(kTargets.size()) - 1);
+    persist::addInt("animations_method", &g_method, 0, int(kMethods.size()) - 1);
+    persist::addBool("animations_enter", &g_enter);
+});
 
 }  // namespace anims

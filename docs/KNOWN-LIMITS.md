@@ -17,7 +17,7 @@ marked **N/A**, and say what to use instead.
 - larp only: larp itself can stop with "GPU device removed" after a while (its own GPU work fails). The fix is
   the NVIDIA driver setting 0x001abc0f (GIMZZY's play.cmd offers to set it; for plain larp the CNF announcement has the NVIDIA Profile Inspector steps). See `research\larp\NOTES.md`.
 - World: Clear Area clears with Kerosene's own deletion and works; its **Spare Story Missions** check (by the game's
-  population type) and the game's own `CLEAR_AREA` flags aren't confirmed in game yet, and Traffic / Pedestrian Density,
+  population type) and the game's own `CLEAR_AREA` flags aren't confirmed in game yet, and Traffic / Ped Density,
   Peds Flee, No Random Police and Gravity are EXP (never checked in game). Density changes how many *new* cars and
   people appear; Clear Area removes what's already there.
 - Revealing the map (World > Reveal Map): the fog reveal native needs a fog-map hash and none tried works; the game

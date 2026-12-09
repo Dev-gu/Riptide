@@ -1,7 +1,7 @@
 import sys
 from PIL import Image, ImageDraw, ImageFont
 W,H=1920,1080
-FONT='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+FONT='C:/Windows/Fonts/segoeui.ttf'
 _img={}
 def render(src,dst,crop):
     bg=Image.new('RGBA',(W,H)); d=ImageDraw.Draw(bg)
@@ -29,7 +29,7 @@ def render(src,dst,crop):
             flush(); bg.alpha_composite(im,(round(x*W),round(y*H)))
     flush()
     bg.crop(crop).save(dst)
-menu=(20,40,560,770)
+menu=(20,40,560,870)
 for n in sys.argv[1:]:
-    crop=(0,0,W,H) if n.startswith('08') else menu
+    crop=(0,0,W,H) if n.startswith('09') else menu
     render(f'run/{n}.txt',f'run/{n}.png',crop)

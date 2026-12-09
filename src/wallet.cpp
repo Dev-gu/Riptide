@@ -287,8 +287,9 @@ Result apply(Bucket bucket, bool absolute, int64_t v, int64_t* beforeOut, int64_
         nq[0] = qty + delta;
         if (nq[0] < 1) return Result::Invalid;  // would empty the stack (the game may delete it) or take away more than it holds
     } else {
+        // Riptide: BuckMe (the first stack, what you spend from) goes down first, then any savings stack.
         int64_t cut = -delta;
-        for (int k = int(scan.count) - 1; k >= 0 && cut > 0; --k) {
+        for (int k = 0; k < int(scan.count) && cut > 0; ++k) {
             const int64_t take = std::min(nq[k] - 1, cut);
             if (take > 0) { nq[k] -= take; cut -= take; }
         }
@@ -369,6 +370,32 @@ Result readBucket(Bucket bucket, int64_t* quantity, int* stacks) {
     return Result::Ok;
 }
 
+Result stacks(Bucket bucket, int64_t* out, int max, int* count) {
+    if (count) *count = 0;
+    if (g_faulted) return Result::Faulted;
+    if (!check()) return Result::Unsupported;
+    uint64_t ped = 0;
+    if (!guardedPed(&ped)) return Result::NoPlayer;
+    Scan scan{};
+    scan.lookup = reinterpret_cast<ItemLookupFn>(g_base + kItemLookupRva);
+    const int walked = guardedCollect(ped, kBucketHash[int(bucket)], &scan);
+    if (walked == 3) return faulted("the inventory walk");
+    if (walked != 0) return Result::NotReady;
+    if (scan.count == 0) return Result::NoCashItem;
+    int n = 0;
+    for (uint32_t k = 0; k < scan.count && n < max; ++k) {
+        uint64_t def = 0;
+        uint32_t type = 0;
+        int64_t qty = 0;
+        if (!peek(scan.items[k] + kDefOff, &def, 8) || !def || !peek(def + kDefHashOff, &type, 4) || type != kMoneyItem ||
+            !peek(scan.items[k] + kQtyOff, &qty, 8) || qty < 0)
+            return Result::Invalid;
+        out[n++] = qty;
+    }
+    if (count) *count = n;
+    return Result::Ok;
+}
+
 Result balances(int64_t out[4]) {
     if (g_faulted) return Result::Faulted;
     if (!check()) return Result::Unsupported;
@@ -389,6 +416,7 @@ bool supported(std::string* why) {
     return false;
 }
 Result readBucket(Bucket, int64_t*, int*) { return Result::Unsupported; }
+Result stacks(Bucket, int64_t*, int, int* count) { if (count) *count = 0; return Result::Unsupported; }
 Result balances(int64_t*) { return Result::Unsupported; }
 Result read(int64_t*) { return Result::Unsupported; }
 Result add(int64_t, int64_t*, int64_t*, Bucket) { return Result::Unsupported; }

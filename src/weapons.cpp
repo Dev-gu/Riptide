@@ -23,6 +23,7 @@
 //    (START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE + GET_SHAPE_TEST_RESULT, checked in game: status 2,
 //    hit flag, end point, entity) and ADD_EXPLOSION / START_SCRIPT_FIRE / teleport / delete / push at the hit.
 #include "kerosene.h"
+#include "persist.h"
 
 #include "weapons_default.inc"
 
@@ -449,7 +450,7 @@ void loadSaved() {
     }
 }
 void saveSaved() {
-    std::string out = "# Kerosene loadouts: name|weapon hashes (hex), any order. Edit freely while the game is closed.\n";
+    std::string out = "# Riptide loadouts: name|weapon hashes (hex), any order. Edit freely while the game is closed.\n";
     for (const Loadout& lo : g_saved) {
         out += lo.name + "|";
         for (size_t i = 0; i < lo.weapons.size(); ++i) out += util::fmt("%s%08X", i ? "," : "", lo.weapons[i]);
@@ -517,7 +518,7 @@ void buildLoadoutMenus() {
         m.link("Build a Loadout", g_builderMenu,
                "Pick each place yourself: 2 long guns, 2 handguns, a melee weapon and a throwable. Starts from what you carry.",
                [] { setSlots(current(game::me(), "").weapons); });
-        m.action("Save What I Carry...", "Keep your current weapons as a loadout of your own (Kerosene\\loadouts.txt).", [] {
+        m.action("Save What I Carry...", "Keep your current weapons as a loadout of your own (Riptide\\loadouts.txt).", [] {
             ui::textInput("Name this loadout:", util::fmt("Loadout %zu", g_saved.size() + 1), [](const std::string& s) {
                 Loadout lo = current(game::me(), cleanName(s, util::fmt("Loadout %zu", g_saved.size() + 1)));
                 if (lo.weapons.empty()) return util::notify("You aren't carrying any weapons to save");
@@ -748,7 +749,7 @@ int buildMenu() {
             uint32_t w = currentWeapon(game::me());
             validate();
             const Weapon* k = find(w);
-            return k ? k->name : (w == kUnarmed ? std::string("Unarmed") : util::fmt("0x%08X", w));
+            return k ? k->name : w == kUnarmed ? std::string("Unarmed") : w == 0 ? std::string("None") : util::fmt("0x%08X", w);
         });
 
     ui::get(giveM).rebuild = [](ui::Menu& m) {
@@ -811,6 +812,72 @@ void tick(double now) {
         g_nextImpact = now + 0.08;
         onShot();
     }
+}
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addBool("weapons_infinite_ammo", &g_infAmmo);
+    persist::addBool("weapons_no_reload", &g_noReload);
+    persist::addBool("weapons_one_hit_kills", &g_oneHit);
+    persist::addInt("weapons_impact", &g_impact, 0, int(kImpactNames.size()) - 1);
+    persist::addInt("weapons_explosion_type", &g_explosionType, 0, 80);
+    persist::addFloat("weapons_explosion_size", &g_explosionSize, 0.1f, 10.f);
+    persist::addBool("weapons_explosion_sound", &g_explosionSound);
+});
+
+// A gun into someone else's hands (bodyguards; worker fiber only: the gives wait for the game). The Weapons set's own
+// give first; when that leaves them unarmed (the 2026-12-07 log: mind-controlled tourists given "Weapons Above" never
+// drew a gun, so their combat task sent them in with fists), one gun of that kind through the inventory give that
+// works for Jason. Then full ammo, the gun drawn and a clip that never runs dry. Returns the weapon in hand, 0: none.
+// upgrade: they carry a gun of their own and get the new one on top (mind-controlled people on Weapons Above);
+// if that give fails they keep their own.
+// The set's guns when this build has them, then the police's own (Schlamm DW-9 rifle, Klose K17 pistol: the
+// 2026-12-07 log showed none of the set's guns valid, so nothing was given at all). Returns the one given, 0: none.
+uint32_t giveGun(const Ped& p, int set, std::string* why) {
+    static const uint32_t kGuns[4][4] = {
+        {0xB4CEB6BD, 0xA13BCF8E, 0x5C8D3FBB, 0xB6617F6E},   // basic: carbine rifle, assault rifle, combat SMG, automatic pistol
+        {0x3053EF4E, 0x92F5E3A1, 0xB6617F6E, 0xB4CEB6BD},   // gunslinger: .50 cal pistol, .357, automatic pistol
+        {0x433E022D, 0x0A1A9ED3, 0xB4CEB6BD, 0xA13BCF8E},   // heavy: battle rifle, combat rifle
+        {0x5C8D3FBB, 0xDBF16A2E, 0xB6617F6E, 0xB4CEB6BD}};  // stealth: combat SMG, assault SMG
+    std::vector<uint32_t> tryList;
+    for (uint32_t g : kGuns[std::clamp(set, 0, 3)])
+        if (WEAPON::IS_WEAPON_VALID(g)) tryList.push_back(g);
+    tryList.push_back(0x42A2194Au);
+    tryList.push_back(0x5875B5DCu);
+    for (uint32_t g : tryList) {
+        std::string r;
+        if (giveOne(p, g, Fit::Keep, &r) || carried(p, g) || WEAPON::HAS_PED_GOT_WEAPON(p, g, 0, FALSE)) return g;
+        if (why) *why = util::fmt("%08X: %s", g, r.empty() ? "not carried after the give" : r.c_str());
+    }
+    return 0;
+}
+
+uint32_t armPed(const Ped& p, int set, std::string* why, bool upgrade) {
+    if (!game::exists(p)) return 0;
+    set = std::clamp(set, 0, 3);
+    if (!upgrade && !WEAPON::IS_PED_ARMED(p, 4)) {
+        game::giveWeaponSet(p, set);
+        for (int i = 0; i < 10 && !WEAPON::IS_PED_ARMED(p, 4); ++i) WAIT(0);
+    }
+    uint32_t w = 0;
+    if (upgrade) w = giveGun(p, set, why);
+    if (!w && WEAPON::IS_PED_ARMED(p, 4)) {
+        // Already armed (a cop's own gun): keep it. The best-weapon read can come back 0 for them (2026-12-07 log:
+        // three armed people counted as "armed 0 of 3"), so the gun in hand is the answer then.
+        w = WEAPON::GET_BEST_PED_WEAPON(p, FALSE, FALSE);
+        if (!w) w = currentWeapon(p);
+        if (!w) {
+            WEAPON::SET_PED_INFINITE_AMMO_CLIP(p, TRUE);
+            return 1;  // armed, gun not readable
+        }
+    } else if (!w && !upgrade) {
+        w = giveGun(p, set, why);
+    }
+    if (!w || !game::exists(p)) return 0;
+    fillAmmo(p, w);
+    WEAPON::SET_CURRENT_PED_WEAPON(p, w, TRUE, 0, FALSE, FALSE, 0);
+    WEAPON::SET_PED_INFINITE_AMMO_CLIP(p, TRUE);
+    return w;
 }
 
 }  // namespace weapons

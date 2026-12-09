@@ -1,6 +1,10 @@
-// Kerosene - entry point. Two script fibers: the UI fiber (input, menu, per-frame features, HUD) never
+// Riptide - entry point. Two script fibers: the UI fiber (input, menu, per-frame features, HUD) never
 // waits; the worker fiber (jobs.cpp) runs anything that has to wait for the game.
 #include "kerosene.h"
+#include "money.h"
+#include "notracker.h"
+#include "persist.h"
+#include "superhuman.h"
 
 HMODULE g_module = nullptr;
 bool g_unloaded = false;
@@ -9,8 +13,11 @@ namespace {
 void buildMenus() {
     const int home = ui::create("Main Menu", "main_menu");  // id 0: where the menu opens
     const int playerM = player::buildMenu();
+    const int superM = superhuman::buildMenu();
+    const int moneyM = money::buildMenu();
     const int spawner = vehicles::buildSpawner();
     const int vopts = vehicles::buildOptions();
+    const int trackersM = notracker::buildMenu();
     const int weaponsM = weapons::buildMenu();
     const int pedM = peds::buildMenu();
     const int wardrobeM = wardrobe::buildMenu();
@@ -22,36 +29,69 @@ void buildMenus() {
     const int marks = bookmarks::buildMenu();
     const int worldM = world::buildWorld();
     const int visualsM = visuals::buildMenu();
+    const int hitboxM = hitbox::buildMenu();
+    const int funM = fun::buildMenu();
+    const int objectsM = objects::buildMenu();
     const int timeM = world::buildTime();
     const int mission = world::buildMission();
     const int settingsM = settingsm::buildMenu();
+    const int builderM = builder::buildMenu();
 
-    ui::get(creator).link("Saved Locations", marks, "Your named X, Y, Z bookmarks.");
-    ui::get(pedM).link("Wardrobe (Jason & Lucia)", wardrobeM, "Every piece of clothing, hairstyle, tattoo and accessory in the game.");
-    ui::get(pedM).link("Animations", animsM, "Every scenario animation in the game, on you or the peds around you.");
-    ui::get(home)
-        .link("Player", playerM, "God mode, invisibility, noclip, first person, wanted level, cash, vitals.")
-        .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
-        .link("Vehicle Spawner", spawner, "Every vehicle in the game by category, spawn inside, despawn previous.")
-        .link("Vehicle Options", vopts, "Speedometer, repair, performance, indestructible, paint.")
-        .link("Wardrobe", wardrobeM, "Jason's and Lucia's clothing, hair, tattoos and accessories: what they wear now, and every item in the game.")
+    // Groups (Dev-gu, 2026-12-09: every page in one place, nothing linked twice).
+    const int vehGroup = ui::create("Vehicles", "group_vehicles");
+    const int spawnGroup = ui::create("Spawn & Build", "group_spawn");
+    const int travelGroup = ui::create("Teleport", "group_teleport");
+    const int worldGroup = ui::create("World", "group_world");
+    const int visGroup = ui::create("Visuals", "group_visuals");
+
+    ui::get(playerM)
+        .link("Superhuman", superM, "Super strength, super jump, invincibility and fast running, with every finer setting.")
+        .link("Wardrobe", wardrobeM, "Saved outfits, and Jason's and Lucia's clothing, hair, tattoos and accessories.")
         .link("Animations", animsM, "Every scenario animation in the game (dance, smoke, sit, lean, phone, workout...), on you or nearby peds.")
-        .link("Peds", pedM, "Spawn any ped beside you, or become one. Story, police, gangs, animals and the rest.")
-        .link("NPC Inspector", npcM, "Director mode: scan, select, marker, and command nearby peds.")
+        .link("Money & Bank", moneyM, "Your bank balance (BuckMe and savings) and cash on hand.");
+    ui::get(vopts).link("No Trackers", trackersM, "No tracker in any car you get into, and the car stops counting as stolen.");
+    noclip::toggleRow(ui::get(creator));  // the same No Clip rows as in Player (Shift+F10)
+    freecam::ghostRow(ui::get(creator));
+
+    ui::get(vehGroup)
+        .link("Vehicle Spawner", spawner, "Every vehicle in the game by category, with a live preview you can move, turn and flip.")
+        .link("Vehicle Options", vopts, "Repair, performance, indestructible, paint, car alarms, cars that stay yours, No Trackers.");
+    ui::get(spawnGroup)
+        .link("Builder Mode", builderM, "Fly a free cam and place objects, vehicles and peds; pick up and move what's already there.")
+        .link("Peds", pedM, "Spawn any ped beside you with a live preview, or become one.")
+        .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
         .link("Bodyguards", guardsM, "Armed guards that follow you, ride with you and fight anyone who comes for you.")
-        .link("Creator & Freecam", creator, "Ghost Observer, detached freecam, saved locations.")
-        .link("Locations", locs, "Teleport to 1,400+ named places: search, nearest, by region or category, interiors.")
-        .link("Teleport & Bookmarks", marks, "Waypoint, coordinates and your saved spots.")
+        .link("NPC Inspector", npcM, "Director mode: scan, select, marker, and command nearby peds.");
+    ui::get(travelGroup)
+        .link("Locations", locs, "1,400+ named places: search, nearest, by region or category, interiors.")
+        .link("Waypoint, Coordinates & Saved Spots", marks, "Teleport to the waypoint, to where you look, to X Y Z, or to your saved spots.")
+        .link("Free Cam & No Clip", creator, "Fly the camera or yourself through everything; Ghost Observer; move to the camera.");
+    ui::get(worldGroup)
         .link("World", worldM, "Freeze traffic and peds, riot mode, clear area, density.")
-        .link("Visuals", visualsM, "ESP for peds and vehicles, waypoint marker, crosshair, radar, info panel, hide from capture.")
         .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, weather.")
-        .link("Mission", mission, "Force a mission fail.")
+        .link("Fun", funM, "Meteor showers, meteor strikes, car and ped rain, black holes, tornadoes and shockwaves.")
+        .link("Mission", mission, "Force a mission fail.");
+    ui::get(visGroup)
+        .link("ESP & HUD", visualsM, "ESP boxes, waypoint marker, crosshair, radar, info panel, hide from capture.")
+        .link("Hitboxes", hitboxM, "The game's hit shapes on every ped, vehicle and object, skeletons and an aim inspector.");
+
+    ui::get(home)
+        .link("Player", playerM, "God mode, superhuman powers, perfect stats, wanted level, wardrobe, animations, money.")
+        .link("Vehicles", vehGroup, "Spawn any vehicle with a live preview, and every vehicle option.")
+        .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
+        .link("Spawn & Build", spawnGroup, "Builder Mode, peds, objects, bodyguards and the NPC inspector.")
+        .link("Teleport", travelGroup, "Locations, waypoint, where you look, saved spots, free cam and no clip.")
+        .link("World", worldGroup, "Traffic, peds, time, weather, fun and missions.")
+        .link("Visuals", visGroup, "ESP, hitboxes, radar and the info panel.")
         .link("Menu Settings", settingsM, "Position, colours, hotkeys, clean recording mode, diagnostics.");
 }
 
 void uiMain() {
     srand(GetTickCount());
     settingsm::load();
+    superhuman::load();
+    notracker::load();
+    persist::load();  // every saved option, before the first tick applies them
     speedometer::load();
     visuals::load();
     models::load();
@@ -62,10 +102,11 @@ void uiMain() {
     const uint32_t ver = getGameVersion();
     util::log("v%s loaded (game %u, ViceHook %06X)", KEROSENE_VERSION_STRING, ver, getHookVersion());
     if (ver != KEROSENE_GAME_BUILD)
-        util::notify("Kerosene v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
+        util::notify("Riptide v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
     else
-        util::notify("Kerosene v%s ready: %s opens the menu (pad: RB + d-pad left)", KEROSENE_VERSION_STRING,
-                     ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str());
+        util::notify("Riptide v%s ready: %s opens the menu (pad: %s)", KEROSENE_VERSION_STRING,
+                     ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str(),
+                     ui::settings.padMenu >= 1 ? ui::padMenuName() : "RB + d-pad left");
 
     bool recovered = false;
     double last = util::now();
@@ -77,6 +118,7 @@ void uiMain() {
             if (!recovered && game::me().valid()) {
                 freecam::recoverAfterReload();
                 noclip::recoverAfterReload();
+                fun::recoverAfterReload();
                 recovered = true;
             }
             ui::tick(now, dt);  // input first: features below read this frame's keys
@@ -88,17 +130,24 @@ void uiMain() {
             game::learnRotationUnits();
             game::trackAim(now);
             player::tick(now);
+            superhuman::tick(now);
+            persist::tick(now);
             weapons::tick(now);
             vehicles::tick(now);
+            notracker::tick(now);
             speedometer::tick(now);
             visuals::tick(now);
-            peds::tick();
+            peds::tick(now);
+            hitbox::tick(now);
+            fun::tick(now);
+            objects::tick(now);
             game::transformTick(now);
             npc::tick(now);
             bodyguards::tick(now);
             world::tick(now);
             noclip::tick(now, dt);
             freecam::tick(now, dt);
+            builder::tick(now, dt);
             firstperson::tick(now);
             selftest::tick(now);
             lab::tick(now);
@@ -106,6 +155,12 @@ void uiMain() {
             freecam::drawHud();
             noclip::drawHud();
             visuals::draw();
+            hitbox::draw();
+            peds::draw();
+            vehicles::draw();
+            fun::draw();
+            objects::draw();
+            builder::draw();
             speedometer::draw();
         }
         WAIT(0);

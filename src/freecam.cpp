@@ -1,4 +1,4 @@
-// Kerosene - Detached freecam and Ghost Observer.
+// Riptide - Free Cam (detached freecam), Ghost Observer, and the Free Cam key (F10 / Shift / Ctrl).
 //
 // Script camera mode (EXP): CREATE_CAMERA + RENDER_SCRIPT_CAMS. The camera-type hash GTA VI scripts pass
 // is not public, so Kerosene tries a few (DEFAULT_SCRIPTED_CAMERA first, as in GTA V) and checks that the
@@ -11,6 +11,7 @@
 // camera keeps turning with the mouse; the freecam follows its rotation changes. Pad sticks and triggers
 // are read through util::padState (ViceHook only blocks the d-pad, A and B).
 #include "kerosene.h"
+#include "persist.h"
 
 namespace freecam {
 namespace {
@@ -27,6 +28,7 @@ float g_speed = 1.0f, g_fov = 60.f;
 Vector3 g_lastGpRot;
 bool g_haveGpRot = false;
 player::State g_preGhost;
+bool g_builder = false;  // Builder Mode drives: its own keys replace the arrows, Q/E and Z/X
 const wchar_t* kStateFile = L"state.ini";
 
 float stick(SHORT v) {
@@ -39,7 +41,7 @@ void saveState(bool on) {
     ini.load(util::dataDir() + kStateFile);
     ini.seti("freecam_active", on ? 1 : 0);
     ini.seti("freecam_mode", int(g_mode));
-    ini.save(util::dataDir() + kStateFile, "# Kerosene runtime state (used to recover after a hot reload)\n");
+    ini.save(util::dataDir() + kStateFile, "# Riptide runtime state (used to recover after a hot reload)\n");
 }
 
 float toGame(float deg) { return game::rotIsDegrees() ? deg : deg * 0.01745329252f; }
@@ -132,6 +134,25 @@ void stop() {
     saveState(false);
 }
 
+// After Move Player to Camera: kept from harm (and from ragdolling) until on the ground, for up to 8 s.
+Ped g_landPed;
+double g_landUntil = 0;
+void guardLanding(const Ped& p, double now) {
+    g_landPed = p;
+    g_landUntil = now + 8.0;
+    ENTITY::SET_ENTITY_INVINCIBLE(p, TRUE);
+    PED::SET_PED_CAN_RAGDOLL(p, FALSE);
+}
+void tickLanding(double now) {
+    if (!g_landUntil) return;
+    const bool alive = game::exists(g_landPed);
+    if (alive && now < g_landUntil && (ENTITY::IS_ENTITY_IN_AIR(g_landPed) || now < g_landUntil - 7.5)) return;
+    if (alive && !player::state().god) ENTITY::SET_ENTITY_INVINCIBLE(g_landPed, FALSE);  // God Mode keeps its own on
+    if (alive && !player::state().noRagdoll) PED::SET_PED_CAN_RAGDOLL(g_landPed, TRUE);
+    g_landPed = Ped{};
+    g_landUntil = 0;
+}
+
 void move(float dt) {
     // Look: follow the gameplay camera's rotation changes (mouse / right stick), plus arrow keys.
     Vector3 gr = CAM::GET_GAMEPLAY_CAM_ROT(2);
@@ -141,7 +162,7 @@ void move(float dt) {
     }
     g_lastGpRot = gr;
     g_haveGpRot = true;
-    if (!ui::isOpen()) {
+    if (!ui::isOpen() && !g_builder) {
         float turn = 90.f * dt;
         if (ui::keyDown(VK_LEFT)) g_yaw += turn;
         if (ui::keyDown(VK_RIGHT)) g_yaw -= turn;
@@ -157,9 +178,13 @@ void move(float dt) {
     if (!typing) {
         fwd += (ui::keyDown('W') ? 1.f : 0.f) - (ui::keyDown('S') ? 1.f : 0.f);
         side += (ui::keyDown('D') ? 1.f : 0.f) - (ui::keyDown('A') ? 1.f : 0.f);
-        up += ((ui::keyDown(VK_SPACE) || ui::keyDown('E')) ? 1.f : 0.f) - ((ui::keyDown(VK_CONTROL) || ui::keyDown('Q')) ? 1.f : 0.f);
-        if (ui::keyDown('Z')) g_fov = std::max(10.f, g_fov - 40.f * dt);
-        if (ui::keyDown('X')) g_fov = std::min(120.f, g_fov + 40.f * dt);
+        if (g_builder) {
+            up += (ui::keyDown(VK_SPACE) ? 1.f : 0.f) - (ui::keyDown(VK_CONTROL) ? 1.f : 0.f);
+        } else {
+            up += ((ui::keyDown(VK_SPACE) || ui::keyDown('E')) ? 1.f : 0.f) - ((ui::keyDown(VK_CONTROL) || ui::keyDown('Q')) ? 1.f : 0.f);
+            if (ui::keyDown('Z')) g_fov = std::max(10.f, g_fov - 40.f * dt);
+            if (ui::keyDown('X')) g_fov = std::min(120.f, g_fov + 40.f * dt);
+        }
     }
     util::Pad pad;
     if (util::padState(&pad)) {
@@ -187,6 +212,25 @@ bool position(Vector3* out) {
 }
 
 void setActive(bool on) { g_wantOn = on; }
+void builderInput(bool on) { g_builder = on; }
+
+// Move Player to Camera (Ctrl + the Free Cam key, or the menu row): you land where the camera is and the free cam
+// ends. Kept from harm until you're on the ground.
+void moveToCamera() {
+    Vector3 at;
+    if (!position(&at)) return util::notify("Turn the Free Cam on first (%s), fly to the spot, then move there",
+                                            ui::keyName(ui::hotkey(ui::Hotkey::Freecam)).c_str());
+    const bool wasNoclip = g_mode == NOCLIP;
+    if (!wasNoclip) bookmarks::rememberSpot();  // in no-clip your own spot is already the camera
+    if (g_ghost) ghost(false);                    // ends the free cam too
+    g_start = at;                                 // no-clip mode returns you to the start on exit: make that here
+    g_wantOn = false;
+    if (g_mode != OFF) stop();
+    Ped p = game::me();
+    game::teleport(p, at);
+    guardLanding(p, util::now());
+    util::notify("Moved you to the camera");
+}
 
 void ghost(bool on) {
     if (on == g_ghost) return;
@@ -227,35 +271,59 @@ void recoverAfterReload() {
 }
 
 int buildMenu() {
-    int id = ui::create("Creator & Freecam", "creator_freecam");
+    int id = ui::create("Free Cam & No Clip", "creator_freecam");
     ui::get(id)
-        .toggle("Ghost Observer Mode", &g_ghost,
-                "One click: freeze + invisible + everyone and police ignore you + detached freecam. Hotkey: Menu Settings > Hotkeys (F9 unless changed).",
-                [] { bool want = g_ghost; g_ghost = !want; ghost(want); })
-        .toggle("Detached Freecam", &g_wantOn,
-                "Fly the camera while your character stays put. WASD move, Space/E up, Ctrl/Q down, Shift fast, Alt slow, "
-                "mouse or arrows look, Z/X zoom. Pad: left stick, triggers. Uses a script camera when one renders (EXP), "
-                "otherwise no-clip.")
+        .toggle("Free Cam", &g_wantOn,
+                "Fly the camera while your character stays put. F10 by default (Shift+F10 No Clip, Ctrl+F10 move there). "
+                "WASD move, Space/E up, Ctrl/Q down, Shift fast, Alt slow, mouse look, Z/X zoom. Pad: left stick, triggers.",
+                [] { util::notify(g_wantOn ? "Free Cam on" : "Free Cam off"); })
+        .action("Move Player to Camera", "Puts your character where the free cam is and ends the free cam. You can't get hurt until "
+                "you've landed. Hotkey: Ctrl+F10 unless changed. Undo Last Teleport takes you back.",
+                [] { moveToCamera(); })
         .real("Flight Speed", &g_speed, 0.1f, 10.0f, 0.1f, "%.1fx", "Base speed 10 m/s times this. Hold to scroll fast.")
-        .real("FOV", &g_fov, 10.f, 120.f, 1.f, "%.0f\xC2\xB0", "Freecam field of view (Z / X while flying).")
-        .action("Move Player to Camera", "Teleport your character to where the camera is.", [] {
-            Vector3 p;
-            if (!position(&p)) return util::notify("Freecam is off");
-            bool was = g_mode == NOCLIP;
-            if (!was) bookmarks::rememberSpot();  // in no-clip your own spot is already the camera
-            game::teleport(game::me(), p);
-            if (was) g_start = p;  // no-clip returns you to the start on exit: make that here
-            util::notify("Moved to the camera");
-        })
-        .info("Camera Mode", "Script camera (detached) or no-clip fallback.", [] {
+        .real("FOV", &g_fov, 10.f, 120.f, 1.f, "%.0f\xC2\xB0", "Free cam field of view (Z / X while flying).")
+        .info("Camera Mode", "A script camera (your character stays put), or the no-clip fallback when none renders.", [] {
             return g_mode == OFF ? std::string("off") : g_mode == SCRIPTCAM ? (g_verified ? "script camera" : "checking...") : "no-clip";
         });
     return id;
 }
 
+void ghostRow(ui::Menu& m) {
+    m.toggle("Ghost Observer Mode", &g_ghost,
+             "One click: freeze + invisible + everyone and police ignore you + free cam. Hotkey: F6 under darner unless changed.",
+             [] { bool want = g_ghost; g_ghost = !want; ghost(want); });
+}
+
 void tick(double now, float dt) {
-    // Hotkey (Menu Settings > Hotkeys; F9 unless changed) toggles Ghost Observer.
+    // Hotkey (Menu Settings > Hotkeys; F6 under darner unless changed) toggles Ghost Observer.
     if (ui::keyPressed(ui::hotkey(ui::Hotkey::Ghost)) && !ui::textInputActive() && !ui::capturingKey()) ghost(!g_ghost);
+    // Teleport to Waypoint hotkey (End unless changed).
+    if (ui::keyPressed(ui::hotkey(ui::Hotkey::Waypoint)) && !ui::textInputActive() && !ui::capturingKey()) bookmarks::toWaypoint();
+    if (ui::keyPressed(ui::hotkey(ui::Hotkey::TeleportLook)) && bookmarks::lookTeleportOn() && !ui::textInputActive() && !ui::capturingKey() && !ui::isOpen())
+        bookmarks::teleportToLook();
+    // The Free Cam key (F10 unless changed): alone, the detached free cam on / off; with Shift, No Clip on / off; with Ctrl,
+    // Move Player to Camera (as the owner's Free Cam mod did).
+    if (ui::keyPressed(ui::hotkey(ui::Hotkey::Freecam)) && !ui::textInputActive() && !ui::capturingKey()) {
+        const bool ctrl = ui::keyDown(VK_CONTROL) || ui::keyDown(VK_LCONTROL) || ui::keyDown(VK_RCONTROL);
+        const bool shift = ui::keyDown(VK_SHIFT) || ui::keyDown(VK_LSHIFT) || ui::keyDown(VK_RSHIFT);
+        if (ctrl) {
+            moveToCamera();
+        } else if (shift) {
+            const bool on = noclip::active();
+            if (g_ghost) ghost(false);
+            g_wantOn = false;
+            if (g_mode != OFF) stop();
+            if (on) noclip::off();
+            else noclip::setActive(true);
+            util::notify(on ? "No Clip off" : "No Clip on");
+        } else if (g_ghost) {
+            ghost(false);
+        } else {
+            g_wantOn = !g_wantOn;
+            util::notify(g_wantOn ? "Free Cam on" : "Free Cam off");
+        }
+    }
+    tickLanding(now);
 
     if (g_wantOn && g_mode == OFF) start();
     if (!g_wantOn && g_mode != OFF) stop();
@@ -299,13 +367,22 @@ void tick(double now, float dt) {
 }
 
 void drawHud() {
-    if (g_mode == OFF || ui::hidden() || ui::isOpen()) return;
-    std::string s = util::fmt("FREECAM %s   speed %.1fx   FOV %.0f   |   WASD move  Space/Ctrl up/down  Shift fast  Z/X zoom  %s exit ghost",
-                              g_mode == NOCLIP ? "(no-clip)" : "", g_speed, g_fov, ui::keyName(ui::hotkey(ui::Hotkey::Ghost)).c_str());
+    if (g_mode == OFF || g_builder || ui::hidden() || ui::isOpen()) return;
+    const std::string fk = ui::keyName(ui::hotkey(ui::Hotkey::Freecam));
+    std::string s = g_ghost ? util::fmt("GHOST OBSERVER %s   speed %.1fx   FOV %.0f   |   WASD move  Space/Ctrl up/down  Shift fast  Z/X zoom  %s exit",
+                                        g_mode == NOCLIP ? "(no-clip)" : "", g_speed, g_fov, ui::keyName(ui::hotkey(ui::Hotkey::Ghost)).c_str())
+                            : util::fmt("FREE CAM %s   speed %.1fx   FOV %.0f   |   WASD move  Space/Ctrl up/down  Shift fast  Z/X zoom  Ctrl+%s move here  %s exit",
+                                        g_mode == NOCLIP ? "(no-clip)" : "", g_speed, g_fov, fk.c_str(), fk.c_str());
     float w = float(util::utf8Len(s)) * 0.0125f * 0.56f / ui::winAspect() + ui::PX(24);
-    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(24), 0x0A0713B0);
+    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(24), 0x06111EB0);
     ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(2), ui::accent());
-    ui::text(s, 0.5f, 0.955f + ui::PY(13), 0.0125f, 0xE9E4F5FF, 1);
+    ui::text(s, 0.5f, 0.955f + ui::PY(13), 0.0125f, 0xE3F1F8FF, 1);
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addFloat("freecam_speed", &g_speed, 0.1f, 10.f);
+    persist::addFloat("freecam_fov", &g_fov, 10.f, 120.f);
+});
 
 }  // namespace freecam

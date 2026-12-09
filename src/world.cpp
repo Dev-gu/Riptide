@@ -1,5 +1,6 @@
 // Kerosene - World controls, Time & Weather, Mission.
 #include "kerosene.h"
+#include "persist.h"
 
 namespace world {
 namespace {
@@ -106,7 +107,7 @@ std::string census(const std::vector<Entity>& all) {
     for (int t = 0; t < 16; ++t)
         if (types[t]) s += util::fmt(" %d:%d", t, types[t]);
     if (other) s += util::fmt(" other:%d", other);
-    return s + util::fmt(", mission-entity flag %d, Kerosene's %d", mission, ours);
+    return s + util::fmt(", mission-entity flag %d, Riptide's %d", mission, ours);
 }
 
 // ---- Clear Area ----
@@ -115,6 +116,9 @@ std::string census(const std::vector<Entity>& all) {
 // kept with it.
 struct Cleared {
     int peds = 0, vehs = 0, kept = 0;
+    // Deleted, but still there this frame (the game's own clear, or a delete, takes them on the next frame): counted
+    // once they're gone.
+    std::vector<Entity> pendingPeds, pendingVehs;
 };
 
 Cleared clearArea(float r, int what, int hops, bool log = false) {
@@ -160,7 +164,9 @@ Cleared clearArea(float r, int what, int hops, bool log = false) {
         for (Ped p : a.peds) {
             if (!game::exists(p)) { ++out.peds; continue; }  // the game's clear took it
             if (keptPed(p) || inKeptVehicle(p)) { ++out.kept; continue; }
+            Entity e = p;
             if (game::deleteEntity(p)) ++out.peds;
+            else out.pendingPeds.push_back(e);
         }
     if (vehs)
         for (Vehicle v : a.vehs) {
@@ -172,7 +178,9 @@ Cleared clearArea(float r, int what, int hops, bool log = false) {
                 Ped occ = VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, seat);
                 if (occ.valid() && game::exists(occ) && !PED::IS_PED_A_PLAYER(occ)) game::deleteEntity(occ);
             }
+            Entity e = v;
             if (game::deleteEntity(v)) ++out.vehs;
+            else out.pendingVehs.push_back(e);
         }
     g_frozen.erase(std::remove_if(g_frozen.begin(), g_frozen.end(), [](const Entity& e) { return !game::exists(e); }), g_frozen.end());
     g_rioters.erase(std::remove_if(g_rioters.begin(), g_rioters.end(), [](const Ped& e) { return !game::exists(e); }), g_rioters.end());
@@ -180,7 +188,11 @@ Cleared clearArea(float r, int what, int hops, bool log = false) {
 }
 
 void clearNow() {
-    const Cleared c = clearArea(kClearR[g_clearR], g_clearWhat, hopsFor(kClearR[g_clearR]), true);
+    jobs::post("Clear Area", [] {
+    Cleared c = clearArea(kClearR[g_clearR], g_clearWhat, hopsFor(kClearR[g_clearR]), true);
+    for (int i = 0; i < 3; ++i) WAIT(0);  // what was deleted this frame is gone by now
+    for (const Entity& e : c.pendingPeds) c.peds += game::exists(e) ? 0 : 1;
+    for (const Entity& e : c.pendingVehs) c.vehs += game::exists(e) ? 0 : 1;
     std::string kept = c.kept ? util::fmt(", kept %d (yours or story mission)", c.kept) : std::string();
     if (g_clearWhat == 1) util::notify("Cleared %s: %d peds%s", kClearNames[g_clearR], c.peds, kept.c_str());
     else if (g_clearWhat == 2) util::notify("Cleared %s: %d vehicles%s", kClearNames[g_clearR], c.vehs, kept.c_str());
@@ -190,6 +202,7 @@ void clearNow() {
     util::log("world: clear %s (%s): %d peds, %d vehicles removed, %d kept, game clear %s", kClearNames[g_clearR],
               kClearWhatNames[g_clearWhat], c.peds, c.vehs, c.kept,
               g_clearWhat == 0 && ui::settings.experimental ? "on" : "off");
+    });
 }
 
 // ---- time & weather ----
@@ -251,7 +264,7 @@ int buildWorld() {
               "Everything: peds, vehicles, and (with Experimental Options on) the game's own area clear for fires, "
               "projectiles and debris. Peds: people only. Vehicles: vehicles and the people in them.")
         .action("Clear Area",
-                "Removes the peds and vehicles around you, also the ones you spawned with Kerosene. Keeps you, your "
+                "Removes the peds and vehicles around you, also the ones you spawned with Riptide. Keeps you, your "
                 "bodyguards, anyone riding with you and your current and last vehicle. The notification says how many "
                 "went. New ones keep arriving: set the densities to None to keep it empty.",
                 [] { clearNow(); })
@@ -273,7 +286,7 @@ int buildWorld() {
               "How many new cars the game creates (moving and parked), held every frame. Cars already there stay: use "
               "Clear Area. Above Normal the game may cap it.")
         .exp()
-        .list("Pedestrian Density", &g_peds, names(kDensityNames),
+        .list("Ped Density", &g_peds, names(kDensityNames),
               "How many new people the game creates (walking, ambient and scenario), held every frame. People already "
               "there stay: use Clear Area. Above Normal the game may cap it.")
         .exp()
@@ -285,10 +298,7 @@ int buildWorld() {
         .exp()
         .list("Gravity", &g_gravity, names(kGravity), "World gravity level. Turn Everything Off sets it back to Normal.",
               [] { MISC::SET_GRAVITY_LEVEL(g_gravity); })
-        .exp()
-        .action("Reveal Map",
-                "Not possible yet: GTA VI's fog reveal native needs a fog-map hash, and none tried clears the pause map. The game "
-                "reveals the fog itself, so its scripts never show which hash it uses.", {}).na();
+        .exp();
     return id;
 }
 
@@ -350,11 +360,7 @@ int buildMission() {
                     player::state().god = false;
                     player::applyOffs(before);
                     ENTITY::SET_ENTITY_HEALTH(game::me(), 0, Entity{}, FALSE, FALSE);
-                }).exp()
-        .action("Abort Mission Directly",
-                "Not possible yet: no mission, checkpoint or script-flow native has been identified in GTA VI 1.0.2.1. "
-                "Force Mission Fail is the working route.", {}).na()
-        .action("Skip to Next Checkpoint", "Not possible yet: no checkpoint native in this build.", {}).na();
+                }).exp();
     return id;
 }
 
@@ -362,6 +368,9 @@ void tick(double now) {
     Ped me = game::me();
     if (!me.valid()) return;
     // Every frame. SET_TIME_SCALE is held while slowed (as ViceMenu does) and set back to 1.0 once.
+    // Gravity is set once when it changes, so a saved level comes back on the first frame of a new game.
+    static int s_gravity = 0;
+    if (g_gravity != s_gravity) { MISC::SET_GRAVITY_LEVEL(g_gravity); s_gravity = g_gravity; }
     static bool s_slowed = false;
     if (std::fabs(g_speed - 1.f) > 0.001f) { MISC::SET_TIME_SCALE(g_speed); s_slowed = true; }
     else if (s_slowed) { MISC::SET_TIME_SCALE(1.0f); s_slowed = false; }
@@ -433,5 +442,20 @@ void tick(double now) {
         g_rioters.erase(std::remove_if(g_rioters.begin(), g_rioters.end(), [](const Ped& e) { return !game::exists(e); }), g_rioters.end());
     }
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    constexpr int kDens = int(sizeof(kDensityNames) / sizeof(kDensityNames[0])) - 1;
+    persist::addInt("world_traffic_density", &g_traffic, 0, kDens);
+    persist::addInt("world_pedestrian_density", &g_peds, 0, kDens);
+    persist::addBool("world_peds_flee", &g_flee);
+    persist::addBool("world_no_random_police", &g_noCops);
+    persist::addBool("world_spare_story_missions", &g_spareMission);
+    persist::addInt("world_clear_radius", &g_clearR, 0, int(sizeof(kClearNames) / sizeof(kClearNames[0])) - 1);
+    persist::addInt("world_clear_what", &g_clearWhat, 0, int(sizeof(kClearWhatNames) / sizeof(kClearWhatNames[0])) - 1);
+    persist::addInt("world_gravity", &g_gravity, 0, int(sizeof(kGravity) / sizeof(kGravity[0])) - 1);
+    persist::addInt("time_weather", &g_weather, 0, int(sizeof(kWeatherNames) / sizeof(kWeatherNames[0])) - 1);
+    persist::addBool("time_keep_weather", &g_holdWeather);
+});
 
 }  // namespace world

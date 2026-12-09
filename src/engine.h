@@ -48,6 +48,7 @@ namespace world {
 Handle player();                                    // the ped you control
 Handle playerVehicle();                             // the vehicle you're using, or none
 int wantedLevel();
+void setRelationship(int rel, uint32_t fromSide, uint32_t toSide);  // 0 companion ... 3 neutral ... 5 hate
 bool playerShooting();
 Handle aimedEntity();                               // what you're free-aiming at right now
 Handle recentAimedPed(double maxAgeSeconds);        // the ped you aim at, or aimed at within that time
@@ -84,12 +85,14 @@ int maxHealth(Handle e);
 void setHealth(Handle e, int value);                // sets the maximum too
 void setInvincible(Handle e, bool on);              // no damage at all
 void keep(Handle e);                                // never streamed out or cleaned up by the game
+void release(Handle e);                             // back to the game: it may clean it up again
 void teleport(Handle e, Vec3 at);
 bool remove(Handle& e);                             // true when it is gone
 uint64_t model(Handle e);                           // the game's 64-bit model key
 bool damagedByAnyPed(Handle e);
 bool damagedBy(Handle victim, Handle attacker);
 void clearDamage(Handle e);                         // forget who last hurt it
+void damageFromSide(Handle e, uint32_t side, bool allowed);  // can that relationship group hurt it
 }  // namespace entity
 
 // ---- peds ------------------------------------------------------------------------------------
@@ -104,7 +107,9 @@ bool inCombatWith(Handle p, Handle target);
 bool isDown(Handle p);                              // dead or out of a fight (this build's rules: builds/)
 Handle vehicleUsing(Handle p);                      // in it, or getting in or out
 bool isKilled(Handle p);                            // dead as this build leaves them: flagged dead, or at or below down health
+bool inMelee(Handle p);                             // in a fist (melee) fight now (IS_PED_IN_MELEE_COMBAT)
 bool inAnyVehicle(Handle p);                        // sitting in one now (IS_PED_IN_ANY_VEHICLE, as Freeze World uses it)
+bool headPosition(Handle p, Vec3* out);             // the head bone in the world; false when the ped has none
 
 // Behaviour
 void ignoreEvents(Handle p);                        // no reacting to fear and shock events; keep our task
@@ -112,6 +117,12 @@ void setAim(Handle p, int accuracy, int shootRate);
 void setRagdoll(Handle p, bool allowed);            // from anything, the player's bumps included
 void resistKnockdown(Handle p);                     // bullet hits and bumps don't knock it over
 void giveWeaponSet(Handle p, int index);            // the game's loadouts, see weaponSetNames()
+void fistsOnly(Handle p);                           // guns emptied and fists in hand (this build can't take weapons away)
+void drawBestWeapon(Handle p);                      // its best gun (or other weapon) into its hands now
+bool isArmed(Handle p);                             // a gun in hand or carried
+uint32_t armGun(Handle p, int set, std::string* why, bool upgrade = false);  // a gun of the set's kind, drawn, endless clip; worker fiber only
+uint32_t weaponInHand(Handle p);                    // the weapon hash it holds now (0: none read)
+int ammoInHand(Handle p);                           // rounds for the weapon it holds (-1: unknown)
 const char* const* weaponSetNames();
 int weaponSetCount();
 

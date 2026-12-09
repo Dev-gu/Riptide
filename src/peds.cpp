@@ -7,9 +7,15 @@
 //   (CHANGE_PLAYER_PED, confirmed in game 2026-12-02); your story character is hidden and kept (game.cpp).
 // * Story characters: the game's persistent characters (_CREATE_PERSISTENT_CHARACTER, _FORCE_SPAWN_PERSCHAR,
 //   _GET_PERSCHAR_PED_INDEX). ScriptHook VI confirmed that path in game for player_jason (run 39).
+// * Live preview: while a spawner list is open, the highlighted ped stands hovering a few metres in front of you,
+//   see-through, slowly turning, with its hitbox drawn round it (hitbox.cpp). Frozen, no collision, invincible,
+//   deaf to events, alpha 190: all checked in game 2026-12-08 (lab: create, freeze, collide, alpha, place).
+//   Selecting the row spawns the ped right under it, with the Spawn Options (count, behaviour, weapon, invincible).
 // Clothing, hair and cosmetics for Jason and Lucia are the Wardrobe (wardrobe.cpp). Numbered outfit
 // variants of any other ped (a_m_..._00 -> _01) are outfitVariant(), used by the NPC Inspector.
 #include "kerosene.h"
+#include "persist.h"
+#include "place.h"
 
 namespace peds {
 namespace {
@@ -19,6 +25,38 @@ bool g_showRejected = false, g_spawnHere = false, g_despawnPrev = false;
 std::vector<Ped> g_spawned;
 Ped g_last;
 std::string g_lastName;
+
+// Spawn options
+int g_count = 1, g_behaviour = 0, g_weapon = 0;  // g_weapon: 0 their own, then the game's weapon sets
+bool g_invincible = false, g_preview = true;
+int g_previewDist = 5;
+const std::vector<std::string> kBehaviours = {"Their Own", "Wander", "Stand Still", "Attack You", "Fight Anyone Nearby",
+                                              "Run From You", "Join Your Bodyguards"};
+
+// Live preview
+Ped g_prev;
+uint64_t g_prevKey = 0;     // the model of g_prev
+uint64_t g_want = 0;        // the highlighted row's model (0: no preview wanted)
+std::string g_wantName;
+double g_wantSince = 0;
+bool g_prevJob = false;     // a preview is being created on the worker fiber
+uint64_t g_prevFailed = 0;  // the game wouldn't make this one: don't keep trying
+Vector3 g_prevSpot{};       // where it hovers (its feet's ground point)
+place::Adjust g_adj;        // moved and turned from where it would stand (peds don't tip over)
+float g_viewHdg = 0.f;      // the way you look (radians): the frame g_adj moves in
+int g_placeMenu = -1;
+double g_prevGroundAt = 0, g_prevBorn = 0;
+float g_prevGround = 0;
+bool g_prevGroundOk = false;
+
+constexpr const char* kPrevVar = "RIPTIDE_PED_PREVIEW";
+void dropPreview() {
+    if (game::exists(g_prev)) game::deleteEntity(g_prev);
+    g_prev = Ped{};
+    g_prevKey = 0;
+    place::notePreview(kPrevVar, g_prev, 0);
+}
+bool previewFor(uint64_t key) { return game::exists(g_prev) && g_prevKey == key; }
 
 struct Character { uint32_t hash; const char* name; };
 // joaat hashes the shipped scripts pass to the persistent-character natives (ScriptHook VI's
@@ -47,10 +85,60 @@ void pruneSpawned() {
     g_spawned.erase(std::remove_if(g_spawned.begin(), g_spawned.end(), [](const Ped& p) { return !game::exists(p); }), g_spawned.end());
 }
 
-// A ped of this model, on the ground in front of you, kept as a mission entity so it doesn't stream out.
+// What a new ped does (Spawn Options > Behaviour), on the worker fiber right after it is made.
+void applyOptions(const Ped& p, int behaviour, int weapon, bool invincible) {
+    const engine::Handle h = toHandle(p);
+    if (invincible) ENTITY::SET_ENTITY_INVINCIBLE(p, TRUE);
+    if (weapon > 0 && weapon <= engine::ped::weaponSetCount()) {
+        std::string why;
+        if (!engine::ped::armGun(h, weapon - 1, &why)) util::log("ped spawn: no gun given (%s)", why.c_str());
+    }
+    const Ped me = game::me();
+    switch (behaviour) {
+        case 1: TASK::TASK_WANDER_STANDARD(p, 10.f, 10); break;
+        case 2:
+            PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
+            PED::SET_PED_KEEP_TASK(p, TRUE);
+            TASK::TASK_STAND_STILL(p, -1);
+            break;
+        case 3:
+            PED::SET_PED_KEEP_TASK(p, TRUE);
+            TASK::TASK_COMBAT_PED(p, me, 0, 0, 0, 0);
+            break;
+        case 4: {
+            // The nearest person who isn't you, yours, or another spawn of this batch.
+            Ped best;
+            float bd = 1e9f;
+            const Vector3 at = game::coords(p);
+            for (const Ped& o : game::nearbyPeds(60.f, 40)) {
+                if (o == p || o == me || bodyguards::isBodyguard(o) || PED::IS_PED_DEAD_OR_DYING(o, TRUE)) continue;
+                if (std::find(g_spawned.begin(), g_spawned.end(), o) != g_spawned.end()) continue;
+                const float d = game::dist(game::coords(o), at);
+                if (d < bd) bd = d, best = o;
+            }
+            PED::SET_PED_KEEP_TASK(p, TRUE);
+            if (game::exists(best)) TASK::TASK_COMBAT_PED(p, best, 0, 0, 0, 0);
+            else TASK::TASK_COMBAT_HATED_TARGETS(p, at, 60.f, 0, 0, 0, 0, 0.f);
+            break;
+        }
+        case 5: TASK::TASK_FLEE_PED(p, me, 0, 0); break;
+        case 6:
+            if (!bodyguards::adopt(h)) util::notify("Your bodyguards are full (30 at most)");
+            break;
+        default: break;
+    }
+}
+
+// Peds of this model, kept as mission entities so they don't stream out. With the preview up for this model
+// they land right under it (the first exactly there, the rest in a ring), else 3 m in front of you.
 void spawnBeside(uint64_t key, const std::string& label) {
     const bool dropPrev = g_despawnPrev;
-    jobs::post(("Spawning " + label).c_str(), [key, label, dropPrev] {
+    const int count = std::clamp(g_count, 1, 10), behaviour = g_behaviour, weapon = g_weapon;
+    const bool invincible = g_invincible;
+    const bool atPreview = previewFor(key);
+    const Vector3 spot = g_prevSpot;
+    const int turn = g_adj.turn;
+    jobs::post(("Spawning " + label).c_str(), [key, label, dropPrev, count, behaviour, weapon, invincible, atPreview, spot, turn] {
         const bool loaded = game::loadModel(key, 6000);
         util::log("ped spawn \"%s\": key 0x%016llX loaded %d ped %d", label.c_str(), (unsigned long long)key, loaded, game::modelIsPed(key));
         if (!game::modelIsPed(key)) {
@@ -59,32 +147,50 @@ void spawnBeside(uint64_t key, const std::string& label) {
         }
         Ped me = game::me();
         if (!game::exists(me)) { game::releaseModel(key); return; }
-        Vector3 pos = game::offset(me, 0.f, 3.0f, 0.f);
-        float z = 0;
-        if (game::groundZ(pos, &z) && std::fabs(z - pos.z) < 4.f) pos.z = z;
-        const float heading = game::heading(me) + 3.14159265f;  // facing you
+        Vector3 base = atPreview ? spot : game::offset(me, 0.f, 3.0f, 0.f);
+        if (!atPreview) {
+            float z = 0;
+            if (game::groundZ(base, &z) && std::fabs(z - base.z) < 4.f) base.z = z;
+        }
+        const Vector3 mine = game::coords(me);
+        const float heading = std::atan2(-(mine.x - base.x), mine.y - base.y) + float(turn) * 0.01745329252f;  // facing you, plus Turn (radians)
         Ped old = g_last;
-        Ped p;
-        bool ok = game::createPed(key, pos, heading, &p);
-        if (!ok) {
-            util::log("ped spawn \"%s\": first attempt failed, retrying once", label.c_str());
-            WAIT(250);
-            game::loadModel(key, 2000);
-            ok = game::createPed(key, pos, heading, &p);
+        int made = 0;
+        for (int i = 0; i < count; ++i) {
+            Vector3 pos = base;
+            if (i > 0) {  // a ring round the first
+                const float a = float(i - 1) * 6.2831853f / float(std::max(1, count - 1)), r = 1.4f + 0.15f * float(count);
+                pos.x += std::cos(a) * r;
+                pos.y += std::sin(a) * r;
+                float z = 0;
+                if (game::groundZ(game::vec(pos.x, pos.y, base.z + 3.f), &z) && std::fabs(z - base.z) < 4.f) pos.z = z;
+            }
+            Ped p;
+            bool ok = game::createPed(key, pos, heading, &p);
+            if (!ok) {
+                util::log("ped spawn \"%s\": attempt failed, retrying once", label.c_str());
+                WAIT(250);
+                game::loadModel(key, 2000);
+                ok = game::createPed(key, pos, heading, &p);
+            }
+            if (!ok || !game::exists(p)) continue;
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, TRUE, TRUE);
+            ENTITY::SET_ENTITY_HEADING(p, heading);
+            pruneSpawned();
+            g_spawned.push_back(p);
+            g_last = p;
+            ++made;
+            applyOptions(p, behaviour, weapon, invincible);
         }
         game::releaseModel(key);
-        if (!ok || !game::exists(p)) return util::notify("Couldn't spawn %s (ViceHook.log)", label.c_str());
-        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, TRUE, TRUE);
-        ENTITY::SET_ENTITY_HEADING(p, heading);
-        if (dropPrev && game::exists(old) && old != p && old != game::me() && !bodyguards::isBodyguard(old)) {
+        if (!made) return util::notify("Couldn't spawn %s (ViceHook.log)", label.c_str());
+        if (dropPrev && game::exists(old) && old != g_last && old != game::me() && !bodyguards::isBodyguard(old)) {
             game::deleteEntity(old);
             g_spawned.erase(std::remove(g_spawned.begin(), g_spawned.end(), old), g_spawned.end());
         }
-        pruneSpawned();
-        g_spawned.push_back(p);
-        g_last = p;
         g_lastName = label;
-        util::notify("Spawned %s", label.c_str());
+        if (made == 1) util::notify("Spawned %s", label.c_str());
+        else util::notify("Spawned %d x %s", made, label.c_str());
     });
 }
 
@@ -122,8 +228,9 @@ void addModelItems(ui::Menu& menu, const std::vector<int>& idx, const std::strin
         std::string pretty = models::prettyName(m.name);
         const char* st = m.state > 0 ? "accepted by the game" : m.state < 0 ? "REJECTED by this game build" : "not checked yet";
         const bool spawn = g_spawnHere;
-        menu.action(pretty, util::fmt("%s this ped. Model \"%s\", key 0x%016llX, %s.", spawn ? "Spawn" : "Become", m.name.c_str(), (unsigned long long)key, st),
+        menu.action(pretty, util::fmt("%s this ped%s. Model \"%s\", key 0x%016llX, %s.", spawn ? "Spawn" : "Become", spawn && g_preview ? " where its preview hovers" : "", m.name.c_str(), (unsigned long long)key, st),
                     [key, pretty, spawn] { if (spawn) spawnBeside(key, pretty); else become(key, pretty); });
+        if (spawn) menu.tag(key);
         if (m.state < 0) menu.na();
     }
 }
@@ -230,11 +337,37 @@ int buildMenu() {
                                         models::list(models::PEDS).size()); });
     };
 
-    ui::get(g_spawnMenu).rebuild = [fillCategories](ui::Menu& m) {
+    const int optsM = ui::create("Spawn Options", "ped_spawn_options");
+    const char* const* sets = engine::ped::weaponSetNames();
+    std::vector<std::string> weaponsL = {"Their Own"};
+    for (int i = 0; i < engine::ped::weaponSetCount(); ++i) weaponsL.push_back(sets[i]);
+    ui::get(optsM)
+        .toggle("Live Preview", &g_preview, "The highlighted ped hovers in front of you, see-through and turning, with its "
+                "hitbox, before you spawn it.", [] { if (!g_preview) reset(); })
+        .integer("Preview Distance", &g_previewDist, 3, 12, 1, "%d m", "How far in front of you the preview hovers (and the ped lands).")
+        .integer("How Many", &g_count, 1, 10, 1, "%d", "Peds made each time you select one (the rest stand in a ring round the first).")
+        .list("Behaviour", &g_behaviour, kBehaviours, "What they do once spawned. Their Own: whatever the game has them do. "
+              "Join Your Bodyguards: they follow and fight for you, like Mind Control.")
+        .list("Weapon", &g_weapon, weaponsL, "A gun from this set, drawn (Their Own: none given).")
+        .toggle("Invincible", &g_invincible, "Nothing can kill them.");
+
+    g_placeMenu = ui::create("Position & Turn", "ped_place");
+    ui::get(g_placeMenu).rebuild = [](ui::Menu& m) {
+        m.info("Placing", "The last ped you highlighted keeps hovering while you adjust it here: go back to the list and select "
+               "it to spawn it there.", [] { return g_wantName.empty() ? std::string("highlight one in a list first") : g_wantName; });
+        place::addRows(m, &g_adj, place::kMove | place::kTurn, "ped");
+    };
+    ui::get(optsM).link("Position & Turn", g_placeMenu, "Move where it lands left, right, nearer, further, up onto something, "
+                        "and turn which way it faces. The preview shows it.");
+
+    ui::get(g_spawnMenu).rebuild = [fillCategories, optsM](ui::Menu& m) {
+        m.link("Spawn Options", optsM, "Live preview, how many, behaviour, weapon, invincible.")
+            .val([] { return g_count > 1 ? util::fmt("x%d, %s", g_count, kBehaviours[size_t(g_behaviour)].c_str()) : kBehaviours[size_t(g_behaviour)]; });
         m.toggle("Despawn Previous", &g_despawnPrev, "Delete the last ped this spawner made when you spawn the next one.")
             .action("Delete Last Spawned", "Remove the last ped this spawner made.", [] {
                 pruneSpawned();
                 if (!game::exists(g_last)) return util::notify("Nothing to delete");
+                if (bodyguards::isBodyguard(g_last)) return util::notify("%s is one of your bodyguards: dismiss them on the Bodyguards page", g_lastName.c_str());
                 const std::string name = g_lastName;
                 deleteSpawned(g_last);
                 pruneSpawned();
@@ -246,11 +379,17 @@ int buildMenu() {
             })
             .action("Delete All Spawned", "Remove every ped this spawner made that is still in the world.", [] {
                 pruneSpawned();
-                const int n = int(g_spawned.size());
-                for (Ped p : g_spawned) deleteSpawned(p);
-                g_spawned.clear();
+                int n = 0, guards = 0;
+                std::vector<Ped> kept;
+                for (Ped p : g_spawned) {
+                    if (bodyguards::isBodyguard(p)) { ++guards; kept.push_back(p); continue; }  // dismissed on their own page
+                    deleteSpawned(p);
+                    ++n;
+                }
+                g_spawned = kept;
                 g_last = Ped{};
-                util::notify(n ? "Deleted %d spawned peds" : "No spawned peds to delete", n);
+                if (guards) util::notify("Deleted %d spawned peds. %d joined your bodyguards: Bodyguards > Dismiss All removes them", n, guards);
+                else util::notify(n ? "Deleted %d spawned peds" : "No spawned peds to delete", n);
             })
             .val([] {
                 pruneSpawned();
@@ -314,7 +453,147 @@ int buildMenu() {
     return id;
 }
 
-void tick() {}
+// ---- live preview -----------------------------------------------------------------------------------------
+namespace {
+bool onSpawnList() {
+    if (!g_spawnHere || !g_preview || !ui::isOpen()) return false;
+    const int cur = ui::currentMenu();
+    return cur == g_catMenu || cur == g_searchMenu;
+}
+
+// Where the preview hovers: g_previewDist m out along the camera's flat forward from you.
+Vector3 previewGround(double now) {
+    const Vector3 me = game::coords(game::me());
+    const Vector3 fwd = game::rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2));
+    float fx = fwd.x, fy = fwd.y;
+    const float l = std::sqrt(fx * fx + fy * fy);
+    if (l < 0.05f) { const float h = game::heading(game::me()); fx = -std::sin(h); fy = std::cos(h); }
+    else fx /= l, fy /= l;
+    g_viewHdg = std::atan2(-fx, fy);
+    const float d = float(g_previewDist);
+    Vector3 at = game::vec(me.x + fx * d, me.y + fy * d, me.z);
+    if (now >= g_prevGroundAt) {  // the ground under it, 5 times a second
+        g_prevGroundAt = now + 0.2;
+        float z = 0;
+        g_prevGroundOk = game::groundZ(game::vec(at.x, at.y, me.z + 4.f), &z) && std::fabs(z - me.z) < 8.f;
+        if (g_prevGroundOk) g_prevGround = z;
+    }
+    at.z = g_prevGroundOk ? g_prevGround : me.z - 1.0f;
+    return at;
+}
+
+void makePreview(uint64_t key) {
+    g_prevJob = true;
+    jobs::post("Preview", [key] {
+        struct Done { ~Done() { g_prevJob = false; } } done;
+        if (g_want != key) return;
+        if (!game::loadModel(key, 4000) || !game::modelIsPed(key)) {
+            game::releaseModel(key);
+            g_prevFailed = key;
+            return;
+        }
+        if (g_want != key || !game::exists(game::me())) { game::releaseModel(key); return; }
+        const Vector3 g = previewGround(util::now());
+        Ped p;
+        const bool ok = game::createPed(key, game::vec(g.x, g.y, g.z + 1.6f), 0.f, &p);
+        game::releaseModel(key);
+        if (!ok || !game::exists(p)) { g_prevFailed = key; return; }
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, TRUE, TRUE);
+        ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
+        ENTITY::SET_ENTITY_COLLISION(p, FALSE, FALSE, FALSE);
+        ENTITY::SET_ENTITY_INVINCIBLE(p, TRUE);
+        ENTITY::SET_ENTITY_ALPHA(p, 190, FALSE);
+        PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
+        PED::SET_PED_CAN_RAGDOLL(p, FALSE);
+        TASK::TASK_STAND_STILL(p, -1);
+        if (g_want != key || game::exists(g_prev)) {  // the highlight moved on while it was made
+            Entity e = p;
+            game::deleteEntity(e);
+            return;
+        }
+        g_prev = p;
+        g_prevKey = key;
+        g_prevBorn = util::now();
+        place::notePreview(kPrevVar, g_prev, key);
+    });
+}
+}  // namespace
+
+bool isPreview(const Entity& e) { return game::exists(g_prev) && e == g_prev; }
+
+void tick(double now) {
+    static bool recovered = false;
+    if (!recovered) { recovered = true; place::recoverPreview(kPrevVar); }
+    uint64_t want = 0;
+    if (onSpawnList() && game::exists(game::me())) {
+        const ui::Item* it = ui::currentItem();
+        if (it && it->tag) want = it->tag;
+    }
+    static uint64_t picked = 0;  // the last one highlighted in a list: what Position & Turn places
+    if (want) picked = want;
+    if (g_preview && ui::isOpen() && ui::currentMenu() == g_placeMenu) want = picked;  // adjusting it: it stays up
+    if (want != g_want) {
+        g_want = want;
+        g_wantSince = now;
+        const models::Model* m = want ? models::find(models::PEDS, want) : nullptr;
+        g_wantName = m ? models::prettyName(m->name) : std::string();
+    }
+    if (game::exists(g_prev) && g_prevKey != g_want) dropPreview();
+    if (!game::exists(g_prev)) g_prev = Ped{};
+    if (g_want && !g_prev.valid() && !g_prevJob && g_want != g_prevFailed && now - g_wantSince > 0.22 && !jobs::busy())
+        makePreview(g_want);
+    if (!game::exists(g_prev)) return;
+    // Hover with a gentle bob, turning slowly. Feet 0.45 m off the ground.
+    Vector3 g = place::moved(previewGround(now), g_viewHdg, g_adj);
+    if (g_adj.right != 0.f || g_adj.fwd != 0.f) {  // moved: the ground at the new spot
+        float gz = 0;
+        if (game::groundZ(game::vec(g.x, g.y, g.z + 3.f), &gz) && std::fabs(gz - (g.z - g_adj.up)) < 6.f) g.z = gz + g_adj.up;
+    }
+    g_prevSpot = g;
+    engine::Vec3 mn{}, mx{};
+    const float feet = hitbox::bounds(g_prevKey, &mn, &mx) ? -mn.z : 1.0f;
+    const float t = float(now - g_prevBorn);
+    const float z = g.z + feet + 0.45f + 0.08f * std::sin(t * 2.2f);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_prev, game::vec(g.x, g.y, z), FALSE, FALSE, FALSE, 0.f);
+    if (g_adj.turn) {  // turned by hand: it stands still the way it will spawn
+        const Vector3 mine = game::coords(game::me());
+        ENTITY::SET_ENTITY_HEADING(g_prev, std::atan2(-(mine.x - g.x), mine.y - g.y) + float(g_adj.turn) * 0.01745329252f);
+    } else {
+        ENTITY::SET_ENTITY_HEADING(g_prev, std::fmod(t * 0.9f, 6.2831853f));
+    }
+}
+
+void draw() {
+    if (ui::hidden() || !game::exists(g_prev)) return;
+    const engine::Handle h = toHandle(g_prev);
+    hitbox::drawEntity(h, 0x3EE0F0FF, 3, 2.f);
+    // A ring on the ground where it will stand, sized to its footprint (a crab gets a small one, a horse a big one).
+    engine::Vec3 mn{}, mx{};
+    const bool sized = hitbox::bounds(g_prevKey, &mn, &mx) && mx.z - mn.z < 2.4f;  // some story models report ~6 m
+    const float ring = sized ? std::clamp(0.6f * std::max(mx.x - mn.x, mx.y - mn.y) + 0.15f, 0.25f, 2.5f) : 0.8f;
+    const Vector3 c = g_prevSpot;
+    for (int i = 0; i < 32; ++i) {
+        const float a0 = float(i) * 6.2831853f / 32.f, a1 = float(i + 1) * 6.2831853f / 32.f;
+        hitbox::drawLine3(engine::Vec3{c.x + std::cos(a0) * ring, c.y + std::sin(a0) * ring, c.z + 0.05f},
+                          engine::Vec3{c.x + std::cos(a1) * ring, c.y + std::sin(a1) * ring, c.z + 0.05f}, 0x3EE0F0B0, 2.f);
+    }
+    // Name and size over its head.
+    const Vector3 top = game::offset(g_prev, 0.f, 0.f, sized ? mx.z + 0.3f : 1.3f);
+    float x, y;
+    if (!hitbox::projectPoint(engine::Vec3{top.x, top.y, top.z}, &x, &y)) return;
+    const std::string name = g_wantName.empty() ? peds::nameOf(g_prevKey) : g_wantName;
+    const std::string sub = sized ? util::fmt("%.2f m tall  |  select to spawn%s", mx.z - mn.z, g_count > 1 ? util::fmt(" %d", g_count).c_str() : "")
+                                  : std::string("select to spawn");
+    ui::text(name, x + ui::PX(1), y + ui::PY(1), 0.016f, 0x000000C0, 1);
+    ui::text(name, x, y, 0.016f, 0xFFFFFFFF, 1);
+    ui::text(sub, x + ui::PX(1), y + ui::PY(19), 0.0115f, 0x000000C0, 1);
+    ui::text(sub, x, y + ui::PY(18), 0.0115f, 0x9FE8F0FF, 1);
+}
+
+void reset() {
+    g_want = 0;
+    dropPreview();
+}
 
 void spawnNamed(const std::string& nameOrKey) {
     std::string s = util::trim(nameOrKey);
@@ -322,5 +601,16 @@ void spawnNamed(const std::string& nameOrKey) {
     const bool hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
     spawnBeside(hex ? strtoull(s.c_str() + 2, nullptr, 16) : util::modelKey(s), s);
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addBool("peds_despawn_previous", &g_despawnPrev);
+    persist::addBool("peds_preview", &g_preview);
+    persist::addInt("peds_preview_distance", &g_previewDist, 3, 12);
+    persist::addInt("peds_spawn_count", &g_count, 1, 10);
+    persist::addInt("peds_spawn_behaviour", &g_behaviour, 0, 6);
+    persist::addInt("peds_spawn_weapon", &g_weapon, 0, 32);
+    persist::addBool("peds_spawn_invincible", &g_invincible);
+});
 
 }  // namespace peds

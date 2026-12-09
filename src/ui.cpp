@@ -32,25 +32,17 @@ uint32_t LerpColor(uint32_t a, uint32_t b, float t) {
 
 struct Accent { const char* name; uint32_t primary, secondary; };
 const Accent kAccents[] = {
-    {"Vice Violet", 0xA66BFFFF, 0xFF5FA8FF},
-    {"Neon Pink", 0xFF3EA5FF, 0x2EE6FFFF},
-    {"Ocean Cyan", 0x2EE6FFFF, 0xFF3EA5FF},
-    {"Sunset Drive", 0xFF8A3DFF, 0xFF3E7EFF},
-    {"Miami Mint", 0x3CF5BEFF, 0x2EE6FFFF},
+    {"Riptide", 0x22E6D2FF, 0xFF7A59FF},          // Riptide's own: sea-foam aqua and sunset coral
+    {"Sunset Coral", 0xFF7A59FF, 0xFFC857FF},
+    {"Neon Vice", 0xFF3EA5FF, 0x2EE6FFFF},
+    {"Violet Night", 0xA66BFFFF, 0xFF5FA8FF},
+    {"Leonida Mint", 0x3CF5BEFF, 0x2EB8FFFF},
     {"Christmas (Limited)", 0xFF3B4EFF, 0x34D67AFF},  // holiday edition: red-green banner, snow, candy-cane title bar
 };
 
 // Everything a theme file (Kerosene\themes\*.ini) can set. X(variable, default, key in the theme file).
 // The built-in themes use these defaults; a custom theme starts from them and overrides what it lists.
-#define KEROSENE_THEME_COLORS(X) \
-    X(BannerTop, 0x2A1450FF, "banner_top") X(BannerBottom, 0x0F0A1CFF, "banner_bottom") \
-    X(TitleBar, 0x0A0713F5, "title_bar") X(CrumbBar, 0x140E22F0, "breadcrumb") X(Panel, 0x0E0A17E0, "panel") \
-    X(RowStripe, 0xFFFFFF07, "row_stripe") X(DescBg, 0x0A0712F0, "description") X(FooterBg, 0x07050DF5, "footer") \
-    X(Track, 0xFFFFFF16, "scrollbar") X(Text, 0xE9E4F5FF, "text") X(TextSel, 0xFFFFFFFF, "text_selected") \
-    X(TextDim, 0xA59CBDFF, "text_dim") X(TextMuted, 0x6E6585FF, "text_muted") X(Shadow, 0x000000B0, "text_shadow") \
-    X(On, 0x3CF5BEFF, "toggle_on") X(Off, 0x857C99FF, "toggle_off") X(TrackOff, 0x2C2639FF, "toggle_track") \
-    X(Exp, 0xFFB547FF, "badge_exp") X(NA, 0x7A7290FF, "badge_na") X(Border, 0x00000000, "border_color") \
-    X(Sel, 0x00000000, "selection_color") X(Glow, 0x00000000, "glow_color")
+#define KEROSENE_THEME_COLORS(X)     X(BannerTop, 0x0E3358FF, "banner_top") X(BannerBottom, 0x061427FF, "banner_bottom")     X(TitleBar, 0x05101DF5, "title_bar") X(CrumbBar, 0x0A1A2CF0, "breadcrumb") X(Panel, 0x07131FE3, "panel")     X(RowStripe, 0x9FE8FF08, "row_stripe") X(DescBg, 0x050F1AF0, "description") X(FooterBg, 0x040B14F5, "footer")     X(Track, 0xBFEFFF18, "scrollbar") X(Text, 0xE3F1F8FF, "text") X(TextSel, 0xFFFFFFFF, "text_selected")     X(TextDim, 0x9DB8C8FF, "text_dim") X(TextMuted, 0x5F7A8CFF, "text_muted") X(Shadow, 0x000000B0, "text_shadow")     X(On, 0x22E6D2FF, "toggle_on") X(Off, 0x7890A0FF, "toggle_off") X(TrackOff, 0x1B2B3AFF, "toggle_track")     X(Exp, 0xFFB547FF, "badge_exp") X(NA, 0x6E8394FF, "badge_na") X(Border, 0x00000000, "border_color")     X(Sel, 0x00000000, "selection_color") X(Glow, 0x00000000, "glow_color")
 #define KEROSENE_THEME_SIZES(X) \
     X(BannerH, 0.088f, "banner_height") X(TitleH, 0.036f, "title_height") X(CrumbH, 0.024f, "breadcrumb_height") \
     X(RowH, 0.0335f, "row_height") X(PadX, 0.012f, "padding") X(FooterRowH, 0.021f, "footer_row_height") \
@@ -73,7 +65,7 @@ constexpr float CharW = 0.56f;  // average advance of Segoe UI Semibold, em
 }  // namespace th
 }  // namespace
 
-const char* const kAccentNames[] = {"Vice Violet", "Neon Pink", "Ocean Cyan", "Sunset Drive", "Miami Mint", "Christmas (Limited)"};
+const char* const kAccentNames[] = {"Riptide", "Sunset Coral", "Neon Vice", "Violet Night", "Leonida Mint", "Christmas (Limited)"};
 const int kAccentCount = 6;
 const int kChristmasAccent = 5;
 
@@ -266,7 +258,7 @@ int reloadThemes() {
     }
     std::sort(found.begin(), found.end(), [](const CustomTheme& a, const CustomTheme& b) { return util::lower(a.name) < util::lower(b.name); });
     g_custom = found;
-    // Keep the selected custom theme selected (its index can move); a deleted one falls back to Vice Violet.
+    // Keep the selected custom theme selected (its index can move); a deleted one falls back to Riptide.
     if (!keep.empty()) {
         const int i = themeByFile(keep);
         settings.accent = i >= 0 ? i : 0;
@@ -289,6 +281,7 @@ struct Frame { int menu; int sel; int top; };
 std::vector<Frame> g_nav;
 bool g_open = false, g_blockLinger = false;
 float g_fade = 0.f, g_hl = 0.f;
+float g_descH = -1.f, g_descT = 0.f;  // help box height on screen and the height it is easing toward
 bool g_snap = true;
 
 void clampScroll(Frame& f, int n) {
@@ -314,6 +307,12 @@ static void refreshThemeLists(const std::vector<std::string>& names) {
             if (it.i == &settings.accent) it.opts = names;
 }
 int currentMenu() { return g_nav.empty() ? -1 : g_nav.back().menu; }
+const Item* currentItem() {
+    if (!g_open || g_nav.empty()) return nullptr;
+    const Frame& f = g_nav.back();
+    const Menu& m = g_menus[size_t(f.menu)];
+    return f.sel >= 0 && f.sel < int(m.items.size()) ? &m.items[size_t(f.sel)] : nullptr;
+}
 
 static Item& addItem(Menu& m, Type t, std::string label, std::string desc) {
     m.items.emplace_back();
@@ -359,6 +358,7 @@ Menu& Menu::info(std::string l, std::string d, std::function<std::string()> v) {
 Menu& Menu::exp() { if (!items.empty()) items.back().badge = Badge::Exp; return *this; }
 Menu& Menu::na() { if (!items.empty()) items.back().badge = Badge::NA; return *this; }
 Menu& Menu::val(std::function<std::string()> v) { if (!items.empty()) items.back().value = std::move(v); return *this; }
+Menu& Menu::tag(uint64_t t) { if (!items.empty()) items.back().tag = t; return *this; }
 
 static void runRebuild(int id) {
     Menu& m = get(id);
@@ -428,11 +428,14 @@ const KeyName kKeyNames[] = {
     {VK_END, "End"}, {VK_PRIOR, "Page Up"}, {VK_NEXT, "Page Down"}, {VK_DELETE, "Delete"}, {VK_MULTIPLY, "Num *"},
     {VK_DIVIDE, "Num /"}, {VK_SUBTRACT, "Num -"}, {VK_ADD, "Num +"}, {VK_SCROLL, "Scroll Lock"}, {VK_PAUSE, "Pause"},
 };
-const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "Noclip", "First Person"};
-const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key"};
-const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5};
-const int kAutoDarner[] = {VK_F6, VK_F10, VK_F9, VK_F11, VK_F5};
-const int kAutoLarp[] = {VK_F7, VK_F8, VK_F6, VK_F11, VK_F5};  // larp uses F9 (performance panel) and F10 (settings)
+const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "No Clip", "First Person", "Free Cam", "Teleport to Waypoint", "Teleport to Where You Look", "Builder Mode"};
+const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "freecam_key", "waypoint_key", "look_teleport_key", "builder_key"};
+// Riptide under darner: F4 opens the menu (where ChronoSense / Kerosene had it on the owner's PC) and F10 is the free
+// cam (as the Free Cam mod had it; Shift+F10 no clip, Ctrl+F10 moves you to the camera), so clean recording moves to F12.
+const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR};
+const int kAutoDarner[] = {VK_F4, VK_F12, VK_F6, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR};  // darner: F1-F3, F7-F9
+static_assert(sizeof(kHotkeyLabels) / sizeof(kHotkeyLabels[0]) == size_t(Hotkey::Count), "a label per hotkey");
+const int kAutoLarp[] = {VK_F4, VK_F8, VK_F12, VK_F11, VK_F5, VK_F3, VK_END, VK_HOME, VK_PRIOR};  // larp uses F6, F7 (first person), F9 (performance panel) and F10 (settings)
 
 std::function<void(int)> g_captureDone;
 bool g_capturing = false;
@@ -476,9 +479,10 @@ int keyFromName(const std::string& name) {
     return 0;
 }
 bool reservedKey(int vk, std::string* who) {
-    if (underDarner() && (vk == VK_F1 || vk == VK_F2 || vk == VK_F3 || vk == VK_F7 || vk == VK_F8)) {
+    if (underDarner() && (vk == VK_F1 || vk == VK_F2 || vk == VK_F3 || vk == VK_F7 || vk == VK_F8 || vk == VK_F9)) {
         if (who) *who = vk == VK_F1 ? "darner's settings menu" : vk == VK_F2 ? "darner's what-limits-fps line"
-                      : vk == VK_F3 ? "darner's stats panel" : vk == VK_F7 ? "darner's hard GPU flush" : "darner's soft GPU flush";
+                      : vk == VK_F3 ? "darner's stats panel" : vk == VK_F7 ? "darner's hard GPU flush"
+                      : vk == VK_F8 ? "darner's car camera auto-center" : "darner's mouse aiming on / off";
         return true;
     }
     if (layer() == Layer::Larp && (vk == VK_F9 || vk == VK_F10)) {
@@ -497,17 +501,32 @@ int hotkey(Hotkey h) {
 }
 const char* hotkeyLabel(Hotkey h) { return kHotkeyLabels[int(h)]; }
 const char* hotkeyIniKey(Hotkey h) { return kHotkeyIni[int(h)]; }
+static bool g_captureAny = false;  // captureAnyKey: letters, mouse buttons and pad buttons too
 void captureKey(std::function<void(int)> done) {
+    g_captureAny = false;
     g_captureDone = std::move(done);
     g_captured = -1;
     g_captureSince = util::now();
     g_capturing = true;
 }
 bool capturingKey() { return g_capturing; }
+void captureAnyKey(std::function<void(int)> done) {
+    captureKey(std::move(done));
+    g_captureAny = true;
+}
+void finishCapture(int vk) {
+    if (g_capturing && g_captured < 0) g_captured = vk;
+}
 
 // Keyboard handler (script thread). While a key is being captured, key presses go to the capture, not the menu.
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     if (key >= 256) return;
+    if (g_capturing && !isUp && g_captureAny) {
+        if (wasDown) return;
+        g_captured = key == VK_ESCAPE ? 0 : int(key);
+        if (key != VK_ESCAPE) g_swallowUp = int(key);
+        return;
+    }
     if (g_capturing && !isUp) {
         if (wasDown || isPadKey(int(key))) return;  // auto-repeat (the Enter that started it), pad buttons
         if (key == VK_ESCAPE) g_captured = 0;
@@ -539,7 +558,25 @@ static void captureTick(double now) {
     if (done) done(got);
 }
 
+static double g_padToggleAt = 0;
+double padToggleAt() { return g_padToggleAt; }
+static uint32_t g_paddleNow = 0, g_paddlePrev = 0;
+static bool g_rbRight = false;  // RB + d-pad right went down this frame
+bool paddlePressed(int n) {
+    if (n < 1 || n > 4) return false;
+    const uint32_t bit = 1u << (n - 1);
+    return (g_paddleNow & bit) && !(g_paddlePrev & bit);
+}
+bool padAttackPressed() {
+    const int a = settings.padAttack;
+    return a == 1 ? g_rbRight : a >= 2 && a <= 5 && paddlePressed(a - 1);
+}
+const char* padMenuName() {
+    static const char* const kNames[] = {"RB+Left", "P1", "P2", "P3", "P4"};
+    return kNames[std::clamp(settings.padMenu, 0, 4)];
+}
 bool keyDown(int vk) { return vk > 0 && vk < 256 && g_down[vk]; }
+bool usingPad() { return g_usingPad; }
 bool keyPressed(int vk) { return vk > 0 && vk < 256 && g_pressedNow[vk]; }
 
 static void updateInput(double now) {
@@ -548,6 +585,11 @@ static void updateInput(double now) {
         g_presses[k] = 0;
     }
     const bool rb = g_down[VK_GAMEPAD_RIGHT_SHOULDER];
+    g_paddlePrev = g_paddleNow;
+    g_paddleNow = util::paddles();
+    // RB + d-pad right: Bodyguards Attack (Dev-gu, 2026-12-08). RB is the game's cover button too: noted for player.cpp.
+    g_rbRight = rb && g_pressedNow[VK_GAMEPAD_DPAD_RIGHT];
+    if (g_rbRight && settings.padAttack == 1) g_padToggleAt = now;
     auto raw = [&](int b) -> std::pair<bool, bool> {  // {held, pressed this frame}
         auto any = [&](std::initializer_list<int> vks) {
             bool h = false, p = false;
@@ -562,15 +604,23 @@ static void updateInput(double now) {
             if (!rb) { r.first = r.first || g_down[VK_GAMEPAD_DPAD_LEFT]; r.second = r.second || g_pressedNow[VK_GAMEPAD_DPAD_LEFT]; }
             return r;
         }
-        case B_RIGHT:  return any({VK_RIGHT, VK_NUMPAD6, VK_GAMEPAD_DPAD_RIGHT});
+        case B_RIGHT: {  // with RB held, d-pad right is the Bodyguards Attack shortcut, not a menu move
+            auto r = any({VK_RIGHT, VK_NUMPAD6});
+            if (!rb) { r.first = r.first || g_down[VK_GAMEPAD_DPAD_RIGHT]; r.second = r.second || g_pressedNow[VK_GAMEPAD_DPAD_RIGHT]; }
+            return r;
+        }
         case B_SELECT: return any({VK_RETURN, VK_NUMPAD5, VK_GAMEPAD_A});
         case B_BACK:   return any({VK_BACK, VK_NUMPAD0, VK_GAMEPAD_B});
         case B_TOGGLE: {
-            // The menu hotkey, or RB + d-pad LEFT on a pad (ViceMenu already uses RB + d-pad right).
+            // The menu hotkey, or RB + d-pad LEFT on a pad (RB + d-pad right is Bodyguards Attack).
             bool pad = rb && g_down[VK_GAMEPAD_DPAD_LEFT];
             bool padP = rb && g_pressedNow[VK_GAMEPAD_DPAD_LEFT];
+            if (padP) g_padToggleAt = now;
+            // Or the paddle chosen in Menu Settings > Hotkeys (the owner's build: P1). No RB, so no cover.
+            const int pm = settings.padMenu;
+            const bool paddle = pm >= 1 && pm <= 4 && (g_paddleNow & (1u << (pm - 1)));
             const int key = hotkey(Hotkey::Menu);
-            return {g_down[key] || pad, g_pressedNow[key] || padP};
+            return {g_down[key] || pad || paddle, g_pressedNow[key] || padP || paddlePressed(pm)};
         }
         }
         return {false, false};
@@ -698,6 +748,53 @@ void rect(float x, float y, float w, float h, uint32_t c) {
     drawRect(x0, y0, x1 - x0, y1 - y0, c);
 }
 
+// Liang-Barsky clip of a segment (pixels) to the window; false when nothing is left.
+static bool clipSeg(float& x0, float& y0, float& x1, float& y1, float w, float h) {
+    float t0 = 0.f, t1 = 1.f;
+    const float dx = x1 - x0, dy = y1 - y0;
+    const float p[4] = {-dx, dx, -dy, dy}, q[4] = {x0, w - x0, y0, h - y0};
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] == 0.f) { if (q[i] < 0.f) return false; continue; }
+        const float r = q[i] / p[i];
+        if (p[i] < 0.f) { if (r > t1) return false; t0 = std::max(t0, r); }
+        else { if (r < t0) return false; t1 = std::min(t1, r); }
+    }
+    const float ax = x0 + dx * t0, ay = y0 + dy * t0, bx = x0 + dx * t1, by = y0 + dy * t1;
+    x0 = ax, y0 = ay, x1 = bx, y1 = by;
+    return true;
+}
+
+void line(float x0, float y0, float x1, float y1, float thickPx, uint32_t c) {
+    c = Faded(c);
+    if ((c & 0xFFu) == 0) return;
+    float ax = x0 * g_winW, ay = y0 * g_winH, bx = x1 * g_winW, by = y1 * g_winH;
+    if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) || !std::isfinite(by)) return;
+    if (!clipSeg(ax, ay, bx, by, g_winW, g_winH)) return;
+    const float t = std::max(1.f, thickPx);
+    const float dx = bx - ax, dy = by - ay, adx = std::fabs(dx), ady = std::fabs(dy);
+    // Thick lines get one bar per third of the thickness: thick diagonal lines come out smooth instead of stair-stepped. Bars abut
+    // exactly (rounded ends) so see-through colours don't show seams.
+    constexpr int kMaxRuns = 220;
+    const float step = t >= 4.f ? t / 3.f : t;  // thin lines: one bar per thickness, as cheap as before
+    if (adx >= ady) {  // mostly across: horizontal bars
+        const int n = std::max(1, std::min(kMaxRuns, int(std::ceil(ady / step))));
+        for (int i = 0; i < n; ++i) {
+            const float u0 = float(i) / float(n), u1 = float(i + 1) / float(n);
+            const float xa = ax + dx * u0, xb = ax + dx * u1, ym = ay + dy * (u0 + u1) * 0.5f;
+            const float l = std::round(std::min(xa, xb)), r = std::round(std::max(xa, xb));
+            drawRect(l / g_winW, (std::round(ym - t * 0.5f)) / g_winH, std::max(1.f, r - l) / g_winW, t / g_winH, c);
+        }
+    } else {  // mostly up and down: vertical bars
+        const int n = std::max(1, std::min(kMaxRuns, int(std::ceil(adx / step))));
+        for (int i = 0; i < n; ++i) {
+            const float u0 = float(i) / float(n), u1 = float(i + 1) / float(n);
+            const float ya = ay + dy * u0, yb = ay + dy * u1, xm = ax + dx * (u0 + u1) * 0.5f;
+            const float tp = std::round(std::min(ya, yb)), bt = std::round(std::max(ya, yb));
+            drawRect((std::round(xm - t * 0.5f)) / g_winW, tp / g_winH, t / g_winW, std::max(1.f, bt - tp) / g_winH, c);
+        }
+    }
+}
+
 void text(const std::string& s, float x, float cy, float size, uint32_t c, int align) {
     c = Faded(c);
     if ((c & 0xFFu) == 0 || s.empty()) return;
@@ -769,9 +866,13 @@ int g_logo = -2;
 float g_logoAspect = 1.f;
 int logoTex() {
     if (g_logo == -2) {
-        g_logo = loadTexture("banner.png");
+        // riptide-logo.png: the neon wordmark (1.4.0); banner.png: the older one, if a copy has no logo.png.
+        // (ViceHook keeps a texture's file open while the game runs, so a new look ships under a new name.)
+        const bool neon = GetFileAttributesW((util::dataDir() + L"riptide-logo.png").c_str()) != INVALID_FILE_ATTRIBUTES;
+        const char* file = neon ? "riptide-logo.png" : "banner.png";
+        g_logo = loadTexture(file);
         unsigned char hdr[24] = {};
-        if (FILE* f = _wfopen((util::dataDir() + L"banner.png").c_str(), L"rb")) {
+        if (FILE* f = _wfopen((util::dataDir() + (neon ? L"riptide-logo.png" : L"banner.png")).c_str(), L"rb")) {
             fread(hdr, 1, sizeof(hdr), f);
             fclose(f);
         }
@@ -779,7 +880,7 @@ int logoTex() {
         const float pw = be32(16), ph = be32(20);  // PNG IHDR
         if (pw > 0.f && ph > 0.f) g_logoAspect = pw / ph;
         else g_logo = -1;
-        util::log(g_logo >= 0 ? "banner.png loaded" : "Kerosene\\banner.png not found: drawing the wordmark");
+        util::log(g_logo >= 0 ? "%s loaded" : "Riptide\%s not found: drawing the wordmark", file);
     }
     return g_logo;
 }
@@ -828,7 +929,7 @@ bool ready() {
         }
     }
     if (glyphs >= 90) g_state = 1;
-    else util::log("Kerosene\\pricedown\\ letters missing: headings use the overlay font");
+    else util::log("Riptide\\pricedown\\ letters missing: headings use the overlay font");
     return g_state > 0;
 }
 
@@ -896,6 +997,7 @@ void adjust(Item& it, int dir) {
         float v = it.fmin + k * it.fstep;
         if (v >= it.fmax - it.fstep * 0.01f) v = it.fmax;
         if (v <= it.fmin + it.fstep * 0.01f) v = it.fmin;
+        if (std::fabs(v) < 1e-6f) v = 0.f;  // no "-0.00"
         changed = std::fabs(v - *it.f) > 1e-6f;
         *it.f = v;
         break;
@@ -928,6 +1030,112 @@ void activate(Item& it) {
     }
 }
 
+}  // namespace
+
+// Lab (play-testing): drive the menu by row labels, as a player would with the keys.
+bool labNav(const std::vector<std::string>& path, std::string* err) {
+    if (g_menus.empty()) { if (err) *err = "no menus"; return false; }
+    g_nav.clear();
+    push(0);
+    g_open = true;
+    g_snap = true;
+    for (size_t i = 0; i < path.size(); ++i) {
+        Frame& f = g_nav.back();
+        std::vector<Item>& items = get(f.menu).items;
+        int found = -1;
+        for (size_t k = 0; k < items.size(); ++k)
+            if (util::lower(items[k].label) == util::lower(path[i])) { found = int(k); break; }
+        if (found < 0) {
+            if (err) *err = "no row \"" + path[i] + "\" in " + get(f.menu).title;
+            return false;
+        }
+        f.sel = found;
+        clampScroll(f, int(items.size()));
+        if (i + 1 < path.size()) {
+            Item& it = items[size_t(found)];
+            if (it.type != Type::Link) { if (err) *err = path[i] + " is not a page"; return false; }
+            if (it.fn) it.fn();
+            push(it.target);
+        }
+    }
+    return true;
+}
+bool labPress() {
+    if (g_nav.empty() || !g_open) return false;
+    Frame& f = g_nav.back();
+    std::vector<Item>& items = get(f.menu).items;
+    if (f.sel < 0 || f.sel >= int(items.size())) return false;
+    activate(items[size_t(f.sel)]);
+    return true;
+}
+bool labAdjust(int dir) {
+    if (g_nav.empty() || !g_open) return false;
+    Frame& f = g_nav.back();
+    std::vector<Item>& items = get(f.menu).items;
+    if (f.sel < 0 || f.sel >= int(items.size()) || !items[size_t(f.sel)].adjustable()) return false;
+    adjust(items[size_t(f.sel)], dir);
+    return true;
+}
+bool labMove(int rows) {
+    if (g_nav.empty() || !g_open) return false;
+    Frame& f = g_nav.back();
+    const int n = int(get(f.menu).items.size());
+    if (n == 0) return false;
+    f.sel = std::clamp(f.sel + rows, 0, n - 1);
+    clampScroll(f, n);
+    return true;
+}
+std::string labRows() {
+    if (g_nav.empty()) return "(closed)";
+    const Frame& f = g_nav.back();
+    const Menu& m = get(f.menu);
+    std::string out = m.title + ":";
+    for (size_t k = 0; k < m.items.size(); ++k) {
+        const Item& it = m.items[k];
+        out += (int(k) == f.sel ? " [*" : " [") + it.label;
+        if (it.type == Type::Toggle && it.b) out += *it.b ? "=on" : "=off";
+        else if ((it.type == Type::Int) && it.i) out += "=" + std::to_string(*it.i);
+        else if (it.type == Type::List && it.i && *it.i >= 0 && *it.i < int(it.opts.size())) out += "=" + it.opts[size_t(*it.i)];
+        else if (it.value) out += "=" + it.value();
+        out += "]";
+    }
+    return out;
+}
+
+// Lab smoke test: every page, and every setting on it flipped and put back.
+int labMenuCount() { return int(g_menus.size()); }
+std::string labPage(int id) {
+    if (id < 0 || id >= int(g_menus.size())) return "";
+    runRebuild(id);
+    const Menu& m = get(id);
+    return util::fmt("%s (%d rows)", m.title.c_str(), int(m.items.size()));
+}
+int labItemCount(int id) { return id >= 0 && id < int(g_menus.size()) ? int(get(id).items.size()) : 0; }
+std::string labItemLabel(int id, int k) {
+    if (k < 0 || k >= labItemCount(id)) return "";
+    return get(id).items[size_t(k)].label;
+}
+bool labItemAdjustable(int id, int k) {
+    if (k < 0 || k >= labItemCount(id)) return false;
+    const Item& it = get(id).items[size_t(k)];
+    return it.adjustable() && it.badge == Badge::None;
+}
+std::string labItemValue(int id, int k) {
+    if (k < 0 || k >= labItemCount(id)) return "";
+    const Item& it = get(id).items[size_t(k)];
+    if (it.type == Type::Toggle && it.b) return *it.b ? "on" : "off";
+    if (it.type == Type::Int && it.i) return std::to_string(*it.i);
+    if (it.type == Type::Float && it.f) return util::fmt("%.4f", *it.f);
+    if (it.type == Type::List && it.i) return std::to_string(*it.i);
+    return "";
+}
+bool labItemPoke(int id, int k, int dir) {
+    if (!labItemAdjustable(id, k)) return false;
+    adjust(get(id).items[size_t(k)], dir);
+    return true;
+}
+
+namespace {
 void navigate() {
     if (g_nav.empty()) return;
     Frame& f = g_nav.back();
@@ -983,8 +1191,9 @@ void badge(const char* txt, float right, float cy, uint32_t col) {
     text(txt, right - w * 0.5f + PX(1), cy, th::TextSmall - 0.001f, col, 1);
 }
 
-// Draws the right side of a row; returns where the label must end.
-float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
+// Draws the right side of a row; returns where the label must end. labelEnd: where the label's text would end, so a
+// long list or info value can use the free space left of its box instead of being cut short.
+float drawValue(const Item& it, float right, float rowY, float cy, bool sel, float labelEnd) {
     const uint32_t acc = accent();
     float end = right;
     if (it.badge == Badge::NA) {
@@ -1017,11 +1226,13 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
         break;
     }
     case Type::List: {
-        float bw = th::ListBoxW, bx = right - bw;
+        const std::string v = valueText(it);
+        const float room = right - labelEnd - PX(12), need = estW(v, th::TextRow) + PX(30);
+        float bw = need > th::ListBoxW ? std::max(th::ListBoxW, std::min(need, room)) : th::ListBoxW, bx = right - bw;
         uint32_t chev = sel ? acc : th::TextMuted;
         text("<", bx, cy, th::TextRow, chev, 0);
         text(">", right, cy, th::TextRow, chev, 2);
-        text(fit(valueText(it), bw - PX(30), th::TextRow), bx + bw * 0.5f, cy, th::TextRow, sel ? th::TextSel : th::Text, 1);
+        text(fit(v, bw - PX(30), th::TextRow), bx + bw * 0.5f, cy, th::TextRow, sel ? th::TextSel : th::Text, 1);
         end = bx - PX(8);
         break;
     }
@@ -1039,7 +1250,7 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel) {
     case Type::Info: {
         std::string v = it.value ? it.value() : std::string();
         if (!v.empty()) {
-            v = fit(v, th::ListBoxW + PX(20), th::TextSmall);
+            v = fit(v, std::max(th::ListBoxW + PX(20), right - labelEnd - PX(12)), th::TextSmall);
             text(v, right, cy, th::TextSmall, it.type == Type::Info ? th::TextDim : th::TextMuted, 2);
             end = right - estW(v, th::TextSmall) - PX(8);
         }
@@ -1150,23 +1361,24 @@ void drawMenu() {
         drawImage(logo, SnapX(x + (w - lw) * 0.5f), SnapY(y + (th::BannerH - lh) * 0.45f), lw, lh, g_alpha);
     } else {
         float cx = x + w * 0.5f, cy = y + th::BannerH * 0.46f;
-        text("KEROSENE", cx + PX(3), cy + PY(3), 0.044f, WithA(acc2, 0xB0), 1);
-        text("KEROSENE", cx, cy, 0.044f, acc, 1);
+        text("RIPTIDE", cx + PX(3), cy + PY(3), 0.044f, WithA(acc2, 0xB0), 1);
+        text("RIPTIDE", cx, cy, 0.044f, acc, 1);
     }
     if (g_look.version)
         text("v" KEROSENE_VERSION_STRING, x + w - PX(8), y + th::BannerH - PY(12), th::TextFooter - 0.001f, WithA(th::TextDim, 0xC0), 2);
-    // kerosene.gg, bottom left opposite the version, on every theme: "kerosene" in soft white, ".gg" in the
-    // accent, under a soft accent glow. Two-tone without measuring text: the whole name is drawn in the accent,
-    // then "kerosene" over it from the same left edge, which covers the same glyphs exactly. The glow is still
-    // (a pulsing one changed the draw list every frame, so the overlay repainted all the time) and four copies.
+    // Bottom left, opposite the version: a "//" in the accent, then "STORY MODE" in soft white, under a soft
+    // accent glow. The glow is still (a pulsing one would make the overlay repaint every frame).
     if (g_look.site) {
-        const char* site = "kerosene.gg";
         const float sx = SnapX(x + PX(9)), sy = SnapY(y + th::BannerH - PY(12)), sz = th::TextFooter - 0.001f;
         const uint32_t glow = WithA(acc, 0x3A);
         static const int kOff[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-        for (const auto& o : kOff) text(site, sx + PX(float(o[0])), sy + PY(float(o[1])), sz, glow, 0);
-        text(site, sx, sy, sz, WithA(acc, 0xFF), 0);
-        text("kerosene", sx, sy, sz, 0xF4EEFFFF, 0);
+        const float tx = SnapX(sx + estW("// ", sz));  // both parts and their glow at the same places
+        for (const auto& o : kOff) {
+            text("//", sx + PX(float(o[0])), sy + PY(float(o[1])), sz, glow, 0);
+            text("STORY MODE", tx + PX(float(o[0])), sy + PY(float(o[1])), sz, glow, 0);
+        }
+        text("//", sx, sy, sz, WithA(acc, 0xFF), 0);
+        text("STORY MODE", tx, sy, sz, 0xEAF7FFFF, 0);
     }
     if (snowOn) xmas::snowCap(x, y, w);
     hgrad(x, y + th::BannerH - PY(2), w, PY(2), acc, acc2);
@@ -1232,7 +1444,7 @@ void drawMenu() {
             float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
             if (!sel && (idx & 1) && g_look.stripes) rect(x, rowY, w, th::RowH, th::RowStripe);
             float lx = x + th::PadX + (sel ? PX(4) : 0.f);
-            float end = drawValue(it, right, rowY, cy, sel);
+            float end = drawValue(it, right, rowY, cy, sel, lx + estW(it.label, th::TextRow));
             uint32_t col = it.badge == Badge::NA ? th::TextMuted : sel ? th::TextSel : th::Text;
             if (it.type == Type::Info && !sel) col = th::TextDim;
             text(fit(it.label, end - lx, th::TextRow), lx, cy, th::TextRow, col, 0);
@@ -1261,19 +1473,23 @@ void drawMenu() {
     static std::vector<std::string> s_lines;
     const float descW = w - th::PadX * 2.f - PX(6);
     if (desc != s_descKey || descW != s_descW) {
-        s_lines = wrap(desc, descW, th::TextDesc, 3);
+        s_lines = wrap(desc, descW, th::TextDesc, 4);
         s_descKey = desc;
         s_descW = descW;
     }
     const std::vector<std::string>& lines = s_lines;
+    // The box eases to its new height (see tick) instead of jumping, so the footer glides as help texts change length;
+    // a line only shows once the box is tall enough for it.
     float lineH = th::TextDesc * 1.38f;
-    float descH = PY(12) + lineH * float(std::max<size_t>(lines.size(), 1));
+    g_descT = PY(12) + lineH * float(std::max<size_t>(lines.size(), 1));
+    float descH = g_descH < 0.f ? g_descT : g_descH;
     rect(x, y, w, descH, th::DescBg);
     if (g_look.description >= 0) drawImage(g_look.description, x, y, w, descH, g_alpha);
     hgrad(x, y, w, PY(1), WithA(acc, 0xA0), WithA(acc2, 0x40));
     rect(x, y + PY(6), PX(2), descH - PY(12), acc2);
     for (size_t i = 0; i < lines.size(); ++i)
-        text(lines[i], x + th::PadX + PX(4), y + PY(6) + lineH * (float(i) + 0.5f), th::TextDesc, th::TextDim, 0);
+        if (PY(6) + lineH * float(i + 1) <= descH + PY(3))
+            text(lines[i], x + th::PadX + PX(4), y + PY(6) + lineH * (float(i) + 0.5f), th::TextDesc, th::TextDim, 0);
     y += descH;
 
     // 6. Footer
@@ -1296,7 +1512,7 @@ void drawMenu() {
             footerCell(page ? "D-Pad L/R: Page" : "D-Pad L/R: Adjust", x + w * 0.5f, w * 0.5f, r1, adj || page);
             footerCell("A: Select", x, w / 3.f, r2, true);
             footerCell("B: Back", x + w / 3.f, w / 3.f, r2, true);
-            footerCell("RB+Left: Close", x + w * 2.f / 3.f, w / 3.f, r2, true);
+            footerCell((std::string(padMenuName()) + ": Close").c_str(), x + w * 2.f / 3.f, w / 3.f, r2, true);
         }
         y += fh * 2.f + PY(4);
     } else {
@@ -1376,6 +1592,35 @@ void displayCaptureTick(double now) {
 }
 }  // namespace
 
+// ---- Keep the overlay on top -------------------------------------------------------------------
+// larp's borderless window makes itself HWND_TOPMOST every time it's activated (WM_ACTIVATE in larp-gpu host.rs),
+// which puts it above ViceHook's overlay: ESP, the speedometer and the rest vanished after the menu (or larp's own
+// F10 menu) closed (Dev-gu, 2026-12-08). Every quarter second, if a visible window of the game's own process sits
+// above the overlay, the overlay is lifted back to the top without taking focus.
+namespace {
+double g_zNext = 0;
+int g_zLogs = 0;
+void overlayZTick(double now) {
+#ifdef _WIN32
+    if (now < g_zNext) return;
+    g_zNext = now + 0.25;
+    HWND w = findOverlay();
+    if (!w || !IsWindowVisible(w)) return;
+    bool covered = false;
+    for (HWND h = GetWindow(w, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(h)) { covered = true; break; }
+    }
+    if (!covered) return;
+    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (g_zLogs < 8) { ++g_zLogs; util::log("overlay: the game's window covered it; lifted back on top"); }
+#else
+    (void)now;
+#endif
+}
+}  // namespace
+
 void hideFromCapture(bool on) {
     g_capWant = on;
     g_capNext = 0;
@@ -1385,6 +1630,7 @@ int captureState() { return g_capState; }
 
 void tick(double now, float dt) {
     displayCaptureTick(now);
+    overlayZTick(now);
     updateInput(now);
     captureTick(now);
 
@@ -1409,6 +1655,9 @@ void tick(double now, float dt) {
         else g_hl += (hlT - g_hl) * (1.f - std::exp(-dt * 24.f));
         if (std::fabs(hlT - g_hl) < 0.002f) g_hl = hlT;
     }
+    if (g_descH < 0.f || g_fade < 0.01f) g_descH = g_descT;  // opening: start at the right size
+    else g_descH += (g_descT - g_descH) * (1.f - std::exp(-dt * 22.f));
+    if (std::fabs(g_descT - g_descH) < 0.0005f) g_descH = g_descT;
     static double nextMetrics = 0;
     if (now >= nextMetrics) { updateWindowMetrics(); nextMetrics = now + 0.5; }
     if (g_fade > 0.001f) drawMenu();

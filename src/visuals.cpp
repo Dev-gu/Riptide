@@ -45,14 +45,13 @@ const char* const kPedCatNames[] = {"Police", "Gang", "Civilian", "Animal", "Sto
 
 // ---- vehicle categories (from vehicles.txt) and box sizes (length, width, height in m) ---------
 enum VehCat { CARS, BIKES, AIR, BOATS, EMERGENCY, TRAILERS, VEHCAT_COUNT };
-const float kVehDims[VEHCAT_COUNT][3] = {{4.6f, 2.0f, 1.5f}, {2.2f, 0.8f, 1.3f}, {12.f, 11.f, 4.f}, {7.f, 2.6f, 2.2f}, {5.4f, 2.2f, 2.2f}, {9.f, 2.6f, 3.6f}};
 
 // ---- settings (settings.ini, vis_*) -----------------------------------------------------------
 struct Settings {
     // Ped ESP
     bool ped = false;
     bool pedCat[PEDCAT_COUNT] = {true, true, true, false, true, true, true};
-    bool pedHostileOnly = false, pedDead = false, pedInVehicles = false, pedArrows = true;
+    bool pedHostileOnly = false, pedDead = false, pedInVehicles = false, pedArrows = true, pedSmall = false;
     int pedDist = 100, pedMax = 15;
     int pedBox = 2;  // 0 off, 1 full, 2 corners
     bool pedType = true, pedName = false, pedDistance = true, pedHealth = true, pedTracer = false, pedHead = false;
@@ -166,7 +165,7 @@ struct IntKey { const char* key; int* v; int mn, mx; };
 std::vector<BoolKey> boolKeys() {
     std::vector<BoolKey> k = {
         {"vis_ped", &S.ped}, {"vis_ped_hostile_only", &S.pedHostileOnly}, {"vis_ped_dead", &S.pedDead},
-        {"vis_ped_in_vehicles", &S.pedInVehicles}, {"vis_ped_arrows", &S.pedArrows}, {"vis_ped_type", &S.pedType},
+        {"vis_ped_in_vehicles", &S.pedInVehicles}, {"vis_ped_small_animals", &S.pedSmall}, {"vis_ped_arrows", &S.pedArrows}, {"vis_ped_type", &S.pedType},
         {"vis_ped_name", &S.pedName}, {"vis_ped_distance", &S.pedDistance}, {"vis_ped_health", &S.pedHealth},
         {"vis_ped_tracer", &S.pedTracer}, {"vis_ped_head", &S.pedHead},
         {"vis_veh", &S.veh}, {"vis_veh_name", &S.vehName}, {"vis_veh_distance", &S.vehDistance},
@@ -229,7 +228,7 @@ void save() {
     ini.load(iniPath());  // keep everything else in settings.ini
     for (const BoolKey& b : boolKeys()) ini.seti(b.key, *b.v ? 1 : 0);
     for (const IntKey& i : intKeys()) ini.seti(i.key, *i.v);
-    ini.save(iniPath(), "Kerosene settings");
+    ini.save(iniPath(), "# Riptide settings (written by the menu; safe to edit while the game is closed)\n");
 }
 
 // ---- scan (4 times a second) ------------------------------------------------------------------
@@ -279,6 +278,17 @@ std::pair<int, std::string> vehInfo(uint64_t key) {
 }
 
 float radarRange() { return kRanges[S.radarRange]; }
+
+// Birds, fish, rats, crabs and the like: an animal model no bigger than 0.9 m any way (the sky over the swamp is
+// full of birds, which buried the ESP in labels).
+bool smallAnimal(uint64_t key) {
+    static std::map<uint64_t, bool> memo;
+    auto it = memo.find(key);
+    if (it != memo.end()) return it->second;
+    engine::Vec3 mn{}, mx{};
+    const bool small = hitbox::bounds(key, &mn, &mx) && std::max({mx.x - mn.x, mx.y - mn.y, mx.z - mn.z}) < 0.9f;
+    return memo[key] = small;
+}
 
 // Finding what's around you. The player's own nearby list is short (the game keeps about 16 peds in it), so the
 // search spreads: your list, then each scan the lists of 6 live, human peds already found, in turn. What's found is
@@ -353,6 +363,10 @@ bool hostile(const Handle& p, const Handle& me, double now) {
     return m && now - m->lastSeen < kHostileHold;
 }
 
+// Why peds aren't drawn, for the log (see pedReport): counted by scan() and drawPeds().
+struct PedCounts { int known = 0, tooFar = 0, type = 0, dead = 0, inVeh = 0, notHostile = 0, listed = 0, drawn = 0, offScreen = 0; };
+PedCounts g_pc;
+
 void scan() {
     const Handle me = engine::world::player();
     const double now = util::now();
@@ -376,14 +390,17 @@ void scan() {
     const bool mmP = S.mm && S.mmPeds;
     const float mmR = kRanges[S.mmRange];
     g_mmPeds.clear();
+    g_pc = PedCounts();
+    g_pc.known = int(g_knownPeds.size());
     for (const Handle& p : g_knownPeds) {
         PedEntry e;
         e.h = p;
         e.d = engine::dist(ent::position(p), at);
-        if (e.d > pedR) continue;
+        if (e.d > pedR) { ++g_pc.tooFar; continue; }
         const auto info = pedInfo(ent::model(p), p);
         e.cat = bodyguards::isBodyguard(p) ? GUARD : info.first;
-        if (!S.pedCat[e.cat]) continue;
+        if (!S.pedCat[e.cat]) { ++g_pc.type; continue; }
+        if (e.cat == ANIMAL && !S.pedSmall && smallAnimal(ent::model(p))) { ++g_pc.type; continue; }
         e.dead = engine::ped::isKilled(p);  // health too: killed peds often aren't flagged dead in this build
         const bool forMap = mmP && e.d <= mmR && (!e.dead || S.mmDead);
         if (!S.pedDead && e.dead && !forMap) continue;
@@ -391,12 +408,16 @@ void scan() {
         e.inVeh = !e.dead && engine::ped::inAnyVehicle(p);
         e.name = info.second;
         e.hostile = !e.dead && hostile(p, me, now);
-        if ((S.pedDead || !e.dead) && (S.pedInVehicles || !e.inVeh) && (!S.pedHostileOnly || e.hostile)) g_peds.push_back(e);
+        if (!S.pedDead && e.dead) ++g_pc.dead;
+        else if (!S.pedInVehicles && e.inVeh) ++g_pc.inVeh;
+        else if (S.pedHostileOnly && !e.hostile) ++g_pc.notHostile;
+        else g_peds.push_back(e);
         // On the map, a ped in a vehicle is shown by the vehicle's blip (when vehicles are on).
         if (forMap && (!e.inVeh || !S.mmVehicles) && (!S.mmHostileOnly || e.hostile)) g_mmPeds.push_back(e);
     }
     auto nearer = [](const PedEntry& a, const PedEntry& b) { return a.d < b.d; };
     std::sort(g_peds.begin(), g_peds.end(), nearer);
+    g_pc.listed = int(g_peds.size());
     std::sort(g_mmPeds.begin(), g_mmPeds.end(), nearer);
     for (const Handle& v : g_knownVehs) {
         VehEntry e;
@@ -510,7 +531,7 @@ std::string metres(float d) { return d >= 1000.f ? util::fmt("%.1f km", d / 1000
 
 // ---- the parts ----------------------------------------------------------------------------------
 void drawPeds(Vec3 me) {
-    int drawn = 0;
+    int drawn = 0, off = 0;
     float ox, oy;
     tracerOrigin(&ox, &oy);
     for (const PedEntry& e : g_peds) {
@@ -522,19 +543,25 @@ void drawPeds(Vec3 me) {
         ++drawn;
         const uint32_t c = e.hostile ? colour(S.colHostile) : colour(S.colPed[e.cat]);
         const float a = baseAlpha() * (S.fade ? 1.f - 0.55f * d / float(S.pedDist) : 1.f);
-        float hx, hy, fx, fy;
-        const bool headOk = engine::screen::project({p.x, p.y, p.z + 0.85f}, &hx, &hy);
-        const bool footOk = engine::screen::project({p.x, p.y, p.z - 1.0f}, &fx, &fy);
-        if (!headOk || !footOk) {
+        // The box from the ped's real model bounds, turned with it (a dog gets a dog-sized box, a crouching or
+        // ragdolled ped a low one); a ped beside you at the screen edge keeps the part of its box that shows.
+        float bx0, by0, bx1, by1;
+        if (!hitbox::screenRect(e.h, &bx0, &by0, &bx1, &by1)) {
+            ++off;
             if (S.pedArrows && e.hostile) edgeArrow(p, c, a, metres(d));
             continue;
         }
-        const float h = std::max(ui::PY(6), fy - hy), w = h * 0.42f / ui::winAspect();
-        const float x = (hx + fx) * 0.5f - w * 0.5f, y = hy;
+        const float x = bx0, y = by0, w = std::max(ui::PX(4), bx1 - bx0), h = std::max(ui::PY(6), by1 - by0);
+        const float hx = x + w * 0.5f, fy = y + h;
+        float headX = hx, headY = y + h * 0.06f;
+        {
+            Vec3 hb;
+            if (engine::ped::headPosition(e.h, &hb)) { float sx, sy; if (hitbox::projectPoint(hb, &sx, &sy)) { headX = sx; headY = sy; } }
+        }
         if (S.pedBox) boxShape(x, y, w, h, c, a, S.pedBox == 2);
         if (S.pedHealth) healthBar(x, y, h, ent::health(e.h), ent::maxHealth(e.h), a);
-        if (S.pedHead) ui::rect(hx - ui::PX(2), hy + h * 0.06f - ui::PY(2), ui::PX(4), ui::PY(4), alpha(c, a));
-        if (S.pedTracer) dotted(ox, oy, (hx + fx) * 0.5f, S.tracerFrom == 2 ? hy : fy, c, a * 0.8f);
+        if (S.pedHead) ui::rect(headX - ui::PX(2), headY - ui::PY(2), ui::PX(4), ui::PY(4), alpha(c, a));
+        if (S.pedTracer) dotted(ox, oy, hx, S.tracerFrom == 2 ? y : fy, c, a * 0.8f);
         // One label line (text is the overlay's costliest item): "Police  34 m", the model name on a second line.
         const float line = textSize() * 1.15f;
         std::string top;
@@ -544,6 +571,22 @@ void drawPeds(Vec3 me) {
         if (!top.empty()) { label(top, x + w * 0.5f, ty, c, a); ty -= line; }
         if (S.pedName && !e.name.empty()) label(e.name, x + w * 0.5f, ty, c, a);
     }
+    g_pc.drawn = drawn - off;
+    g_pc.offScreen = off;
+}
+
+// A line in ViceHook.log 5 s after Show Peds goes on, and once a minute while it's on and nothing is drawn: how
+// many peds are known and what filtered the rest out, so a play log says why the ESP is empty.
+void pedReport(double now) {
+    static double onSince = -1, next = 0;
+    if (!S.ped) { onSince = -1; return; }
+    if (onSince < 0) { onSince = now; next = now + 5.0; }
+    if (now < next) return;
+    const bool empty = g_pc.drawn <= 0;
+    next = now + (empty ? 60.0 : 1e9);
+    util::log("visuals: Ped ESP: %d peds known, %d too far, %d type off, %d dead, %d in vehicles, %d not hostile, "
+              "%d to draw, %d drawn, %d off screen%s", g_pc.known, g_pc.tooFar, g_pc.type, g_pc.dead, g_pc.inVeh, g_pc.notHostile,
+              g_pc.listed, g_pc.drawn, g_pc.offScreen, g_readySince < 0 || now - g_readySince < kSettle ? " (still settling)" : "");
 }
 
 void drawVehicles(Vec3 me) {
@@ -553,27 +596,20 @@ void drawVehicles(Vec3 me) {
     const uint32_t c = colour(S.colVeh);
     for (const VehEntry& e : g_vehs) {
         if (drawn >= S.vehMax) break;
-        if (!ent::exists(e.h)) continue;
+        if (!ent::exists(e.h) || vehicles::isPreviewHandle(e.h)) continue;  // the spawner draws its own preview
         const Vec3 p = ent::position(e.h);
         const float d = engine::dist(p, me);
         if (d > float(S.vehDist)) continue;
         ++drawn;
         const float a = baseAlpha() * (S.fade ? 1.f - 0.55f * d / float(S.vehDist) : 1.f);
-        // The 8 corners of a box the size of this kind of vehicle, turned with it; the 2D box encloses them.
-        const float* dim = kVehDims[e.cat];
-        const float hd = ent::heading(e.h);
-        const float fxv = -std::sin(hd), fyv = std::cos(hd), rxv = std::cos(hd), ryv = std::sin(hd);
-        float x0 = 2, y0 = 2, x1 = -1, y1 = -1;
-        int seen = 0;
-        for (int i = 0; i < 8; ++i) {
-            const float l = (i & 1 ? 0.5f : -0.5f) * dim[0], wv = (i & 2 ? 0.5f : -0.5f) * dim[1], z = i & 4 ? dim[2] - 0.6f : -0.6f;
-            float sx, sy;
-            if (!engine::screen::project({p.x + fxv * l + rxv * wv, p.y + fyv * l + ryv * wv, p.z + z}, &sx, &sy)) continue;
-            ++seen;
-            x0 = std::min(x0, sx); x1 = std::max(x1, sx);
-            y0 = std::min(y0, sy); y1 = std::max(y1, sy);
-        }
-        if (seen < 4) continue;
+        // The box from the vehicle's real model bounds, turned and tilted with it.
+        float x0, y0, x1, y1;
+        if (!hitbox::screenRect(e.h, &x0, &y0, &x1, &y1)) continue;
+        if ((x1 - x0) * (y1 - y0) > 0.45f) continue;  // one you're right up against fills the screen: no box helps there
+        // Mostly behind the camera: its near edges are cut at the lens and the box would run off the screen.
+        float cx = 0, cy = 0;
+        if (!hitbox::projectPoint(p, &cx, &cy)) continue;
+        if ((x0 <= 0.002f && x1 >= 0.998f) || (y0 <= 0.002f && y1 >= 0.998f)) continue;
         const float w = x1 - x0, h = y1 - y0;
         if (S.vehBox) boxShape(x0, y0, w, h, c, a, S.vehBox == 2);
         if (S.vehHealth) healthBar(x0, y0, h, ent::health(e.h), ent::maxHealth(e.h), a);
@@ -646,7 +682,7 @@ void drawRadar(Vec3 me) {
     radarRect(&x, &y, &w, &h);
     const float a = baseAlpha();
     const uint32_t frame = colour(S.colRadar);
-    ui::rect(x, y, w, h, alpha(0x0A0713FF, 0.78f * a));
+    ui::rect(x, y, w, h, alpha(0x06111EFF, 0.78f * a));
     ui::rect(x, y, w, ui::PY(2), alpha(frame, a));
     ui::rect(x, y + h * 0.5f, w, ui::PY(1), alpha(0xFFFFFFFF, 0.10f * a));
     ui::rect(x + w * 0.5f, y, ui::PX(1), h, alpha(0xFFFFFFFF, 0.10f * a));
@@ -966,7 +1002,7 @@ void mmSync(double now) {
                 if (counts[k]) t += util::fmt("%s%s %d", t.empty() ? "" : ", ", kMmKinds[k].title, counts[k]);
             int moved = 0;
             for (const MapBlip& m : g_mm) moved += !m.pinned;
-            util::log("visuals: minimap blips: %s (%d on the map, %d moved by Kerosene)", t.empty() ? "none wanted" : t.c_str(),
+            util::log("visuals: minimap blips: %s (%d on the map, %d moved by Riptide)", t.empty() ? "none wanted" : t.c_str(),
                       int(g_mm.size()), moved);
             nextLog = now + 5.0;
         }
@@ -1026,7 +1062,7 @@ void drawInfo(Vec3 me, const Handle& player) {
         y = S.infoPlace == 0 ? ry + rh + ui::PY(8) : ry - h - ui::PY(8);
     }
     const float a = baseAlpha();
-    ui::rect(x, y, w, h, alpha(0x0A0713FF, 0.78f * a));
+    ui::rect(x, y, w, h, alpha(0x06111EFF, 0.78f * a));
     ui::rect(x, y, ui::PX(2), h, alpha(ui::accent(), a));
     for (size_t i = 0; i < lines.size(); ++i)
         ui::text(lines[i], x + ui::PX(10), y + pad * 0.5f + line * (float(i) + 0.5f), size, alpha(0xFFFFFFFF, a), 0);
@@ -1103,7 +1139,11 @@ void tick(double now) {
         if (util::fileExists(mmFile()) && engine::blips::available()) mmLeftovers();
         g_mmLeftoversDone = true;
     }
-    if (!anyOn()) return;
+    // The settle clock runs while everything is off too (checked once a second), so turning the ESP on after you've
+    // been playing a while shows it at once; before, it always waited the 10 s from the moment you turned it on.
+    static double nextIdleCheck = 0;
+    if (!anyOn() && now < nextIdleCheck) return;
+    if (!anyOn()) nextIdleCheck = now + 1.0;
     const Handle me = engine::world::player();
     if (!me.valid() || me != g_lastPlayer || ent::isDead(me)) {
         g_lastPlayer = me;
@@ -1116,6 +1156,8 @@ void tick(double now) {
         return;
     }
     if (g_readySince < 0) g_readySince = now;
+    pedReport(now);
+    if (!anyOn()) return;
     if (now - g_readySince < kSettle) return;
     if (now >= g_nextScan) {
         g_nextScan = now + 0.25;
@@ -1155,7 +1197,8 @@ int buildMenu() {
         .toggle("Police & Law", &S.pedCat[POLICE], "Show police, security and other law peds.", sv)
         .toggle("Gangs", &S.pedCat[GANG], "Show gang members.", sv)
         .toggle("Civilians & Workers", &S.pedCat[CIVIL], "Show ambient people and service workers.", sv)
-        .toggle("Animals", &S.pedCat[ANIMAL], "Show animals: birds, dogs, fish and any other ped the game says isn't human.", sv)
+        .toggle("Animals", &S.pedCat[ANIMAL], "Show animals: dogs, cats, deer, gators and any other ped the game says isn't human.", sv)
+        .toggle("Birds & Small Animals", &S.pedSmall, "Also birds, fish, rats and crabs (off: the sky over the swamp fills with labels).", sv)
         .toggle("Story Characters", &S.pedCat[STORY], "Show story characters.", sv)
         .toggle("Other Peds", &S.pedCat[OTHER], "Mission peds and people not in the lists.", sv)
         .toggle("Your Bodyguards", &S.pedCat[GUARD], "Show the guards from the Bodyguards page.", sv)
@@ -1236,7 +1279,7 @@ int buildMenu() {
         });
     }
     ui::get(lookM).integer("Blip Size", &S.mmSize, 50, 200, 10, "%d%%",
-                           "Size of all of Kerosene's blips (SET_BLIP_SCALE; not yet tested in game). 100% is each style's own size.",
+                           "Size of all of Riptide's blips (SET_BLIP_SCALE; not yet tested in game). 100% is each style's own size.",
                            refreshed).exp();
 
     const int mmM = ui::create("Game Minimap Blips");
@@ -1254,13 +1297,13 @@ int buildMenu() {
         .integer("Max Ped Blips", &S.mmMaxPeds, 1, 40, 1, "%d", "The nearest this many peds get a blip.", sv)
         .integer("Max Vehicle Blips", &S.mmMaxVehs, 1, 30, 1, "%d", "The nearest this many vehicles get a blip.", sv)
         .link("Blip Look", lookM, "Style (colour) and icon for people, police, hostile, bodyguards, dead, and each kind of vehicle.")
-        .info("Blips On The Map", "How many blips Kerosene has on the game's map now.",
+        .info("Blips On The Map", "How many blips Riptide has on the game's map now.",
               [] { return S.mm ? util::fmt("%d", int(g_mm.size())) : std::string("Off"); })
-        .action("Refresh Blips", "Takes Kerosene's blips off the map; they come back on the next scan.", [] { mmClear(); });
+        .action("Refresh Blips", "Takes Riptide's blips off the map; they come back on the next scan.", [] { mmClear(); });
 
     const int radarOvM = ui::create("Overlay Radar");
     ui::get(radarOvM)
-        .toggle("Show Overlay Radar", &S.radar, "Kerosene's own square radar with the peds, vehicles and waypoint around you.", sv)
+        .toggle("Show Overlay Radar", &S.radar, "Riptide's own square radar with the peds, vehicles and waypoint around you.", sv)
         .list("Position", &S.radarPlace, names(kCornerNames, 4), "Which corner it sits in.", sv)
         .list("Size", &S.radarSize, names(kRadarSizeNames, 3), "How big it is.", sv)
         .list("Range", &S.radarRange, names(kRangeNames, 4), "Distance from the centre to the edge.", sv)
@@ -1273,7 +1316,7 @@ int buildMenu() {
     ui::get(radarM)
         .toggle("Game Minimap Blips", &S.mm, "The peds and vehicles around you as blips on the game's own minimap and pause map.", sv).exp()
         .link("Game Minimap Settings", mmM, "What gets a blip, how far, how many, and how they look.")
-        .toggle("Overlay Radar", &S.radar, "Kerosene's own square radar, drawn over the game.", sv)
+        .toggle("Overlay Radar", &S.radar, "Riptide's own square radar, drawn over the game.", sv)
         .link("Overlay Radar Settings", radarOvM, "Position, size, range, rotation and what it shows.");
 
     const int infoM = ui::create("Info Panel");
@@ -1314,7 +1357,7 @@ int buildMenu() {
     ui::get(recM)
         .toggle("Hide From Capture", &S.hideCapture,
                 "You still see the menu and visuals, but screen recordings, display capture (OBS), screenshots and screen "
-                "sharing don't. Windows 10 2004 or later. OBS Game Capture never records Kerosene anyway: it draws in its own window.",
+                "sharing don't. Windows 10 2004 or later. OBS Game Capture never records Riptide anyway: it draws in its own window.",
                 [] { ui::hideFromCapture(S.hideCapture); save(); })
         .exp()
         .val([] {
@@ -1324,7 +1367,7 @@ int buildMenu() {
         })
         .toggle("Show In Clean Mode", &S.showInClean,
                 "Keep drawing the visuals while Clean Recording Mode is on. Use it with Hide From Capture, or they will be recorded.", sv)
-        .info("Clean Recording Mode", "Hides everything Kerosene draws (menu closed). Switch it with its hotkey or in Menu Settings.",
+        .info("Clean Recording Mode", "Hides everything Riptide draws (menu closed). Switch it with its hotkey or in Menu Settings.",
               [] { return std::string(ui::settings.cleanMode ? "On" : "Off") + "  (" + ui::keyName(ui::hotkey(ui::Hotkey::CleanMode)) + ")"; });
 
     const int id = ui::create("Visuals");
@@ -1333,7 +1376,7 @@ int buildMenu() {
         .link("Vehicle ESP", vehM, "Boxes, names and distance over the vehicles you choose.")
         .link("Waypoint Marker", wpM, "Your map waypoint in the world, with distance.")
         .link("Crosshair", chM, "Your own crosshair: style, size, gap, colour.")
-        .link("Radar", radarM, "Peds and vehicles on the game's own minimap as blips, and Kerosene's overlay radar.")
+        .link("Radar", radarM, "Peds and vehicles on the game's own minimap as blips, and Riptide's overlay radar.")
         .link("Info Panel", infoM, "Coordinates, heading, speed, game time, FPS.")
         .link("Colours & Style", styleM, "Colours by type, text size, thickness, opacity.")
         .link("Recording & Capture", recM, "Hide From Capture, and visuals in Clean Recording Mode.")

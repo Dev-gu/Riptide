@@ -1,15 +1,19 @@
-// Kerosene - Player.
+// Riptide - Player (money moved to Money & Bank, money.cpp).
 //
 // Every option here uses the natives and the re-apply rhythm ViceMenu ships with (tried in game on
 // 2026-11-30): the game's own scripts set these states back, so toggles are re-applied every 500 ms
 // (move rate every frame) and switching one off applies the "off" value once.
 #include "kerosene.h"
+#include "persist.h"
+#include "superhuman.h"
 
 namespace player {
 namespace {
 State S;
 double g_nextSlow = 0;
 int g_savedMaxWanted = -1;
+
+bool g_perfectApplied = false;  // Keep Perfect Stats changed the stamina drain: put back when it goes off
 
 void heal() {
     Ped p = game::me();
@@ -77,83 +81,6 @@ bool walletRecord(uint64_t guid[2], uint32_t* qty) {
     return true;
 }
 
-namespace {
-// Player > Cash: "$12,345", refreshed at most twice a second while the row is on screen.
-std::string cashText() {
-    static double s_next = 0;
-    static std::string s_text;
-    const double t = util::now();
-    if (t < s_next) return s_text;
-    s_next = t + 0.5;
-    uint64_t g[2] = {};
-    uint32_t q = 0;
-    if (!walletRecord(g, &q)) return s_text = "n/a";
-    std::string digits = std::to_string(q), out;
-    for (size_t i = 0; i < digits.size(); ++i) {
-        if (i && (digits.size() - i) % 3 == 0) out += ',';
-        out += digits[i];
-    }
-    return s_text = "$" + out;
-}
-}  // namespace
-
-namespace {
-int g_cashIdx = 3;  // $10,000
-const int64_t kCashSteps[] = {1000, 2500, 5000, 10000, 15000, 20000};
-std::string money(int64_t v) {
-    std::string d = std::to_string(v), out;
-    for (size_t i = 0; i < d.size(); ++i) {
-        if (i && (d.size() - i) % 3 == 0) out += ',';
-        out += d[i];
-    }
-    return "$" + out;
-}
-std::vector<std::string> cashLabels() {
-    std::vector<std::string> v;
-    for (int64_t a : kCashSteps) v.push_back(money(a));
-    return v;
-}
-int g_buckIdx = 4;  // $100,000
-const int64_t kBuckSteps[] = {1000, 5000, 15000, 50000, 100000, 500000, 1000000, 10000000, 100000000, 999999999};
-std::vector<std::string> buckLabels() {
-    std::vector<std::string> v;
-    for (int64_t a : kBuckSteps) v.push_back(money(a));
-    return v;
-}
-// Player > BuckMe: your bank balance as the game counts it (every bank account), at most once a second while on screen.
-std::string buckText() {
-    static double s_next = 0;
-    static std::string s_text;
-    const double t = util::now();
-    if (t < s_next) return s_text;
-    s_next = t + 1.0;
-    int64_t all[4] = {};
-    return s_text = wallet::balances(all) == wallet::Result::Ok ? money(all[1]) : "n/a";
-}
-void buckChange(bool absolute) {
-    const int64_t amount = kBuckSteps[std::max(0, std::min(g_buckIdx, int(sizeof kBuckSteps / sizeof *kBuckSteps) - 1))];
-    int64_t before = 0, after = 0;
-    const wallet::Result r = absolute ? wallet::set(amount, &before, &after, wallet::Bucket::Bank)
-                                      : wallet::add(amount, &before, &after, wallet::Bucket::Bank);
-    if (r == wallet::Result::Ok) {
-        util::notify("BuckMe %s -> %s. The game's bank screens show it once you open them", money(before).c_str(), money(after).c_str());
-        if (after < before + amount && !absolute) util::notify("BuckMe holds at most %s here", money(wallet::kBuckMeCap).c_str());
-    }
-    else if (r == wallet::Result::AtLimit) util::notify("BuckMe is already at %s", money(wallet::kBuckMeCap).c_str());
-    else util::notify("BuckMe not changed: %s", wallet::text(r));
-}
-void cashChange(bool absolute) {
-    const int64_t amount = kCashSteps[std::max(0, std::min(g_cashIdx, int(sizeof kCashSteps / sizeof *kCashSteps) - 1))];
-    int64_t before = 0, after = 0;
-    const wallet::Result r = absolute ? wallet::set(amount, &before, &after) : wallet::add(amount, &before, &after);
-    if (r == wallet::Result::Ok) {
-        util::notify("Cash %s -> %s. The game shows it after your next purchase or shop visit", money(before).c_str(), money(after).c_str());
-        if (after < before + amount && !absolute) util::notify("The wallet holds at most %s; bigger purchases come out of your BuckMe account", money(wallet::kWalletCap).c_str());
-    }
-    else util::notify("Cash not changed: %s", wallet::text(r));
-}
-}  // namespace
-
 State& state() { return S; }
 
 void applyOffs(const State& b) {
@@ -183,11 +110,10 @@ int buildMenu() {
         return [flag] { State b = S; b.*flag = !(S.*flag); applyOffs(b); };
     };
     ui::get(id)
-        .toggle("God Mode", &S.god, "Invincible and immune to damage. Re-applied every half second, because the game's scripts reset it.",
-                changed(&State::god))
+        .toggle("God Mode", &S.god, "Invincible and immune to damage, health kept full. The same switch as Superhuman > Invincibility (saved).",
+                [changed] { changed(&State::god)(); superhuman::save(); })
         .toggle("Invisible", &S.invisible, "Hides your character.", changed(&State::invisible))
         .toggle("Freeze Player", &S.freeze, "Locks your character in place.", changed(&State::freeze));
-    noclip::toggleRow(ui::get(id));
     firstperson::rows(ui::get(id));
     ui::get(id)
         .toggle("Police Ignore You", &S.policeIgnore, "Police won't react to you.", changed(&State::policeIgnore))
@@ -201,40 +127,26 @@ int buildMenu() {
         .action("Set Wanted Level", "Clears, then raises your wanted level to the value above.", [] {
             setWanted(S.wanted);
             util::notify("Wanted level %d", PLAYER::GET_PLAYER_WANTED_LEVEL(game::me()));
-        })
-        .info("Cash", "Your story character's wallet as the game's inventory reports it, refreshed twice a second. Add Cash and Set Cash "
-              "below change it. n/a while it can't be read.", cashText).exp()
-        .list("Cash Amount", &g_cashIdx, cashLabels(), "The amount Add Cash adds, or Set Cash sets your wallet to. GTA VI caps pocket cash at $20,000 per character: above that, shops reject your purchases.").exp();
-    {
-        std::string why;
-        const bool ok = wallet::supported(&why);
-        const char* tail = " The Cash row above shows the new amount at once, but the game's own cash display only catches up after your next "
-                           "purchase or when you open a shop. The wallet holds at most $20,000 (the game's own limit; shops take cash for purchases up to $1,000 "
-                           "and charge bigger ones to your BuckMe account). Needs at least $1 in your wallet first (the game removes an empty cash item). "
-                           "Works through the game's inventory code on game build 1.0.2.1 only.";
-        ui::get(id)
-            .action("Add Cash", ok ? std::string("Adds the Cash Amount to your wallet.") + tail : "Not available: " + why + ".", [] { cashChange(false); });
-        if (ok) ui::get(id).exp(); else ui::get(id).na();
-        ui::get(id)
-            .action("Set Cash", ok ? std::string("Sets your wallet to exactly the Cash Amount.") + tail : "Not available: " + why + ".", [] { cashChange(true); });
-        if (ok) ui::get(id).exp(); else ui::get(id).na();
-        const char* buckTail = " Your bank balance is BuckMe plus any savings account; Add raises BuckMe. The row above shows the new balance at once; the "
-                               "game's bank screens catch up when you open them. At most $999,999,999. Works through the game's inventory code on game build 1.0.2.1 only.";
-        ui::get(id)
-            .info("BuckMe", "Your bank balance as the game counts it (BuckMe plus any savings account), refreshed once a second. n/a while it can't be read.", buckText).exp()
-            .list("BuckMe Amount", &g_buckIdx, buckLabels(), "The amount Add BuckMe adds to your BuckMe balance.").exp()
-            .action("Add BuckMe", ok ? std::string("Adds the BuckMe Amount to your BuckMe balance.") + buckTail : "Not available: " + why + ".", [] { buckChange(false); });
-        if (ok) ui::get(id).exp(); else ui::get(id).na();
-        ui::get(id)
-            .action("Set BuckMe", "Not available yet: setting the BuckMe balance doesn't work reliably, so it's switched off. Use Add BuckMe.", [] {})
-            .na();
-    }
+        });
     ui::get(id)
         .action("Heal & Restore Vitals", "Full health and all six vitals.", [] { heal(); util::notify("Healed"); })
-        .real("Run Speed", &S.runSpeed, 1.0f, 1.5f, 0.05f, "%.2fx", "Faster walking, running and sprinting on foot. GTA VI drives on-foot speed from animation and ignores move rates above 1.15, so the gain tops out around +15-20%.",
+        .toggle("Keep Perfect Stats", &S.perfect, "Your character is held at their best all the time: full health, all six "
+                "of the game's per-character vitals at their maximum, stamina that never drains, and no "
+                "blood or dirt. Checked twice a second.", [] { if (S.perfect) heal(); })
+        .real("Run Speed", &S.runSpeed, 1.0f, 1.5f, 0.05f, "%.2fx", "Faster walking, running and sprinting on foot (waits while Superhuman > Fast Running is on). GTA VI drives on-foot speed from animation and ignores move rates above 1.15, so the gain tops out around +15-20%.",
               [] { if (std::fabs(S.runSpeed - 1.f) <= 0.001f) PED::SET_PED_MOVE_RATE_OVERRIDE(game::me(), 1.0f); })
         .toggle("No Ragdoll", &S.noRagdoll, "You don't fall over when hit.", changed(&State::noRagdoll))
         .toggle("Unlimited Stamina", &S.stamina, "Sprint forever.")
+        .toggle("Unlimited Special Ability", &S.special,
+                "Your special ability (Focus) bar stays full, refilled through the game's own refill every half second.", [] {
+                    std::string why;
+                    if (S.special && !outfitlive::special::supported(&why)) {
+                        S.special = false;
+                        util::notify("Unlimited Special Ability isn't available: %s", why.c_str());
+                    } else if (S.special) {
+                        outfitlive::special::refill();
+                    }
+                })
         .action("Bring Other Protagonist", "Moves the other story character in front of you.", [] {
             Ped o = PLAYER::VI_GET_SECONDARY_PLAYER_PED();
             if (!game::exists(o)) return util::notify("The other character is not available");
@@ -248,10 +160,21 @@ void tick(double now) {
     Ped p = game::me();
     if (!p.valid()) return;
     S.runSpeed = std::max(1.0f, std::min(1.5f, S.runSpeed));  // older settings allowed up to 3.0
-    if (std::fabs(S.runSpeed - 1.f) > 0.001f) runBoost(p, S.runSpeed);
+    if (std::fabs(S.runSpeed - 1.f) > 0.001f && !superhuman::fastRunOn()) runBoost(p, S.runSpeed);  // Superhuman's Fast Running drives it instead
     if (S.neverWanted) {
         PLAYER::CLEAR_PLAYER_WANTED_LEVEL(p);
         PLAYER::_SET_DISABLE_PLAYER_WANTED_LEVEL(p, TRUE);
+    }
+    // RB + d-pad left (the menu) also presses RB, the game's cover button, and ViceHook can't keep RB from the game:
+    // a move into cover in the second after the shortcut (or while RB is still held from it) is cancelled.
+    {
+        const double at = ui::padToggleAt();
+        static int logs = 0;
+        if (at > 0 && (now - at < 1.0 || (now - at < 4.0 && ui::keyDown(VK_GAMEPAD_RIGHT_SHOULDER))) &&
+            PED::IS_PED_GOING_INTO_COVER(p)) {
+            TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+            if (logs < 4) ++logs, util::log("player: cover move from the menu shortcut's RB cancelled");
+        }
     }
     if (now < g_nextSlow) return;
     g_nextSlow = now + 0.5;
@@ -262,7 +185,31 @@ void tick(double now) {
     if (S.everyoneIgnore) PLAYER::SET_EVERYONE_IGNORE_PLAYER(p, TRUE);
     if (S.neverWanted) PLAYER::SET_MAX_WANTED_LEVEL(0);
     if (S.noRagdoll) PED::SET_PED_CAN_RAGDOLL(p, FALSE);
-    if (S.stamina) PED::_RESTORE_PED_STAMINA(p, 100.f);
+    if (S.stamina || S.perfect) PED::_RESTORE_PED_STAMINA(p, 100.f);
+    if (S.special) outfitlive::special::refill();
+    if (S.perfect && !ENTITY::IS_ENTITY_DEAD(p)) {
+        heal();
+        PED::_SET_STAMINA_DEPLETION_MULTIPLIER(p, 0.f);
+        PED::CLEAR_PED_BLOOD_DAMAGE(p);
+        PED::CLEAR_PED_ENV_DIRT(p);
+        g_perfectApplied = true;
+    } else if (g_perfectApplied) {
+        PED::_SET_STAMINA_DEPLETION_MULTIPLIER(p, 1.f);
+        g_perfectApplied = false;
+    }
 }
+
+// Saved and loaded by themselves (persist.h): the options, not the momentary effects.
+const persist::Reg kPrefs([] {
+    persist::addBool("player_invisible", &S.invisible);
+    persist::addBool("player_police_ignore", &S.policeIgnore);
+    persist::addBool("player_everyone_ignores", &S.everyoneIgnore);
+    persist::addBool("player_never_wanted", &S.neverWanted);
+    persist::addBool("player_no_ragdoll", &S.noRagdoll);
+    persist::addBool("player_unlimited_stamina", &S.stamina);
+    persist::addBool("player_unlimited_special", &S.special);
+    persist::addBool("player_perfect_stats", &S.perfect);
+    persist::addFloat("player_run_speed", &S.runSpeed, 1.0f, 1.5f);
+});
 
 }  // namespace player

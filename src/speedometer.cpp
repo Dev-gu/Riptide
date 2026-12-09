@@ -217,7 +217,7 @@ void draw() {
     if (g_place == BOTTOM_CENTRE) { x = 0.5f - w * 0.5f; y = 0.940f - h; }
     if (g_place == TOP_RIGHT) y = 0.050f;
 
-    ui::rect(x, y, w, h, 0x0A0713C8);
+    ui::rect(x, y, w, h, 0x06111EC8);
     ui::rect(x, y, w, ui::PY(2), ui::accent());
 
     const float big = 0.044f, cy = y + 0.033f, xr = x + w * 0.60f;

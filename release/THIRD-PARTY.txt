@@ -1,5 +1,9 @@
-Third-party material in Kerosene
-================================
+Third-party material in Riptide
+===============================
+
+Riptide is a fork of Kerosene 0.9.0-alpha by ACDevkit (MIT): its menu engine, spawners and many features.
+Kerosene's licence is Riptide-LICENSE.txt (kept as is); its README is README-Kerosene.md in the source.
+The notes below were written for Kerosene and apply to Riptide in the same way.
 
 ViceHook (MIT) - https://github.com/0x000NULL/vicehook
   ViceHook.dll and, in the larp zip, bin\xinput1_4.dll (ViceHook's loader for larp) are built from the

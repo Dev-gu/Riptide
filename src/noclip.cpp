@@ -49,7 +49,7 @@ void saveState(bool on) {
     util::Ini ini;
     ini.load(util::dataDir() + kStateFile);
     ini.seti("noclip_active", on ? 1 : 0);
-    ini.save(util::dataDir() + kStateFile, "# Kerosene runtime state (used to recover after a hot reload)\n");
+    ini.save(util::dataDir() + kStateFile, "# Riptide runtime state (used to recover after a hot reload)\n");
 }
 
 float toRad(float v) { return game::rotIsDegrees() ? v * 0.01745329252f : v; }
@@ -198,13 +198,13 @@ void off() {
 
 void toggleRow(ui::Menu& m) {
     loadPrefs();
-    m.toggle("Noclip", &g_want,
+    m.toggle("No Clip", &g_want,
              "Fly through anything, on foot or in a vehicle (the vehicle comes with you). You and your vehicle turn "
              "see-through; switch it off and you're released right where you are. WASD move (where the camera looks), "
              "Space/E up, Ctrl/Q down, Shift fast, Alt slow. Pad: left stick, triggers. Hotkey: Menu Settings > Hotkeys.",
              [] { setActive(g_want); })
-        .real("Noclip Speed", &g_speed, 0.1f, 10.0f, 0.1f, "%.1fx", "Base speed 10 m/s times this. Shift x4, Alt x0.25.", [] { savePrefs(); })
-        .integer("Noclip Transparency", &g_transp, 0, 100, 10, "%d%%", "How see-through you and your vehicle are while flying. 0: solid.", [] {
+        .real("No Clip Speed", &g_speed, 0.1f, 10.0f, 0.1f, "%.1fx", "Base speed 10 m/s times this. Shift x4, Alt x0.25.", [] { savePrefs(); })
+        .integer("No Clip Transparency", &g_transp, 0, 100, 10, "%d%%", "How see-through you and your vehicle are while flying. 0: solid.", [] {
             savePrefs();
             if (g_on) g_nextAlpha = 0;
         });
@@ -213,11 +213,11 @@ void toggleRow(ui::Menu& m) {
 void tick(double now, float dt) {
     if (ui::keyPressed(ui::hotkey(ui::Hotkey::Noclip)) && !ui::textInputActive() && !ui::capturingKey()) {
         setActive(!g_want);
-        if (!freecam::active()) util::notify(g_want ? "Noclip on" : "Noclip off");
+        if (!freecam::active()) util::notify(g_want ? "No Clip on" : "No Clip off");
     }
     if (g_want && freecam::active()) {  // the freecam (or Ghost Observer) took over
         g_want = false;
-        util::notify("Noclip off: the freecam is on");
+        util::notify("No Clip off: the free cam is on");
     }
     endLanding(now);
     if (g_want && !g_on) start();
@@ -241,12 +241,12 @@ void tick(double now, float dt) {
 
 void drawHud() {
     if (!g_on || ui::hidden() || ui::isOpen()) return;
-    std::string s = util::fmt("NOCLIP   speed %.1fx   |   WASD move  Space/Ctrl up/down  Shift fast  Alt slow  %s exit",
+    std::string s = util::fmt("NO CLIP   speed %.1fx   |   WASD move  Space/Ctrl up/down  Shift fast  Alt slow  %s exit",
                               g_speed, ui::keyName(ui::hotkey(ui::Hotkey::Noclip)).c_str());
     float w = float(util::utf8Len(s)) * 0.0125f * 0.56f / ui::winAspect() + ui::PX(24);
-    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(24), 0x0A0713B0);
+    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(24), 0x06111EB0);
     ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(2), ui::accent());
-    ui::text(s, 0.5f, 0.955f + ui::PY(13), 0.0125f, 0xE9E4F5FF, 1);
+    ui::text(s, 0.5f, 0.955f + ui::PY(13), 0.0125f, 0xE3F1F8FF, 1);
 }
 
 void recoverAfterReload() {

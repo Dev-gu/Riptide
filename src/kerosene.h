@@ -87,9 +87,15 @@ bool spawnedByKerosene(const Entity& e);      // made by createPed / createVehic
 bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out);  // worker fiber only (waits)
 bool createPed(uint64_t key, Vector3 pos, float heading, Ped* out);          // worker fiber only (waits)
 bool groundZ(Vector3 at, float* z);
+// One synchronous ray (flags: 1 map, 2 vehicles, 4 peds, 8 ped capsules, 16 objects); what it hit, where, the surface normal.
+bool rayHit(Vector3 from, Vector3 to, int flags, const Entity& ignore, Entity* hitEnt, Vector3* hitAt, Vector3* normal);
+// Every walkable surface straight down at x, y from `top` (roof, upper floors, ground), highest first.
+std::vector<float> floorsAt(float x, float y, float top);
+bool teleportToGround(Entity e, float x, float y, float hintZ, float* landedZ = nullptr);  // worker fiber (waits up to 10 s): true when it found the real ground
 Entity aimedEntity();                          // what the player is free-aiming at
 void trackAim(double now);                     // every frame: remembers the last live ped you aimed at
-Ped recentAimedPed(double maxAge);             // the ped you're aiming at, or aimed at within maxAge seconds
+Ped recentAimedPed(double maxAge);             // the ped you're aiming at, or aimed at within maxAge seconds, else lookedAtPed(4)
+Ped lookedAtPed(float maxDeg);                 // the live ped nearest the middle of the screen, within maxDeg of it (LT with no gun)
 std::vector<Ped> nearbyPeds(float radius, int max);
 std::vector<Vehicle> nearbyVehicles(float radius, int max);
 std::vector<Ped> pedsNear(const Ped& who, int max);           // that ped's own nearby list (not you, no players)
@@ -113,7 +119,7 @@ extern const int kWeaponSetCount;
 namespace player {
 struct State {
     bool god = false, invisible = false, freeze = false, policeIgnore = false, everyoneIgnore = false;
-    bool neverWanted = false, noRagdoll = false, stamina = false;
+    bool neverWanted = false, noRagdoll = false, stamina = false, special = false, perfect = false;
     float runSpeed = 1.0f;
     int wanted = 0;
 };
@@ -130,11 +136,13 @@ void reset();
 namespace wallet {
 enum class Result { Ok, Unsupported, NoPlayer, NotReady, NoCashItem, Invalid, AtLimit, Faulted };
 enum class Bucket { Wallet, Bank, Stash };  // the game's three money containers; BuckMe is one of Bank / Stash (research\cash\NOTES.md)
-constexpr int64_t kBuckMeCap = 999999999;  // the most Kerosene puts in BuckMe (VISE's cap; the game's own account limits only apply to deposits)
+constexpr int64_t kBuckMeCap = 10000000;  // the most Riptide puts in BuckMe. Was 999,999,999 (VISE's cap), but in play that broke the game's bank
+                                          // app (2026-12-08: balance shown negative, deposits refused), likely an overflow in its own maths.
 constexpr int64_t kWalletCap = 20000;       // pocket cash is capped by the game at $20,000 per character; above it, shops reject purchases
 const char* text(Result r);
 bool supported(std::string* why = nullptr);
 Result readBucket(Bucket bucket, int64_t* quantity, int* stacks = nullptr);  // the first stack's quantity (BuckMe = the first Bank stack) and how many stacks there are
+Result stacks(Bucket bucket, int64_t* out, int max, int* count);   // every stack's quantity, in the game's order (Bank: BuckMe, then savings)
 Result balances(int64_t out[4]);  // the game's own getters: cash, bank, stash, total (for diagnosis)
 Result read(int64_t* cash);                                              // the game's own cash getter
 // Wallet: capped at kWalletCap (a larger amount is cut to it). Bank (BuckMe): the game's whole bank balance, up to kBuckMeCap; Set lowers other bank stacks (savings) if needed.
@@ -142,16 +150,34 @@ Result read(int64_t* cash);                                              // the 
 Result add(int64_t amount, int64_t* before = nullptr, int64_t* after = nullptr, Bucket bucket = Bucket::Wallet);  // amount > 0
 Result set(int64_t value, int64_t* before = nullptr, int64_t* after = nullptr, Bucket bucket = Bucket::Wallet);   // value >= 1 (an emptied item may be removed)
 }  // namespace wallet
+// A whole story outfit put on the local player through the game's own outfit code, no respawn (outfitlive.cpp).
+namespace outfitlive {
+bool supported(std::string* why = nullptr);
+bool apply(uint32_t outfitHash, std::string* why = nullptr);  // asks the game to stream and wear it; false: why says
+namespace special {
+bool supported(std::string* why = nullptr);
+bool refill();  // fills your special ability (Focus) bar now
+}  // namespace special
+}  // namespace outfitlive
 // Vehicle mod parts read through the game's own code (vehmods.cpp): research for the lab command `vmod`.
 namespace vmods {
 struct Info { uint64_t entity = 0, vehicle = 0; uint32_t ecs = 0; uint64_t comp = 0, compC1E = 0; };
 bool inspect(const Entity& veh, Info* out);                       // false off build 1.0.2.1
 bool slot(const Info& info, uint32_t slotHash, uint32_t* out);    // the item fitted in a slot (0: none); false without a mod component
 }  // namespace vmods
-namespace vehicles  { int buildSpawner(); int buildOptions(); void tick(double now); }
+namespace vehicles  {
+int buildSpawner(); int buildOptions(); void tick(double now);
+void draw();   // the spawner's live preview: its box and name
+void reset();  // preview removed (Turn Everything Off, Unload)
+bool isPreview(const Entity& e);
+void claim(const Vehicle& v);  // yours: owned by you, not stolen, unlocked, alarm off (Builder's cars)
+}
 namespace peds {
 int buildMenu();
-void tick();
+void tick(double now);  // the spawner's live preview follows the highlighted row
+void draw();            // the preview's hitbox and name
+void reset();           // preview removed (Turn Everything Off, Unload)
+bool isPreview(const Entity& e);  // the spawner's hovering preview (effects leave it alone)
 void spawnNamed(const std::string& nameOrKey);  // the Ped Spawner path: model name or 0x key
 // The same ped in another outfit: the model whose name differs only in its trailing number
 // (a_m_m_beach_00 -> a_m_m_beach_01). dir +1 / -1. Only models the game accepts are returned.
@@ -162,6 +188,7 @@ namespace npc       { int buildMenu(); void tick(double now); void drawHud(); vo
 namespace world     { int buildWorld(); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags); }
 namespace freecam {
 int buildMenu();
+void ghostRow(ui::Menu& m);   // Ghost Observer Mode (after the No Clip rows in Free Cam & No Clip)
 void tick(double now, float dt);
 void drawHud();
 bool active();
@@ -169,8 +196,20 @@ void setActive(bool on);
 void ghost(bool on);
 bool ghostOn();
 bool position(Vector3* out);  // camera position while active
+void builderInput(bool on);   // Builder Mode is flying it: arrows, Q/E and Z/X are Builder's keys
 void recoverAfterReload();
 }  // namespace freecam
+// Builder Mode: a free cam placer for objects, vehicles and peds; pick up and move what's there (builder.cpp).
+namespace builder {
+int buildMenu();
+void tick(double now, float dt);
+void draw();
+bool active();
+void setActive(bool on);
+void reset();       // Unload / Turn Everything Off: out of Builder Mode, its ghost gone
+void labState();    // lab: what Builder holds
+void labAct(const std::string& action);  // lab: press a Builder control by its ini name (place, mode, next...)
+}  // namespace builder
 // Noclip: fly you (or the vehicle you're in) through everything; really moves you (noclip.cpp).
 namespace noclip {
 void toggleRow(ui::Menu& m);  // Noclip, Noclip Speed, Noclip Transparency rows (Player menu)
@@ -205,6 +244,9 @@ int buildMenu();
 void load();
 void rememberSpot();  // call right before a teleport of the player: Undo Last Teleport comes back here
 void undo();          // Undo Last Teleport
+void toWaypoint();    // Teleport to Waypoint (its hotkey: End unless changed)
+void teleportToLook();  // Teleport to Where You Look (its hotkey, when switched on)
+bool lookTeleportOn();
 }  // namespace bookmarks
 // Hook-side callers (game.cpp, peds.cpp) pass the hook's entity type.
 namespace bodyguards {
@@ -222,6 +264,7 @@ void testImpact(int mode);
 std::string giveWithFit(uint32_t weapon, int mode);  // lab wfit: one give with an explicit landing mode (0 keep, 1 swap, 2 store)
 std::string loadoutState();                         // lab loadout: what you carry, by kind and carry class
 std::string carryState(const std::string& arg);     // lab carry [on|off]
+uint32_t armPed(const Ped& p, int set, std::string* why, bool upgrade);  // a gun drawn for a bodyguard; worker fiber only (waits)
 }
 // Weapon carry limits and classes (carry.cpp): the game's 2 long guns / 2 handguns / 1 melee. Raising the limits is lab research only.
 namespace carry {

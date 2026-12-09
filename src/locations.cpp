@@ -80,7 +80,7 @@ void calibrate() {
 }
 
 void saveFixes() {
-    std::string out = "# Kerosene: exact spots you saved with Locations > Fix Last Location (id | x | y | z)\n";
+    std::string out = "# Riptide: exact spots you saved with Locations > Fix Last Location (id | x | y | z)\n";
     for (const Loc& l : g_locs)
         if (l.fixed) out += util::fmt("%s|%.2f|%.2f|%.2f\n", l.id.c_str(), l.fx, l.fy, l.fz);
     util::writeFile(fixesPath(), out);
@@ -105,27 +105,22 @@ void go(int i) {
     jobs::post("Teleporting", [d, name, exact] {
         Entity e = game::mover();
         if (exact) {  // a checked spot: put it there and hold it while the collision streams in
-            for (int t = 0; t < 3000; t += 50) {
+            ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
+            STREAMING::SET_FOCUS_POS_AND_VEL(d, game::vec(0, 0, 0));
+            for (int t = 0; t < 8000; t += 50) {
                 STREAMING::REQUEST_COLLISION_AT_COORD(d);
                 game::teleport(e, d);
                 if (t >= 200 && ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(e)) break;
                 WAIT(50);
             }
+            STREAMING::CLEAR_FOCUS();
+            ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
             return util::notify("Teleported to %s", name.c_str());
         }
-        for (int t = 0; t < 5000; t += 50) {
-            STREAMING::REQUEST_COLLISION_AT_COORD(game::vec(d.x, d.y, 800.f));
-            float z = 0;
-            if (game::groundZ(d, &z)) {
-                game::teleport(e, game::vec(d.x, d.y, z + 1.0f));
-                util::log("locations: %s -> %.1f %.1f, ground %.1f", name.c_str(), d.x, d.y, z);
-                return util::notify("Teleported to %s", name.c_str());
-            }
-            game::teleport(e, game::vec(d.x, d.y, 800.f));  // hold high while the area loads
-            WAIT(50);
-        }
-        game::teleport(e, game::vec(d.x, d.y, 5.f));
-        util::notify("%s: no ground found (water?), placed near sea level", name.c_str());
+        float z = 0;
+        const bool ground = game::teleportToGround(e, d.x, d.y, d.z, &z);
+        util::log("locations: %s -> %.1f %.1f, %s %.1f", name.c_str(), d.x, d.y, ground ? "ground" : "map height", z);
+        util::notify("Teleported to %s", name.c_str());
     });
 }
 
