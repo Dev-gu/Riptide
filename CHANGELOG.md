@@ -1,5 +1,14 @@
 # Riptide changelog
 
+## 1.5.4 (2026-12-10)
+
+- **Fix: Superhuman car punches did nothing in 1.5.3.** 1.5.3 only counted car damage while your melee move was
+  still running, but the game records the damage after the move has ended, so every real punch was refused
+  ("damage on a car ... with no punch or kick of yours"). Now any punch, kick, fist fight or attack press of yours
+  in the last 1.5 s counts. A burning car you walk up to with no punch still isn't thrown.
+- The attack check also reads the game's own attack control, whatever it's bound to.
+- Tested in game: a punch on a box truck threw it; walking into it without a punch didn't.
+
 ## 1.5.3 (2026-12-10)
 
 - **Superhuman car hits fixed** (from the play log and the code):

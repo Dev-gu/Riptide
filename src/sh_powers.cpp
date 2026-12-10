@@ -461,8 +461,17 @@ uint64_t g_attackAt = 0;                 // the last time an attack button was d
 bool attackPressed() {
     if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState('R') & 0x8000)) return true;
     if (ui::keyDown(VK_LBUTTON) || ui::keyDown('R')) return true;
+    // the game's own attack control, whatever key or button it's bound to (LARP maps its own keys)
+    if (PAD::IS_CONTROL_PRESSED(0, 0x07CE1E61u)) return true;  // joaat("INPUT_ATTACK")
     util::Pad pad{};
     return util::padState(&pad) && ((pad.buttons & 0x2000 /* XINPUT_GAMEPAD_B */) || pad.rightTrigger > 80);
+}
+// A punch or kick of yours just happened: a melee move started, the game had you in a melee move or a fist fight,
+// or an attack button was down, in the last 1.5 s. Damage on a car only counts as your hit with this (a burning car
+// keeps taking damage "from you" after a Molotov).
+bool recentMove(uint64_t now) {
+    const uint64_t w = 1500;
+    return (g_swingAt && now - g_swingAt < w) || (g_meleeSeenAt && now - g_meleeSeenAt < w) || (g_attackAt && now - g_attackAt < w);
 }
 uint64_t g_guardUntil = 0;  // you're damage-proof and can't ragdoll until then (your own hits)
 uint64_t g_extGuardUntil = 0;  // the same, asked for by another feature (Fun's strikes: Keep Me Safe)
@@ -1073,8 +1082,7 @@ void tickTouch(const Ped& me, const Vector3& at, uint64_t now, int lv, bool shot
         if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(t.e, me, TRUE, FALSE)) {
             ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(t.e);
             // a burning wreck keeps taking damage "from you" after a Molotov: only a move of yours counts (1.5.3)
-            const bool yourMove = (g_swingAt && now - g_swingAt < 1200) || (g_attackAt && now - g_attackAt < 900);
-            if (!shotRecently && yourMove) why = "punch";
+            if (!shotRecently && recentMove(now)) why = "punch";
         } else if (tracked && before < 0.15f && speed > 0.3f && away > 0.15f && rl < 3.5f && swing && !nearVehicleUse &&
                    g_opt.shoves) {
             why = "knock";  // your melee move set it moving (1.6.2: not just walking into it)
@@ -1258,7 +1266,9 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 // Damage alone isn't a punch: a car you set on fire (a Molotov) keeps taking damage "from you" while
                 // it burns, and walking up to it flung it (1.5.3 fix). It counts only with a melee move of yours
                 // that just started or an attack you just pressed.
-                const bool yourMove = (melee && now - g_swingAt < 1200) || (pressed && now - g_attackAt < 900);
+                // (1.5.4: 1.5.3 asked for the melee task at the damage frame itself, and the game's damage comes
+                // after the move's task has ended, so every real punch was refused. Recent is enough.)
+                const bool yourMove = recentMove(now);
                 const bool fresh = !isNew && !shotRecently && inReach && yourMove;
                 if (fresh) startFling(me, e, true, "punch", lv, now), g_swingAt = now, k.swingUsed = now;
                 else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
