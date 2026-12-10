@@ -1082,7 +1082,8 @@ void tickTouch(const Ped& me, const Vector3& at, uint64_t now, int lv, bool shot
         if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(t.e, me, TRUE, FALSE)) {
             ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(t.e);
             // a burning wreck keeps taking damage "from you" after a Molotov: only a move of yours counts (1.5.3)
-            if (!shotRecently && recentMove(now)) why = "punch";
+            const bool burning = FIRE::IS_ENTITY_ON_FIRE(t.e) || FIRE::GET_NUMBER_OF_FIRES_IN_RANGE(p, 5.f) > 0;
+            if (!shotRecently && (!burning || recentMove(now))) why = "punch";
         } else if (tracked && before < 0.15f && speed > 0.3f && away > 0.15f && rl < 3.5f && swing && !nearVehicleUse &&
                    g_opt.shoves) {
             why = "knock";  // your melee move set it moving (1.6.2: not just walking into it)
@@ -1268,13 +1269,22 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 // that just started or an attack you just pressed.
                 // (1.5.4: 1.5.3 asked for the melee task at the damage frame itself, and the game's damage comes
                 // after the move's task has ended, so every real punch was refused. Recent is enough.)
+                // 1.5.5: the melee-move rule of 1.5.3/1.5.4 still refused real punches in play (the game's melee
+                // flags aren't set for every punch), so damage counts as a punch again, as before 1.5.3, unless
+                // the car is burning (on fire, or a fire within 5 m: a Molotov's fire keeps hurting it "from you").
+                // A burning car still flies for a punch of yours that just happened.
+                const bool burning = FIRE::IS_ENTITY_ON_FIRE(e) || FIRE::GET_NUMBER_OF_FIRES_IN_RANGE(pc, 5.f) > 0;
                 const bool yourMove = recentMove(now);
-                const bool fresh = !isNew && !shotRecently && inReach && yourMove;
+                const bool fresh = !isNew && !shotRecently && inReach && (!burning || yourMove);
+                logf("strength: car damage %.1f m away: in reach %d, new %d, shot %d, burning %d, your move %d (swing %lld ms, melee %lld ms, attack %lld ms ago), you at %.1f m/s, melee task %d",
+                     std::sqrt(dist2(pc, at)), inReach ? 1 : 0, isNew ? 1 : 0, shotRecently ? 1 : 0, burning ? 1 : 0, yourMove ? 1 : 0,
+                     g_swingAt ? (long long)(now - g_swingAt) : -1LL, g_meleeSeenAt ? (long long)(now - g_meleeSeenAt) : -1LL,
+                     g_attackAt ? (long long)(now - g_attackAt) : -1LL, ENTITY::GET_ENTITY_SPEED(me), melee ? 1 : 0);
                 if (fresh) startFling(me, e, true, "punch", lv, now), g_swingAt = now, k.swingUsed = now;
-                else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
+                else if (inReach && burning && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
                     ++g_skipLogs, g_skipLogAt = now;
-                    logf("strength: damage on a car %.1f m away with no punch or kick of yours (on fire %d): not thrown",
-                         std::sqrt(dist2(pc, at)), FIRE::IS_ENTITY_ON_FIRE(e) ? 1 : 0);
+                    logf("strength: damage on a burning car %.1f m away with no punch or kick of yours: not thrown",
+                         std::sqrt(dist2(pc, at)));
                 }
                 ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
                 k.contactAt = 0;

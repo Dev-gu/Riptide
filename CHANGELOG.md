@@ -1,5 +1,17 @@
 # Riptide changelog
 
+## 1.5.5 (2026-12-10)
+
+- **Fix: Superhuman car punches work again.** The 1.5.3/1.5.4 rule that damage only counts with a melee move of
+  yours still refused real punches: the game's melee flags aren't set for every punch (the play log showed punches
+  with no melee move seen for several seconds). Damage on a car counts as a punch again, as before 1.5.3.
+- **The Molotov fix stays, done differently:** a burning car (on fire, or with a fire within 5 m) isn't thrown by
+  damage alone, because the fire keeps hurting it in your name. A punch of yours that just happened still throws it.
+  Burning wrecks follow the same rule.
+- The log has a line for every car damage (distance, burning, your last move), to track down any car hit that
+  still misbehaves.
+- Played and confirmed working.
+
 ## 1.5.4 (2026-12-10)
 
 - **Fix: Superhuman car punches did nothing in 1.5.3.** 1.5.3 only counted car damage while your melee move was
