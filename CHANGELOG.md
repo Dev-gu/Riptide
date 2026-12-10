@@ -1,5 +1,14 @@
 # Riptide changelog
 
+## 1.5.6 (2026-12-10)
+
+- **Keep Professional Profile** replaces Keep Perfect Stats on the Player page: Jason's and Lucia's Criminal Profile
+  stays at Professional whatever you do, checked twice a second. A cracked or Irredeemable profile is cleared too.
+  Turning it off gives back the profile the game had. It uses the game's Criminal Profile natives found by
+  WorldSmith Trainer VI (credited in the README and THIRD-PARTY.txt; no WorldSmith code is included).
+- Heal & Restore Vitals and Unlimited Stamina are still there for what Keep Perfect Stats did.
+- Tested in game: a Psycho (cracked) Jason went back to Professional when the option went on.
+
 ## 1.5.5 (2026-12-10)
 
 - **Fix: Superhuman car punches work again.** The 1.5.3/1.5.4 rule that damage only counts with a melee move of

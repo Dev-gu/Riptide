@@ -49,6 +49,11 @@ Camera field of view (MIT) - ChuangHoward902/gta6-fov-wheel
   Player > Camera changes the field of view at the same place in the game's camera code (game build 1.0.2.1)
   that gta6-fov-wheel found. Riptide's code (src/camfov.cpp) is its own.
 
+Criminal Profile natives (GPL-3.0) - WorldSmith/WorldSmithTrainerVI (git.gtahub.st)
+  Player > Keep Professional Profile uses the Criminal Profile ("temper") natives and level numbers that WorldSmith
+  Trainer VI found. Only those facts are used; no WorldSmith code is included. Riptide's code (src/player.cpp) is
+  its own.
+
 MinHook (BSD 2-Clause) - https://github.com/TsudaKageyu/minhook
   Linked into ViceHook.dll. Copyright (C) 2009-2017 Tsuda Kageyu.
 

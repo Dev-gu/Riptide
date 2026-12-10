@@ -21,7 +21,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
 | **Superhuman** | Strength (throw people and cars), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
 | **Camera** | Third person and first person field of view (40-250%), changed separately. |
-| **Player** | God mode, Keep Perfect Stats (health, every vital, stamina, clean), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
+| **Player** | God mode, Keep Professional Profile (Criminal Profile held at Professional), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |
 | **World & Fun** | Time, weather, traffic and ped density, clear area; meteor showers, orbital strike, black hole, tornado, earthquake, fireworks, car and ped rain, all in the game's world so they show in recordings. |
@@ -137,6 +137,8 @@ in [CHANGELOG.md](CHANGELOG.md).
   in `README-Kerosene.md`.
 - **gta6-fov-wheel** by ChuangHoward902 (MIT): the Camera page changes the field of view at the same place in the
   game's camera code that it found.
+- **WorldSmith Trainer VI** (GPL-3.0): Keep Professional Profile uses the Criminal Profile natives and level
+  numbers it found. No WorldSmith code is included.
 - **ViceHook** (MIT), the script hook Riptide runs on, and the other projects listed in
   [release/THIRD-PARTY.txt](release/THIRD-PARTY.txt).
 - Location positions: GTA VI Landmarks Data by GTADB.ORG and contributors (CC BY 4.0).

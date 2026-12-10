@@ -13,7 +13,64 @@ State S;
 double g_nextSlow = 0;
 int g_savedMaxWanted = -1;
 
-bool g_perfectApplied = false;  // Keep Perfect Stats changed the stamina drain: put back when it goes off
+// ---- Criminal Profile ----
+// GTA VI keeps each lead's Criminal Profile as a "temper": a value (lower is worse) the game turns into a level, plus
+// a condition (1-2 cracked, 3 Irredeemable). Level 7 is Professional (5 Hardened, 4 Violent, 2 Psycho). Natives and
+// bands from WorldSmith Trainer VI's research (see CREDITS); a value of 4 sits in the Professional band.
+constexpr uint64_t kGetTemperValue = 0xDBC5FD94E329B1B7ull, kSetTemperValue = 0x4FA3A918D3A62600ull;
+constexpr uint64_t kGetTemperLevel = 0x6FD083FFCF8D1155ull;
+constexpr uint64_t kGetTemperCond = 0x8E7E5529D775CC9Full, kSetTemperCond = 0xB99BA0E3611EFFBBull;
+constexpr uint32_t kLeads[2] = {0x257E5BACu, 0x2FE5AF54u};  // Jason, Lucia
+constexpr int kProfessional = 7;
+struct TemperOrig { bool saved = false; float value = 0; int cond = 0; };
+TemperOrig g_temperOrig[2];
+bool g_profHeld = false;
+int g_profLogs = 0;
+
+int temperLevel(uint32_t who) { return vh::invoke<int>(kGetTemperLevel, Any(who)); }
+int temperCond(uint32_t who) { return vh::invoke<int>(kGetTemperCond, Any(who)); }
+float temperValue(uint32_t who) { return vh::invoke<float>(kGetTemperValue, Any(who)); }
+
+// Holds both leads at Professional: clears a cracked or Irredeemable condition, then nudges the value into the
+// Professional band if the level isn't 7. The first time, what the game had is kept to give back when it goes off.
+void holdProfessional() {
+    for (int c = 0; c < 2; ++c) {
+        const uint32_t who = kLeads[c];
+        int lv = temperLevel(who), cond = temperCond(who);
+        if (lv == kProfessional && cond == 0) continue;
+        const int wasLv = lv;
+        if (!g_temperOrig[c].saved) g_temperOrig[c] = {true, temperValue(who), cond};
+        if (cond != 0) vh::invoke<void>(kSetTemperCond, Any(who), 0);
+        float v = 4.f;
+        for (int i = 0; i < 20 && (lv = temperLevel(who)) != kProfessional; ++i, v += 10.f)
+            vh::invoke<void>(kSetTemperValue, Any(who), v);
+        if (g_profLogs < 6) {
+            ++g_profLogs;
+            util::log("player: %s's Criminal Profile held at Professional (was level %d, condition %d; now level %d, value %.0f)",
+                      c ? "Lucia" : "Jason", wasLv, cond, temperLevel(who), temperValue(who));
+        }
+    }
+    g_profHeld = true;
+}
+
+// Gives back what the game had before Keep Professional went on.
+void releaseProfessional() {
+    for (int c = 0; c < 2; ++c) {
+        if (!g_temperOrig[c].saved) continue;
+        vh::invoke<void>(kSetTemperValue, Any(kLeads[c]), g_temperOrig[c].value);
+        vh::invoke<void>(kSetTemperCond, Any(kLeads[c]), g_temperOrig[c].cond);
+        g_temperOrig[c].saved = false;
+    }
+    g_profHeld = false;
+    util::log("player: Criminal Profile back to the game's own");
+}
+
+const char* temperName(int lv, int cond) {
+    if (cond == 3) return "Irredeemable";
+    if (cond) return "Psycho (cracked)";
+    switch (lv) { case 7: return "Professional"; case 5: return "Hardened"; case 4: return "Violent"; case 2: return "Psycho"; }
+    return "unknown";
+}
 
 void heal() {
     Ped p = game::me();
@@ -130,9 +187,14 @@ int buildMenu() {
         });
     ui::get(id)
         .action("Heal & Restore Vitals", "Full health and all six vitals.", [] { heal(); util::notify("Healed"); })
-        .toggle("Keep Perfect Stats", &S.perfect, "Your character is held at their best all the time: full health, all six "
-                "of the game's per-character vitals at their maximum, stamina that never drains, and no "
-                "blood or dirt. Checked twice a second.", [] { if (S.perfect) heal(); })
+        .toggle("Keep Professional Profile", &S.professional, "Jason's and Lucia's Criminal Profile stays at Professional "
+                "whatever you do, checked twice a second (a cracked or Irredeemable profile is cleared too). Off: "
+                "back to what the game had.", [] {
+                    if (S.professional) holdProfessional();
+                    else if (g_profHeld) releaseProfessional();
+                    util::notify("Criminal Profile: Jason %s, Lucia %s", temperName(temperLevel(kLeads[0]), temperCond(kLeads[0])),
+                                 temperName(temperLevel(kLeads[1]), temperCond(kLeads[1])));
+                })
         .real("Run Speed", &S.runSpeed, 1.0f, 1.5f, 0.05f, "%.2fx", "Faster walking, running and sprinting on foot (waits while Superhuman > Fast Running is on). GTA VI drives on-foot speed from animation and ignores move rates above 1.15, so the gain tops out around +15-20%.",
               [] { if (std::fabs(S.runSpeed - 1.f) <= 0.001f) PED::SET_PED_MOVE_RATE_OVERRIDE(game::me(), 1.0f); })
         .toggle("No Ragdoll", &S.noRagdoll, "You don't fall over when hit.", changed(&State::noRagdoll))
@@ -185,18 +247,9 @@ void tick(double now) {
     if (S.everyoneIgnore) PLAYER::SET_EVERYONE_IGNORE_PLAYER(p, TRUE);
     if (S.neverWanted) PLAYER::SET_MAX_WANTED_LEVEL(0);
     if (S.noRagdoll) PED::SET_PED_CAN_RAGDOLL(p, FALSE);
-    if (S.stamina || S.perfect) PED::_RESTORE_PED_STAMINA(p, 100.f);
+    if (S.stamina) PED::_RESTORE_PED_STAMINA(p, 100.f);
     if (S.special) outfitlive::special::refill();
-    if (S.perfect && !ENTITY::IS_ENTITY_DEAD(p)) {
-        heal();
-        PED::_SET_STAMINA_DEPLETION_MULTIPLIER(p, 0.f);
-        PED::CLEAR_PED_BLOOD_DAMAGE(p);
-        PED::CLEAR_PED_ENV_DIRT(p);
-        g_perfectApplied = true;
-    } else if (g_perfectApplied) {
-        PED::_SET_STAMINA_DEPLETION_MULTIPLIER(p, 1.f);
-        g_perfectApplied = false;
-    }
+    if (S.professional) holdProfessional();
 }
 
 // Saved and loaded by themselves (persist.h): the options, not the momentary effects.
@@ -208,7 +261,7 @@ const persist::Reg kPrefs([] {
     persist::addBool("player_no_ragdoll", &S.noRagdoll);
     persist::addBool("player_unlimited_stamina", &S.stamina);
     persist::addBool("player_unlimited_special", &S.special);
-    persist::addBool("player_perfect_stats", &S.perfect);
+    persist::addBool("player_keep_professional", &S.professional);
     persist::addFloat("player_run_speed", &S.runSpeed, 1.0f, 1.5f);
 });
 

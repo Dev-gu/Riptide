@@ -80,7 +80,7 @@ void buildMenus() {
         .link("Hitboxes", hitboxM, "The game's hit shapes on every ped, vehicle and object, skeletons and an aim inspector.");
 
     ui::get(home)
-        .link("Player", playerM, "God mode, superhuman powers, perfect stats, wanted level, wardrobe, animations, money.")
+        .link("Player", playerM, "God mode, superhuman powers, criminal profile, wanted level, wardrobe, animations, money.")
         .link("Vehicles", vehGroup, "Spawn any vehicle with a live preview, and every vehicle option.")
         .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
         .link("Spawn & Build", spawnGroup, "Builder Mode, peds, objects, bodyguards and the NPC inspector.")
