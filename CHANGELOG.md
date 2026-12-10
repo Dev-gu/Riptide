@@ -1,5 +1,19 @@
 # Riptide changelog
 
+## 1.5.3 (2026-12-10)
+
+- **Superhuman car hits fixed** (from the play log and the code):
+  - A car you set on fire (a Molotov, or anything that keeps burning) no longer flies away when you walk up to it.
+    The fire keeps damaging it in your name, and that counted as a punch. Now damage counts only together with a
+    punch or kick of yours that just started or an attack you just pressed. The same goes for burning wrecks.
+  - Punches on a car that sometimes did nothing: the game doesn't always record damage when your fist meets a car's
+    body. A punch you pressed, landing on the car within 1 m while you face it, now counts even with no damage
+    recorded (it already did for trucks and buses). Bikes still need real damage, so walking past one is safe.
+  - Under LARP a left-click punch now counts as "pressed" (the mouse only reaches Riptide through ViceHook there),
+    which the shove rules also use.
+  - The log now says when car damage was ignored ("no punch or kick of yours").
+- Not tested in game yet.
+
 ## 1.5.2 (2026-12-10)
 
 - **Unlimited Focus**: Player > Unlimited Special Ability is now called Unlimited Focus, the game's own name for

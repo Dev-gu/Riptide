@@ -29,6 +29,8 @@
 #include "player_ped.h"
 #include "sh_powers.h"
 
+namespace ui { bool keyDown(int vk); }  // core.h: input as ViceHook reports it
+
 // Riptide's merged pad reader (core.h), declared here because this file doesn't include the menu's headers.
 namespace util {
 struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry; };
@@ -454,8 +456,11 @@ constexpr uint64_t kVehicleCalm = 2500; // ms after a vehicle before touching th
 constexpr uint64_t kAttackWindow = 1200; // ms after you press attack that a shove can still count
 uint64_t g_attackAt = 0;                 // the last time an attack button was down
 // Melee on keyboard and mouse: the left button or R; on a pad: B or the right trigger.
+// Under LARP the mouse buttons reach Riptide only through ViceHook's key callback (ui::keyDown), never
+// GetAsyncKeyState, so both are asked (before 1.5.3 a left-click punch never counted as pressed there).
 bool attackPressed() {
     if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState('R') & 0x8000)) return true;
+    if (ui::keyDown(VK_LBUTTON) || ui::keyDown('R')) return true;
     util::Pad pad{};
     return util::padState(&pad) && ((pad.buttons & 0x2000 /* XINPUT_GAMEPAD_B */) || pad.rightTrigger > 80);
 }
@@ -1067,7 +1072,9 @@ void tickTouch(const Ped& me, const Vector3& at, uint64_t now, int lv, bool shot
         const char* why = nullptr;
         if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(t.e, me, TRUE, FALSE)) {
             ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(t.e);
-            if (!shotRecently) why = "punch";
+            // a burning wreck keeps taking damage "from you" after a Molotov: only a move of yours counts (1.5.3)
+            const bool yourMove = (g_swingAt && now - g_swingAt < 1200) || (g_attackAt && now - g_attackAt < 900);
+            if (!shotRecently && yourMove) why = "punch";
         } else if (tracked && before < 0.15f && speed > 0.3f && away > 0.15f && rl < 3.5f && swing && !nearVehicleUse &&
                    g_opt.shoves) {
             why = "knock";  // your melee move set it moving (1.6.2: not just walking into it)
@@ -1248,8 +1255,17 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                     carBox(e, k);
                     inReach = carGap(me, e, k, &facingIt) <= 2.0f;
                 }
-                const bool fresh = !isNew && !shotRecently && inReach;
+                // Damage alone isn't a punch: a car you set on fire (a Molotov) keeps taking damage "from you" while
+                // it burns, and walking up to it flung it (1.5.3 fix). It counts only with a melee move of yours
+                // that just started or an attack you just pressed.
+                const bool yourMove = (melee && now - g_swingAt < 1200) || (pressed && now - g_attackAt < 900);
+                const bool fresh = !isNew && !shotRecently && inReach && yourMove;
                 if (fresh) startFling(me, e, true, "punch", lv, now), g_swingAt = now, k.swingUsed = now;
+                else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
+                    ++g_skipLogs, g_skipLogAt = now;
+                    logf("strength: damage on a car %.1f m away with no punch or kick of yours (on fire %d): not thrown",
+                         std::sqrt(dist2(pc, at)), ENTITY::IS_ENTITY_ON_FIRE(e) ? 1 : 0);
+                }
                 ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
                 k.contactAt = 0;
                 continue;
@@ -1258,13 +1274,17 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
             // meets their body (only their wheels did, Dev-gu 2026-12-07). A melee move of yours that's 0.25-0.7 s
             // old while you face the body within 1 m counts as the hit, once per move. Cars and bikes still need the
             // game's damage (the game starts melee moves by itself near bikes).
+            // 1.5.3: cars too (punches on a car's body sometimes recorded no damage, so nothing happened), but only
+            // with an attack you pressed, so the melee moves the game starts by itself near bikes still don't count,
+            // and never bikes (narrow).
             if (!isNew && !shotRecently && !flinging(e) && melee && g_swingAt && k.swingUsed != g_swingAt &&
                 now - g_swingAt >= 250 && now - g_swingAt < 700) {
                 carBox(e, k);
                 bool facingIt = false;
-                if (k.by1 - k.by0 > 7.f && carGap(me, e, k, &facingIt) <= 1.0f && facingIt) {
+                const bool big = k.by1 - k.by0 > 7.f;
+                if ((big || (pressed && !k.narrow)) && carGap(me, e, k, &facingIt) <= 1.0f && facingIt) {
                     k.swingUsed = g_swingAt;
-                    startFling(me, e, true, "punch (big vehicle)", lv, now);
+                    startFling(me, e, true, big ? "punch (big vehicle)" : "punch (no damage recorded)", lv, now);
                     continue;
                 }
             }
