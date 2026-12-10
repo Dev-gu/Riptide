@@ -139,7 +139,7 @@ int main() {
 
     printf("== Player, options.ini\n");
     CHECK(open("Player"), "opened Player");
-    CHECK(selectRow("Unlimited Special Ability"), "Unlimited Special Ability row is on the Player page");
+    CHECK(selectRow("Unlimited Focus"), "Unlimited Focus row is on the Player page");
     CHECK(selectRow("Unlimited Stamina"), "found Unlimited Stamina"); tap(VK_RETURN); frames(60);
     CHECK(readFile("run/mods/Riptide/options.ini").find("unlimited_stamina=0") != std::string::npos, "stamina off saved to options.ini on its own");
     tap(VK_RETURN); frames(60);

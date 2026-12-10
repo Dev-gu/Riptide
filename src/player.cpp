@@ -137,12 +137,12 @@ int buildMenu() {
               [] { if (std::fabs(S.runSpeed - 1.f) <= 0.001f) PED::SET_PED_MOVE_RATE_OVERRIDE(game::me(), 1.0f); })
         .toggle("No Ragdoll", &S.noRagdoll, "You don't fall over when hit.", changed(&State::noRagdoll))
         .toggle("Unlimited Stamina", &S.stamina, "Sprint forever.")
-        .toggle("Unlimited Special Ability", &S.special,
-                "Your special ability (Focus) bar stays full, refilled through the game's own refill every half second.", [] {
+        .toggle("Unlimited Focus", &S.special,
+                "Your Focus bar stays full, refilled through the game's own refill every half second.", [] {
                     std::string why;
                     if (S.special && !outfitlive::special::supported(&why)) {
                         S.special = false;
-                        util::notify("Unlimited Special Ability isn't available: %s", why.c_str());
+                        util::notify("Unlimited Focus isn't available: %s", why.c_str());
                     } else if (S.special) {
                         outfitlive::special::refill();
                     }

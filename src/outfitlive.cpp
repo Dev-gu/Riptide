@@ -132,7 +132,7 @@ bool apply(uint32_t, std::string* why) { if (why) *why = "not available on this 
 #endif
 
 
-// ---- Unlimited Special Ability: refill the local player's special (Focus) bar through the game's own refill.
+// ---- Unlimited Focus: refill the local player's special (Focus) bar through the game's own refill.
 // Menyoo DX12's "Infinite Eagle Eye" (its dxgi.dll at 0x1800C9064): comp = get_ped_special_comp(id), id being the
 // dword at ped+0x9C (the same entity id No Trackers and the wallet read); the byte at comp+0x10 is the player slot
 // (0..15); ped_refill_special_bar(slot) fills that player's bar (game+0x0991D00: table at game+0xAAF40A0).

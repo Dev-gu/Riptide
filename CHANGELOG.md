@@ -1,5 +1,10 @@
 # Riptide changelog
 
+## 1.5.2 (2026-12-10)
+
+- **Unlimited Focus**: Player > Unlimited Special Ability is now called Unlimited Focus, the game's own name for
+  that bar. It works as before (keeps the Focus bar full) and keeps its saved setting.
+
 ## 1.5.1 (2026-12-09)
 
 - **Fisheye removed** from Player > Camera. The page keeps Third Person FOV and First Person FOV (40% to 250%),
