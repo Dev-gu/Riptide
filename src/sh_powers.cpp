@@ -1264,7 +1264,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
                     ++g_skipLogs, g_skipLogAt = now;
                     logf("strength: damage on a car %.1f m away with no punch or kick of yours (on fire %d): not thrown",
-                         std::sqrt(dist2(pc, at)), ENTITY::IS_ENTITY_ON_FIRE(e) ? 1 : 0);
+                         std::sqrt(dist2(pc, at)), FIRE::IS_ENTITY_ON_FIRE(e) ? 1 : 0);
                 }
                 ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
                 k.contactAt = 0;
