@@ -48,6 +48,7 @@ for %%D in ("%STAGE%" "%LSTAGE%") do (
   copy /y sdk\vicehook\LICENSE "%%~D\licenses\ViceHook-LICENSE.txt" >nul || goto fail
   copy /y sdk\vicehook\NOTICE.md "%%~D\licenses\ViceHook-NOTICE.md" >nul || goto fail
   copy /y release\THIRD-PARTY.txt "%%~D\licenses\THIRD-PARTY.txt" >nul || goto fail
+  copy /y release\IMZ-LICENSE.txt "%%~D\licenses\IMZ-LICENSE.txt" >nul || goto fail
 )
 copy /y "%VICEHOOK_DLL%" "%STAGE%\mods\ViceHook.dll" >nul || goto fail
 mkdir "%LSTAGE%\bin" || goto fail

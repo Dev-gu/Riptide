@@ -59,7 +59,7 @@ Kerosene 0.12.0 (MIT) - https://github.com/ACDevkit/Kerosene
   (src/metaped.cpp) and the Focus refill (after woxa99 and Gamen0ut), changed for Riptide.
 
 IMZ Map Editor (MIT)
-  Riptide\props.txt is its prop catalogue.
+  Riptide\props.txt is its prop catalogue. Licence: IMZ-LICENSE.txt.
 
 LARP Spotify Radio (GPL-3.0) - https://github.com/alexguale0508/LARP-SpotifyRadio
   World > Spotify Radio switches this separate mod on and off. It is not included, and neither is any of its code.

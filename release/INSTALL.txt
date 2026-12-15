@@ -1,4 +1,4 @@
-RIPTIDE {VERSION}  -  install guide for darner
+RIPTIDE {VERSION}  -  install guide for darner and VODKA
 =============================================
 
 An all-in-one story-mode mod menu for GTA VI (Xbox Series build 1.0.2.1).
@@ -6,6 +6,13 @@ Story mode only. It never touches online play.
 
 Playing under LARP (LarpCity)? Download Riptide-{VERSION}-larp.zip instead: it is laid out for LARP and has
 its own guide.
+
+
+Playing under VODKA? Use this zip. Follow the steps below, but with this folder instead of darner's:
+
+      %LOCALAPPDATA%\VODKA\mods
+
+Under VODKA the Hulk's grab is T and his stomp is Z. Menu Settings > Hotkeys shows every key.
 
 
 INSTALL (2 minutes)
