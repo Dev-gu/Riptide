@@ -435,6 +435,22 @@ void run(const std::vector<std::string>& lines) {
             features::labQuickLand(atoi(arg(1).c_str()), arg(2).empty() ? 4.f : float(atof(arg(2).c_str())));
             continue;
         }
+        if (cmd == "sit") {  // sit TARGET: into its driver's seat at once
+            PED::SET_PED_INTO_VEHICLE(game::me(), entityArg(arg(1)), -1);
+            VEHICLE::SET_VEHICLE_ENGINE_ON(entityArg(arg(1)), TRUE, TRUE, FALSE);
+            continue;
+        }
+        if (cmd == "aimput") {  // aimput TARGET D: on the ground at your feet's height, D m along the camera's line
+            const Entity e = entityArg(arg(1));
+            const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD(), dir = game::rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2)), me = ENTITY::GET_ENTITY_COORDS(game::me(), FALSE);
+            const float d = float(atof(arg(2).c_str())), l = std::max(0.01f, std::sqrt(dir.x * dir.x + dir.y * dir.y));
+            Vector3 to = me;
+            to.x = c.x + dir.x / l * d;
+            to.y = c.y + dir.y / l * d;
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(e, to, FALSE, FALSE, FALSE, -1.0f);
+            util::log("lab: aimput at (%.1f, %.1f) looking up %.2f", to.x, to.y, dir.z);
+            continue;
+        }
         if (cmd == "shot") shot(arg(1).empty() ? "shot" : arg(1));
         else if (cmd == "key") key(int(parseU64(arg(1))), std::max(1, int(parseU64(arg(2)))));
         else if (cmd == "wait") {
@@ -1111,6 +1127,11 @@ void run(const std::vector<std::string>& lines) {
                     memcpy(reinterpret_cast<uint8_t*>(g_bufs[n]) + off, &v, 4);
                 }
             }
+        } else if (cmd == "focusbar") {
+            util::log("lab: focusbar %.2f (enabled %d, active %d)", outfitlive::special::amount(), int(PLAYER::IS_SPECIAL_ABILITY_ENABLED(game::me(), 0)),
+                      int(PLAYER::IS_SPECIAL_ABILITY_ACTIVE(game::me(), 0)));
+        } else if (cmd == "look") {
+            wardrobe::labLook(arg(1), arg(2));
         } else if (cmd == "rebuild") {
             util::log("lab: rebuild %s", game::rebuildStoryCharacter(uint32_t(parseU64(arg(1)))) ? "ok" : "FAILED");
         } else if (cmd == "pout") {

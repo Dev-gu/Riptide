@@ -72,6 +72,28 @@ void push(const Entity& e, float fx, float fy, float fz) {
     ENTITY::APPLY_FORCE_TO_ENTITY(e, 1, game::vec(fx, fy, fz), game::vec(0, 0, 0), 0, FALSE, TRUE, TRUE, FALSE, TRUE);
 }
 
+double g_frameNow = 0;   // this frame's start, and how long the last one took (tick)
+float g_frameDt = 0.016f;
+
+// Moves a person through the air at `vel` this frame (1.6.0). Under Vodka a person drops out of a velocity within a
+// frame or two and stays on their feet, so they're knocked out (limp) and carried by position, like Telekinesis.
+// `kicked`: when they were last knocked out.
+bool clearWay(const Entity& e, Vector3 from, Vector3 to);
+void carryPed(const Entity& e, Vector3 vel, double now, double* kicked) {
+    if (!PED::IS_PED_RAGDOLL(e) && now - *kicked > 1.5) {
+        // Only a person on foot and alive: TASK_KNOCKED_OUT on an animal can crash the game.
+        if (PED::IS_PED_HUMAN(e) && !PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) && !ENTITY::IS_ENTITY_DEAD(e))
+            TASK::TASK_KNOCKED_OUT(e, 1.0f, FALSE);
+        else
+            push(e, vel.x * 0.3f, vel.y * 0.3f, 6.f);
+        *kicked = now;
+    }
+    const Vector3 p = game::coords(e);
+    const Vector3 to = game::vec(p.x + vel.x * g_frameDt, p.y + vel.y * g_frameDt, p.z + vel.z * g_frameDt);
+    if (clearWay(e, p, to)) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(e, to, FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_VELOCITY(e, vel);
+}
+
 // Away from `c`, `strength` horizontally (weaker toward the edge of the radius) and a share of it up.
 void pushAway(const Near& n, Vector3 c, float radius, float strength, float upShare) {
     float dx = n.at.x - c.x, dy = n.at.y - c.y;
@@ -165,12 +187,7 @@ void invertTick(double now) {
             else if (z < f.baseZ + 0.5f && now - f.kicked > 0.6) { push(f.e, 0.f, 0.f, g_lift); f.kicked = now; }
             continue;
         }
-        if (z < f.baseZ + 0.5f && !PED::IS_PED_RAGDOLL(f.e) && now - f.kicked > 0.6) {
-            push(f.e, 0.f, 0.f, g_lift);
-            f.kicked = now;
-            continue;
-        }
-        ENTITY::SET_ENTITY_VELOCITY(f.e, game::vec(0.f, 0.f, atTop ? 0.f : g_lift));
+        carryPed(f.e, game::vec(0.f, 0.f, atTop ? 0.f : g_lift), now, &f.kicked);
     }
 }
 
@@ -593,6 +610,8 @@ void meteorTick(double now) {
 
 // ---- Ejector Seat ----
 float g_ejectSpeed = 35.f;
+Vector3 g_ejectSeat;      // where you sat
+bool g_ejectHit = false;  // something above stopped you
 bool g_ejectBlow = false, g_ejectSafe = true;
 bool g_safeOn = false;
 double g_safeFrom = 0, g_blowAt = 0;
@@ -614,6 +633,8 @@ void eject() {
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, seat, FALSE, FALSE, FALSE, -1.0f);  // back where you sat, not beside the car
     ENTITY::SET_ENTITY_VELOCITY(me, game::vec(0.f, 0.f, g_ejectSpeed * 0.4f));
     g_ejectVeh = v;
+    g_ejectSeat = seat;
+    g_ejectHit = false;
     g_ejectFrom = util::now();
     if (g_ejectSafe && !player::state().god) {
         ENTITY::SET_ENTITY_INVINCIBLE(me, TRUE);
@@ -627,9 +648,14 @@ void ejectTick(double now) {
     if (g_ejectFrom >= 0) {
         const double t = now - g_ejectFrom;
         const Ped me = game::me();
-        if (t < 0.4) {
-            const float k = float(std::min(1.0, 0.4 + t / 0.1 * 0.6));
-            ENTITY::SET_ENTITY_VELOCITY(me, game::vec(0.f, 0.f, g_ejectSpeed * k));
+        // 1.6.0: flown by position to the top, as super jumps are: Vodka takes the upward speed away from a person.
+        const float up = g_ejectSpeed - 9.8f * float(t);
+        if (up > 1.f && !g_ejectHit) {
+            const Vector3 p = game::coords(me);
+            const Vector3 to = game::vec(p.x, p.y, g_ejectSeat.z + g_ejectSpeed * float(t) - 4.9f * float(t * t));
+            if (t > 0.1 && !clearWay(me, p, to)) g_ejectHit = true;  // a roof or a bridge
+            else if (to.z > p.z) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, to, FALSE, FALSE, FALSE, 0.f);
+            ENTITY::SET_ENTITY_VELOCITY(me, game::vec(0.f, 0.f, up));
         } else if (t > 1.0) {
             if (game::exists(g_ejectVeh)) {
                 ENTITY::SET_ENTITY_NO_COLLISION_ENTITY(me, g_ejectVeh, FALSE);
@@ -707,13 +733,7 @@ void catchNew(std::vector<Caught>& list, const std::vector<Near>& found, double 
 
 // Sends one caught thing at `vel`; a ped still standing is knocked over first (at most every 0.6 s).
 void steer(Caught& c, Vector3 vel, double now) {
-    if (c.ped && !PED::IS_PED_RAGDOLL(c.e)) {
-        if (now - c.kicked > 0.6) {
-            push(c.e, vel.x * 0.3f, vel.y * 0.3f, 6.f);
-            c.kicked = now;
-        }
-        return;
-    }
+    if (c.ped) return carryPed(c.e, vel, now, &c.kicked);
     ENTITY::FREEZE_ENTITY_POSITION(c.e, FALSE);
     ENTITY::SET_ENTITY_VELOCITY(c.e, vel);
 }
@@ -734,6 +754,13 @@ bool probe(Vector3 from, Vector3 to, int flags, const Entity& ignore, Vector3* a
     memcpy(at, end, sizeof(Vector3));
     if (hitEnt) { hitEnt->a = ent[0]; hitEnt->b = ent[1]; }
     return true;
+}
+
+// No wall, floor or prop between two points (a small move of something carried).
+bool clearWay(const Entity& e, Vector3 from, Vector3 to) {
+    Vector3 at;
+    Entity hit;
+    return !probe(from, to, 1 | 16, e, &at, &hit);
 }
 
 // Where the camera's line hits, and what it hit.
@@ -1480,15 +1507,21 @@ void dropFloating() {
     g_floating.clear();
 }
 
-void freezeShot(const Entity& e) {
+double g_freezeAt = 0;  // the last freeze or release: a burst of shots doesn't let go of what its first one froze (1.6.0)
+
+void freezeShot(const Entity& e, double now) {
+    const bool again = now - g_freezeAt < 0.8;
     auto it = std::find(g_frozen.begin(), g_frozen.end(), e);
     if (it != g_frozen.end()) {
+        if (again) { g_freezeAt = now; return; }
+        g_freezeAt = now;
         ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
         g_frozen.erase(it);
         return;
     }
     ENTITY::SET_ENTITY_VELOCITY(e, game::vec(0, 0, 0));
     ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
+    g_freezeAt = now;
     g_frozen.push_back(e);
 }
 
@@ -1511,8 +1544,11 @@ void gunsTick(double now) {
     if ((g_freezeGun || g_gravGun || g_ragGun || g_moneyGun) && now >= g_gunNext && PED::IS_PED_SHOOTING(game::me())) {
         g_gunNext = now + 0.15;
         const Entity e = g_freezeGun || g_gravGun || g_ragGun ? shotEntity() : Entity{};
+        if (g_freezeGun || g_gravGun || g_ragGun)
+            util::log("sandbox: %s gun hit %s", g_freezeGun ? "freeze" : g_gravGun ? "gravity" : "ragdoll",
+                      !e.valid() ? "nothing" : ENTITY::IS_ENTITY_A_PED(e) ? "a person" : ENTITY::IS_ENTITY_A_VEHICLE(e) ? "a vehicle" : "a prop");
         if (e.valid()) {
-            if (g_freezeGun) freezeShot(e);
+            if (g_freezeGun) freezeShot(e, now);
             else if (g_gravGun) gravityShot(e, now);
             else if (g_ragGun) ragdollShot(e, now);
         }
@@ -1910,7 +1946,8 @@ void getAllUp() {
 
 void ragTick(double now) {
     downedTick(now);
-    if (g_ragGun && g_ragAlive) {
+    // The Freeze and Gravity Guns too (1.6.0): the bullet killed whoever they froze or floated.
+    if ((g_ragGun && g_ragAlive) || g_freezeGun || g_gravGun) {
         Entity e = game::aimedEntity();
         if (!e.valid() && PLAYER::IS_PLAYER_FREE_AIMING(game::player())) {
             Vector3 at;
@@ -2284,6 +2321,8 @@ void reset() {
 }
 
 void tick(double now) {
+    g_frameDt = g_frameNow > 0 ? float(std::clamp(now - g_frameNow, 0.001, 0.05)) : 0.016f;
+    g_frameNow = now;
     if (!game::exists(game::me())) return;
     // Telekinesis on its own key (Riptide has no Key Bindings page)
     if (!ui::isOpen() && !ui::textInputActive() && !ui::capturingKey() && ui::keyPressed(ui::hotkey(ui::Hotkey::Telekinesis)))

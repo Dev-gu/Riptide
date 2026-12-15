@@ -526,9 +526,19 @@ bool attackPressed() {
 // and come on by themselves in a crowd or next to a bike, and with them damage from a bump threw people and cars
 // (Dev-gu, 2026-12-14: "still falsely triggering"). Every punch or kick of yours is an attack press (the left
 // button, R, the pad's B or right trigger, or whatever the game's attack control is bound to).
+// A pad's X (Space or X on the keyboard under Vodka) is a punch too when you stand next to someone, and a jump otherwise
+// (seen in game with a pad, 2026-12-15: 23 damage, "not thrown"; the game's melee move flag stays off during it). It
+// counts only in a fist fight, and not when the press made you jump.
+uint64_t g_closeAt = 0;       // the last time X was down while on your feet and not running
+bool closePressed() {
+    if (ui::keyDown(VK_SPACE) || (GetAsyncKeyState(VK_SPACE) & 0x8000) || ui::keyDown('X') || (GetAsyncKeyState('X') & 0x8000)) return true;
+    util::Pad pad{};
+    return util::padState(&pad) && (pad.buttons & 0x4000 /* XINPUT_GAMEPAD_X */);
+}
 bool recentMove(uint64_t now) {
     const uint64_t w = 1500;
-    return g_attackAt && now - g_attackAt < w;
+    if (g_attackAt && now - g_attackAt < w) return true;
+    return g_closeAt && now - g_closeAt < w && g_meleeSeenAt && now - g_meleeSeenAt < 1000;
 }
 uint64_t g_guardUntil = 0;  // you're damage-proof and can't ragdoll until then (your own hits)
 uint64_t g_extGuardUntil = 0;  // the same, asked for by another feature (Fun's strikes: Keep Me Safe)
@@ -1210,6 +1220,8 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         // Shoves need an attack you pressed (Dev-gu, 2026-12-08: two people thrown in a club with no button pressed;
         // the game runs melee moves by itself there, pushing through the crowd). A punch that does damage doesn't.
         if (attackPressed()) g_attackAt = now;
+        if (PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me)) g_closeAt = 0;
+        else if (closePressed() && ENTITY::GET_ENTITY_SPEED(me) < 4.f) g_closeAt = now;
         const bool pressed = g_attackAt && now - g_attackAt < kAttackWindow;
         const bool swing = melee && now - g_swingAt < kSwing && pressed;
         const Entity entering = PED::GET_VEHICLE_PED_IS_ENTERING(me, FALSE);
@@ -1253,7 +1265,8 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 // into people, or a car door, threw them (still false throws, Dev-gu 2026-12-14).
                 if (hit && !recentMove(now)) {
                     hit = false;
-                    if (g_skipLogs < 8) ++g_skipLogs, logf("strength: damage on someone %.1f m away with no punch or kick of yours (health %d -> %d): not thrown", d, hpBefore, hpNow);
+                    if (g_skipLogs < 8) ++g_skipLogs, logf("strength: damage on someone %.1f m away with no punch or kick of yours (health %d -> %d; in a fight %d, attack %lld ms ago, X %lld ms ago): not thrown", d, hpBefore, hpNow,
+                                                              PED::IS_PED_IN_MELEE_COMBAT(me) ? 1 : 0, g_attackAt ? (long long)(now - g_attackAt) : -1LL, g_closeAt ? (long long)(now - g_closeAt) : -1LL);
                 }
                 if (hit && d <= kPedReach) {
                     startFling(me, e, false, why, lv, now), g_swingAt = now;  // reads the hit bone first

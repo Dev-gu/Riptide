@@ -200,7 +200,7 @@ int buildMenu() {
         .toggle("No Ragdoll", &S.noRagdoll, "You don't fall over when hit.", changed(&State::noRagdoll))
         .toggle("Unlimited Stamina", &S.stamina, "Sprint forever.")
         .toggle("Unlimited Focus", &S.special,
-                "Your Focus bar stays full, refilled through the game's own refill every half second.", [] {
+                "Your Focus bar stays full, also while you're using it.", [] {
                     std::string why;
                     if (S.special && !outfitlive::special::supported(&why)) {
                         S.special = false;
@@ -238,6 +238,11 @@ void tick(double now) {
             if (logs < 4) ++logs, util::log("player: cover move from the menu shortcut's RB cancelled");
         }
     }
+    static double s_nextFocus = 0;
+    if (S.special && now >= s_nextFocus) {  // Focus drains while you aim: topped up ten times a second
+        s_nextFocus = now + 0.1;
+        outfitlive::special::refill();
+    }
     if (now < g_nextSlow) return;
     g_nextSlow = now + 0.5;
     if (S.god) { ENTITY::SET_ENTITY_INVINCIBLE(p, TRUE); ENTITY::SET_ENTITY_CAN_BE_DAMAGED(p, FALSE); }
@@ -248,7 +253,6 @@ void tick(double now) {
     if (S.neverWanted) PLAYER::SET_MAX_WANTED_LEVEL(0);
     if (S.noRagdoll) PED::SET_PED_CAN_RAGDOLL(p, FALSE);
     if (S.stamina) PED::_RESTORE_PED_STAMINA(p, 100.f);
-    if (S.special) outfitlive::special::refill();
     if (S.professional) holdProfessional();
 }
 

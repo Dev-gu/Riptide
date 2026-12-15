@@ -132,67 +132,26 @@ bool apply(uint32_t, std::string* why) { if (why) *why = "not available on this 
 #endif
 
 
-// ---- Unlimited Focus: refill the local player's special (Focus) bar through the game's own refill.
-// Menyoo DX12's "Infinite Eagle Eye" (its dxgi.dll at 0x1800C9064): comp = get_ped_special_comp(id), id being the
-// dword at ped+0x9C (the same entity id No Trackers and the wallet read); the byte at comp+0x10 is the player slot
-// (0..15); ped_refill_special_bar(slot) fills that player's bar (game+0x0991D00: table at game+0xAAF40A0).
+// ---- Unlimited Focus: the meter behind slow motion while you aim is the player's special ability, slot 0, and the
+// game's named natives charge it. After Kerosene 0.12.0 (MIT; woxa99's and Gamen0ut's Infinite Focus). Before 1.6.0 this
+// called a refill routine inside the game, which filled a different bar and left Focus draining (Dev-gu, 2026-12-14).
 namespace special {
-#if defined(_WIN32) && defined(_MSC_VER)
 namespace {
-constexpr uint64_t kCompRva = 0x0527B390, kRefillRva = 0x00991D00;
-const uint8_t kCompHead[12] = {0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x14, 0x40, 0x94, 0x05};
-const uint8_t kRefillHead[12] = {0x84, 0xC9, 0x78, 0x17, 0x0F, 0xB6, 0xC1, 0x48, 0x8D, 0x15, 0x92, 0x23};
-using CompFn = uint64_t(__fastcall*)(uint32_t id);
-using RefillFn = void(__fastcall*)(uint8_t slot);
-int g_ok = 0;  // 0 not checked, 1 usable, -1 not usable
-std::string g_whyNot;
-
-int guardedRefill(uint64_t base, uint32_t id) {
-    __try {
-        const uint64_t comp = reinterpret_cast<CompFn>(base + kCompRva)(id);
-        if (!comp) return 2;
-        const uint8_t slot = *reinterpret_cast<const uint8_t*>(comp + 0x10);
-        if (slot > 0x0F) return 2;
-        reinterpret_cast<RefillFn>(base + kRefillRva)(slot);
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 1;
-    }
-}
+constexpr int kSlot = 0;
+constexpr float kCharge = 100.f;  // the game caps each charge, so a few fill the bar
 }  // namespace
-
 bool supported(std::string* why) {
-    if (!g_ok) {
-        g_ok = -1;
-        uint8_t a[12], b[12];
-        if (!check()) g_whyNot = g_why;
-        else if (!peek(g_base + kCompRva, a, 12) || memcmp(a, kCompHead, 12) || !peek(g_base + kRefillRva, b, 12) || memcmp(b, kRefillHead, 12))
-            g_whyNot = "the game's special ability code isn't the expected one";
-        else
-            g_ok = 1;
-        if (g_ok < 0) util::log("special: unavailable: %s", g_whyNot.c_str());
-    }
-    if (g_ok < 0 && why) *why = g_whyNot;
-    return g_ok > 0;
+    static const bool ok = game::nativeOk(0xA062B76B21937A68ull) && game::nativeOk(0x8C63A2329E25363Cull) && game::nativeOk(0xCB46515410D66217ull);
+    if (!ok && why) *why = "this game build doesn't have the Focus functions";
+    return ok;
 }
-
+float amount() { return supported(nullptr) && game::exists(game::me()) ? PLAYER::VI_GET_PLAYER_SPECIAL_ABILITY_AMOUNT(game::me(), kSlot) : -1.f; }
 bool refill() {
-    if (!supported()) return false;
-    uint64_t ped = 0;
-    uint32_t id = 0;
-    if (!peek(g_base + kLocalPedRva, &ped, 8) || !peek(ped + 0x9C, &id, 4) || !id) return false;
-    const int r = guardedRefill(g_base, id);
-    if (r == 1) {
-        g_ok = -1;
-        g_whyNot = "the game's special ability code faulted; off until you restart";
-        util::log("special: the refill faulted: switched off");
-    }
-    return r == 0;
+    const Ped p = game::me();
+    if (!supported(nullptr) || !game::exists(p) || !PLAYER::IS_SPECIAL_ABILITY_ENABLED(p, kSlot)) return false;
+    PLAYER::VI_CHARGE_SPECIAL_ABILITY(p, kSlot, kCharge, TRUE, FALSE);
+    return true;
 }
-#else
-bool supported(std::string* why) { if (why) *why = "not available on this build"; return false; }
-bool refill() { return false; }
-#endif
 }  // namespace special
 
 }  // namespace outfitlive
