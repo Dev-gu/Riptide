@@ -219,7 +219,8 @@ bool keyDown(int vk);
 bool keyPressed(int vk);  // went down this frame
 bool usingPad();          // the last button pressed was on a controller
 
-void tick(double now, float dt);  // input, navigation, menu drawing
+void tick(double now, float dt);  // input, navigation
+void draw();                        // the menu itself, on top of everything Riptide draws
 bool hidden();                    // clean recording mode: draw nothing
 // Hide From Capture: ask Windows to leave ViceHook's overlay window (the menu, HUDs and visuals) out of screen
 // capture (OBS display capture, screenshots, screen sharing) while you still see it. Windows 10 2004 or later.

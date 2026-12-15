@@ -47,6 +47,10 @@ void addLine(Kind k, const std::string& raw) {
         m.name = util::trim(parts[1]);
     }
     if (m.name.empty()) return;
+    // Kerosene 0.12's police, taxi and wrapped versions ("name=Police Buffalo;presets=0x845C4327,..."): the preset is what
+    // makes the version, and Riptide can't apply one, so they would only spawn the plain car under the wrong name (and
+    // rename the plain car's own entry). Every one of these models is listed as itself too.
+    if (l.find(";presets=") != std::string::npos) return;
     if (parts.size() >= 3 && parts[2].size() > 2) m.key = strtoull(util::trim(parts[2]).c_str(), nullptr, 16);
     if (!m.key) m.key = util::modelKey(m.name);
     for (size_t i = 3; i < parts.size(); ++i) {

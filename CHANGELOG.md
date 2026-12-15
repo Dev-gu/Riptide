@@ -1,5 +1,24 @@
 # Riptide changelog
 
+## 1.7.0 (2026-12-15)
+
+**New look**
+
+- The whole menu is redrawn: rounded panels with a soft shadow, waves in the banner, on/off switches, sliders with a knob,
+  and key hints at the bottom that match the keyboard or the controller.
+- Switches take the theme's color. Theme files can set `corner_radius`, and their `border_width` and `glow_size` now
+  work at the size they say.
+- ESP lines and hitboxes stay behind the menu instead of running across it. Help texts use the full width.
+
+**Fixed**
+
+- **Super Strength hits that did nothing.** The game records no damage for some punches and kicks that clearly land, and
+  Riptide waited for that damage. It now follows up every swing. X on a controller (Space or X on the keyboard under
+  VODKA) is what swings at a car; the trigger and left click only hit people, as in the game itself.
+- Lunges at someone a few meters away count too.
+- **Vehicle names.** Normal cars were listed as police, taxi or wrapped versions ("Police Buffalo Classic;presets=...").
+  Those versions only ever spawned the plain car, so the 34 entries are gone and every car has its own name back.
+
 ## 1.6.2 (2026-12-15)
 
 - **Super Strength works again when you punch cars with X on a controller** (Space or X on the keyboard under VODKA).

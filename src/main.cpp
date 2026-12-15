@@ -179,6 +179,7 @@ void uiMain() {
             objects::draw();
             builder::draw();
             speedometer::draw();
+            ui::draw();
         }
         WAIT(0);
     }

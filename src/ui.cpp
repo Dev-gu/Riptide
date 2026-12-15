@@ -149,6 +149,7 @@ void applyTheme() {
         const Accent& a = kAccents[std::max(0, idx)];
         g_acc = a.primary;
         g_acc2 = a.secondary;
+        th::On = idx == kChristmasAccent ? a.secondary : a.primary;  // switches in the theme's colour (Christmas: its green)
         return;
     }
     if (idx - kAccentCount >= int(g_custom.size())) {  // the file went away
@@ -1567,7 +1568,7 @@ void drawMenu() {
     static std::string s_descKey;
     static float s_descW = -1.f;
     static std::vector<std::string> s_lines;
-    const float descW = w - th::PadX * 2.f - PX(6);
+    const float descW = (w - th::PadX * 2.f) * 1.18f;  // sentences run narrower than estW's average
     if (desc != s_descKey || descW != s_descW) {
         s_lines = wrap(desc, descW, th::TextDesc, 4);
         s_descKey = desc;
@@ -1747,6 +1748,9 @@ void tick(double now, float dt) {
     if (std::fabs(g_descT - g_descH) < 0.0005f) g_descH = g_descT;
     static double nextMetrics = 0;
     if (now >= nextMetrics) { updateWindowMetrics(); nextMetrics = now + 0.5; }
+}
+// After everything else has drawn, so ESP lines and hitboxes stay behind the menu.
+void draw() {
     if (g_fade > 0.001f) drawMenu();
 }
 

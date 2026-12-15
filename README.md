@@ -3,14 +3,26 @@
 <p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b><br>
 Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
 
-<p align="center"><img src="docs/screenshots/menu-esp-hitboxes.png" alt="Riptide's main menu with ESP and hitboxes in game" width="820"></p>
+<p align="center"><img src="docs/screenshots/menu-esp-hitboxes.jpg" alt="Riptide's main menu with ESP and hitboxes in game" width="820"></p>
 
 Riptide is one menu for everything: spawning, building, superpowers, teleports, money, outfits, ESP and hitboxes,
-world effects and a free-cam map builder. It is built on **Kerosene 0.9.0-alpha** by ACDevkit (MIT), keeps
+world effects and a free-cam map builder. Open it with one key (or RB + d-pad left), change what you like while you play,
+and your settings are there next time. It works with keyboard, mouse and controller, and most options explain themselves
+at the bottom of the menu. It is built on **Kerosene 0.9.0-alpha** by ACDevkit (MIT), keeps
 Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it never touches online play.
 
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
+
+## What's new in 1.7
+
+- **A new look**: rounded panels, real on/off switches, sliders with a knob, and key hints that match what you're holding
+  (keyboard or controller). Six color themes, plus your own from a small text file.
+- **Super Strength hits land**: some punches and kicks that clearly connected did nothing, because the game recorded no
+  damage for them. Riptide now follows up every swing. Bumping into people or cars still throws nobody.
+- **Right names in the vehicle spawner**: normal cars no longer show up as police or taxi versions.
+
+Everything else is in the [changelog](CHANGELOG.md).
 
 ## Features
 
@@ -19,7 +31,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 | **Builder Mode** (Page Up) | Fly a free cam and build: your saved objects, rocks, vehicles and peds as a see-through ghost where you aim, placed with a click (Choose an Object lists them all). Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
-| **Superhuman** | Strength (throw people and cars), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
+| **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
 | **Camera** | Third person and first person field of view (40-250%), changed separately. |
 | **Player** | God mode, Keep Professional Profile (Criminal Profile held at Professional), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
@@ -30,6 +42,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 | **Spotify Radio** | On/off, song keys and volume for the separate Spotify Radio mod. |
 | **Vehicles & Weapons** | Every vehicle by category, repair, indestructible, engine power, No Trackers, car alarm removal; every weapon, loadouts, infinite ammo, explosive rounds. |
 | **Bodyguards** | Recruit nearby people as a squad that follows and fights for you. |
+| **The menu itself** | Six color themes and your own theme files (colors, sizes, pictures, frame and glow), movable and resizable, search in the big lists, every hotkey changeable, and a clean recording mode that hides everything Riptide draws. |
 
 ## Screenshots
 
@@ -38,10 +51,12 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 | ![Move & Edit hover](docs/screenshots/move-edit-hover.png) | ![Carrying a bike](docs/screenshots/move-edit-carry.png) |
 | **Placing a saved object** | **Placing rocks, with ESP and hitboxes on** |
 | ![Saved object in Builder](docs/screenshots/builder-saved-object.png) | ![Builder Mode](docs/screenshots/builder-mode.png) |
-| **Player menu** | **Vehicle preview: moved, turned and flipped** |
-| ![Player menu](docs/screenshots/player-menu.png) | ![Vehicle preview](docs/screenshots/vehicle-preview.png) |
+| **Super Strength: one kick, frame by frame** | **The Superhuman page** |
+| ![A kick sends a car flying](docs/screenshots/superhuman-kick.jpg) | ![Superhuman menu](docs/screenshots/superhuman-menu.jpg) |
+| **Color themes: Riptide, Neon Vice, Christmas, Midnight Gold** | **Vehicle preview before you spawn** |
+| ![Four color themes](docs/screenshots/menu-themes.jpg) | ![Vehicle preview](docs/screenshots/vehicle-preview.jpg) |
 | **Object Spawner live preview** | **Fun: meteors, black hole, tornado, orbital strike** |
-| ![Object preview](docs/screenshots/object-preview.png) | ![Fun effects](docs/screenshots/fun-effects.png) |
+| ![Object preview](docs/screenshots/object-preview.jpg) | ![Fun effects](docs/screenshots/fun-effects.png) |
 
 ## Install
 
@@ -102,6 +117,8 @@ other mod uses it).
 - Riptide is made for Xbox Series build 1.0.2.1.
 - `ViceHook.log` (next to `ViceHook.dll` or in `mods`) shows what happened. Include it when you ask for help.
 
+- Vehicle previews can take a few seconds to appear the first time you pick a model: the game is loading it.
+
 ## Keys
 
 | Action | Key |
@@ -144,7 +161,7 @@ All of them can be changed in Spawn & Build > Builder Mode. (The keyboard and mo
 
 ## Building from source
 
-`build.bat` builds `build\Riptide.asi` with the Visual Studio C++ tools. `release.bat` builds and makes both
+`build.bat` builds `build\Riptide.asi` with the Visual Studio C++ tools. `release.bat` builds and makes the three
 release zips in `dist\` (put the `ViceHook.dll` to ship at `build\ViceHook.dll`). `tests\sim\run_rsim.cmd` runs the
 menu in a simulator with fake natives. More in [docs/DEVELOPING.md](docs/DEVELOPING.md), and every version's changes
 in [CHANGELOG.md](CHANGELOG.md).

@@ -43,4 +43,7 @@ Riptide 1.5.0 (all checked in game): **Hulk Mode** (Player > Hulk Mode: become K
 throw people and cars, stomp, super stomp, Hulk super jump, every power with its own setting and rebindable keys),
 the **Camera** page (third and first person field of view), and Super Jump landing standing from any height.
 
+Riptide 1.7.0 (checked in game under VODKA): the new menu look, Super Strength following up every swing, and the
+vehicle list without the police and taxi entries that only spawned the plain car.
+
 Riptide 1.5.1: the fisheye was taken off the Camera page; it keeps the two field of view settings.
