@@ -22,7 +22,6 @@ void buildMenus() {
     const int trackersM = notracker::buildMenu();
     const int weaponsM = weapons::buildMenu();
     const int pedM = peds::buildMenu();
-    const int animalsM = animals::buildMenu();
     const int wardrobeM = wardrobe::buildMenu();
     const int animsM = anims::buildMenu();
     const int npcM = npc::buildMenu();
@@ -34,6 +33,7 @@ void buildMenus() {
     const int visualsM = visuals::buildMenu();
     const int hitboxM = hitbox::buildMenu();
     const int funM = fun::buildMenu();
+    const int sandboxM = sandbox::buildMenu();
     const int objectsM = objects::buildMenu();
     const int timeM = world::buildTime();
     const int mission = world::buildMission();
@@ -67,7 +67,6 @@ void buildMenus() {
         .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
         .link("Bodyguards", guardsM, "Armed guards that follow you, ride with you and fight anyone who comes for you.")
         .link("NPC Inspector", npcM, "Director mode: scan, select, marker, and command nearby peds.");
-    ui::get(pedM).link("Animal Controls", animalsM, "Attack, jump, call and fly as an animal model.");
     ui::get(travelGroup)
         .link("Locations", locs, "1,400+ named places: search, nearest, by region or category, interiors.")
         .link("Waypoint, Coordinates & Saved Spots", marks, "Teleport to the waypoint, to where you look, to X Y Z, or to your saved spots.")
@@ -76,6 +75,8 @@ void buildMenus() {
         .link("World", worldM, "Freeze traffic and peds, riot mode, clear area, density.")
         .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, weather.")
         .link("Fun", funM, "Meteor showers, meteor strikes, car and ped rain, black holes, tornadoes and shockwaves.")
+        .link("Sandbox", sandboxM, "Vehicle Gun, Telekinesis, Force Field, Gravity Inverter, Freeze / Gravity / Ragdoll / Money "
+              "guns, Zombie Mode, Ejector Seat, Dash and more (from Kerosene 0.12).")
         .link("Mission", mission, "Force a mission fail.");
     ui::get(visGroup)
         .link("ESP & HUD", visualsM, "ESP boxes, waypoint marker, crosshair, radar, info panel, hide from capture.")
@@ -125,6 +126,7 @@ void uiMain() {
                 freecam::recoverAfterReload();
                 noclip::recoverAfterReload();
                 fun::recoverAfterReload();
+                sandbox::recoverAfterReload();
                 recovered = true;
             }
             ui::tick(now, dt);  // input first: features below read this frame's keys
@@ -149,6 +151,7 @@ void uiMain() {
             animals::tick(now);
             hitbox::tick(now);
             fun::tick(now);
+            sandbox::tick(now);
             objects::tick(now);
             game::transformTick(now);
             npc::tick(now);

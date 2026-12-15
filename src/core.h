@@ -96,7 +96,7 @@ struct Ini {
 //  jobs: slow work runs on a second script fiber, so the menu keeps drawing while a spawn waits
 // ============================================================================================
 namespace jobs {
-void post(const char* label, std::function<void()> fn);
+bool post(const char* label, std::function<void()> fn);  // false: the queue is full (the user was told)
 bool busy();
 const char* current();
 void workerMain();  // script entry of the worker fiber
@@ -126,6 +126,11 @@ int accepted(Kind k);
 bool validationDone();
 const Model* find(Kind k, uint64_t key);
 std::string prettyName(const std::string& name);  // "sandking_4dr" -> "Sandking 4dr"
+// peds.txt categories (Kerosene 0.12): animals are "Animals/<class>/<habitat>"; police-like units count as police
+inline bool isAnimalCategory(const std::string& c) { return c == "Animals" || c.rfind("Animals/", 0) == 0; }
+inline bool isCopCategory(const std::string& c) {
+    return c == "Police & Law" || c == "SWAT & Tactical" || c == "Military & Coast Guard" || c == "Security & Guards";
+}
 }  // namespace models
 
 // ============================================================================================
@@ -255,7 +260,7 @@ extern Settings settings;
 // Hotkeys, set in Menu Settings > Hotkeys or settings.ini (menu_key, clean_key, ghost_key, noclip_key, first_person_key: a key
 // name such as F6, or auto). Automatic: F7 / F8 / F9 / F11 / F5, but F4 / F12 / F6 / F11 / F5 / F10 under darner, which uses F1-F3,
 // F7, F8 and F9 itself, and F7 / F8 / F6 / F11 / F5 under larp, which uses F9 and F10.
-enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Count };
+enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Telekinesis, Count };
 int hotkey(Hotkey h);                       // the key in effect
 int autoHotkey(Hotkey h);                   // the automatic key on this emulator
 const char* hotkeyLabel(Hotkey h);          // "Open / Close Menu"

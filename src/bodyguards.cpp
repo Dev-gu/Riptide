@@ -188,7 +188,7 @@ bool isGuard(const Handle& e) {
 bool isCop(const Handle& p) {
     const models::Model* md = models::find(models::PEDS, ent::model(p));
     if (!md) return false;
-    if (md->category == "Police & Law") return true;
+    if (models::isCopCategory(md->category)) return true;
     for (const char* k : {"police", "tactical", "sheriff", "swat", "trooper", "marshal"})
         if (md->name.find(k) != std::string::npos) return true;
     return false;
@@ -631,7 +631,7 @@ void scanFoes(double now) {
         for (const Foe& f : g_foes) {
             if (!ent::exists(f.ped)) continue;
             const models::Model* md = models::find(models::PEDS, ent::model(f.ped));
-            if (md && md->category == "Police & Law") { cops = pd::side(f.ped); break; }
+            if (md && models::isCopCategory(md->category)) { cops = pd::side(f.ped); break; }
         }
         const uint32_t mine = pd::side(m);
         if (cops && cops != mine && (!copWar || warMine != mine || warCops != cops)) {

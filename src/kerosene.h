@@ -185,6 +185,7 @@ bool outfitVariant(uint64_t key, int dir, uint64_t* out, std::string* outName);
 std::string nameOf(uint64_t key);  // model name if it's in the lists, else "0x..."
 }  // namespace peds
 // Animal controls from Kerosene 0.12: attack, jump, calls and bird flight when using an animal model.
+namespace sandbox { int buildMenu(); void tick(double now); void reset(); void recoverAfterReload(); }  // Kerosene 0.12's Sandbox (MIT)
 namespace animals {
 bool controlling();
 void becameAnimal(const Ped& me);  // worker fiber, immediately after a successful model change

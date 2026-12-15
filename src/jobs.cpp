@@ -17,12 +17,13 @@ std::vector<Job> g_queue;
 std::string g_current;
 }  // namespace
 
-void post(const char* label, std::function<void()> fn) {
+bool post(const char* label, std::function<void()> fn) {
     if (g_queue.size() >= 32) {
         util::notify("Busy: %s is still running", g_current.empty() ? "a job" : g_current.c_str());
-        return;
+        return false;
     }
     g_queue.push_back({label ? label : "job", std::move(fn)});
+    return true;
 }
 
 bool busy() { return !g_current.empty() || !g_queue.empty(); }

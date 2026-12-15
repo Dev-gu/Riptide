@@ -249,11 +249,17 @@ std::pair<int, std::string> pedInfo(uint64_t key, const Handle& sample) {
     std::string name;
     if (const models::Model* m = models::find(models::PEDS, key)) {
         const std::string& c = m->category;
-        if (c == "Police & Law") cat = POLICE;
-        else if (c == "Gangs") cat = GANG;
-        else if (c == "Ambient Female" || c == "Ambient Male" || c == "Service & Workers") cat = CIVIL;
-        else if (c == "Animals") cat = ANIMAL;
-        else if (c == "Story Characters" || c == "Player & Protagonists") cat = STORY;
+        // peds.txt's categories (Kerosene 0.12's 27; police-like units count as police, as Kerosene's ESP does)
+        static const std::map<std::string, int> kCats = {
+            {"Police & Law", POLICE}, {"SWAT & Tactical", POLICE}, {"Military & Coast Guard", POLICE}, {"Security & Guards", POLICE},
+            {"Gangs", GANG},
+            {"Ambient Female", CIVIL}, {"Ambient Male", CIVIL}, {"Service & Workers", CIVIL}, {"Beach & Water", CIVIL},
+            {"Sports & Fitness", CIVIL}, {"Nightlife & Entertainment", CIVIL}, {"Shops & Retail", CIVIL}, {"Food & Drink", CIVIL},
+            {"Tattoo & Salons", CIVIL}, {"Trades & Labor", CIVIL}, {"Drivers & Transport", CIVIL}, {"Fire & Medical", CIVIL},
+            {"Story Characters", STORY}, {"Player & Protagonists", STORY}, {"Celebrities & Cameos", STORY}};
+        auto ci = kCats.find(c);
+        if (ci != kCats.end()) cat = ci->second;
+        else if (models::isAnimalCategory(c)) cat = ANIMAL;
         name = models::prettyName(m->name);
     }
     if (cat != ANIMAL && !engine::ped::isHuman(sample)) cat = ANIMAL;
@@ -270,7 +276,7 @@ std::pair<int, std::string> vehInfo(uint64_t key) {
         if (c == "Motorcycles & Bicycles") cat = BIKES;
         else if (c == "Helicopters" || c == "Planes") cat = AIR;
         else if (c == "Boats") cat = BOATS;
-        else if (c == "Emergency & Military") cat = EMERGENCY;
+        else if (c == "Emergency & Military" || c == "Police & Service") cat = EMERGENCY;
         else if (c == "Trailers & Trains") cat = TRAILERS;
         name = models::prettyName(m->name);
     }

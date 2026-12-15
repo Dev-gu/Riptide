@@ -1765,7 +1765,19 @@ void tick(const State& s, uint64_t now) {
     tickRun(s, p);
     tickHeavy(p, now);
     if (slow && s.on[mods::kFastRun] && g_opt.infiniteStamina) PED::_RESTORE_PED_STAMINA(p, 100.f);
-    tickStrength(s, p, now);
+    // 1.6.0: not while you play an animal (a dog's bite threw people 19 m at Hulk strength); Animal Controls has
+    // its own bite. Checked twice a second.
+    static bool animal = false, toldAnimal = false;
+    if (slow) animal = !PED::IS_PED_HUMAN(p);
+    if (animal) {
+        if (!toldAnimal) toldAnimal = true, logf("strength: you're an animal: Super Strength stands down (Animal Controls bite)");
+        State off = s;
+        off.on[mods::kStrength] = false;
+        tickStrength(off, p, now);
+    } else {
+        toldAnimal = false;
+        tickStrength(s, p, now);
+    }
     if (s.on[mods::kStrength] && g_opt.fistsOnly) noSnatching(p, now);
 }
 

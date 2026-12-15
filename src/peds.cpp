@@ -14,6 +14,8 @@
 // Clothing, hair and cosmetics for Jason and Lucia are the Wardrobe (wardrobe.cpp). Numbered outfit
 // variants of any other ped (a_m_..._00 -> _01) are outfitVariant(), used by the NPC Inspector.
 #include "kerosene.h"
+
+#include <algorithm>
 #include "persist.h"
 #include "place.h"
 
@@ -21,6 +23,12 @@ namespace peds {
 namespace {
 int g_catMenu = -1, g_searchMenu = -1, g_charMenu = -1, g_spawnMenu = -1;
 int g_cat = 0;
+// The Animals page (peds.txt's "Animals/<class>/<habitat>", Kerosene 0.12): a list picked there is shown by the category
+// page with g_cat = -2.
+std::vector<int> g_customItems;
+std::string g_customTitle;
+int g_animalMenu = -1;
+int g_animalControls = -1;
 bool g_showRejected = false, g_spawnHere = false, g_despawnPrev = false;
 std::vector<Ped> g_spawned;
 Ped g_last;
@@ -303,6 +311,8 @@ int buildMenu() {
     g_catMenu = ui::create("Category", "ped_category");
     g_searchMenu = ui::create("Search Peds", "ped_search");
     g_charMenu = ui::create("Story Characters", "story_characters");
+    g_animalMenu = ui::create("Animals", "ped_animals");
+    g_animalControls = animals::buildMenu();
 
     ui::get(id)
         .link("Ped Spawner", g_spawnMenu, "Spawn any ped in front of you: every category in the list, from story characters to animals.")
@@ -322,10 +332,24 @@ int buildMenu() {
          });
         auto& cats = models::categories(models::PEDS);
         auto& all = models::list(models::PEDS);
+        bool animalsListed = false;
         for (size_t c = 0; c < cats.size(); ++c) {
             int n = 0;
             for (int i : cats[c].items) n += shown(all[size_t(i)]) ? 1 : 0;
             if (n == 0) continue;
+            if (models::isAnimalCategory(cats[c].name)) {  // one Animals row: by class on its own page
+                if (animalsListed) continue;
+                animalsListed = true;
+                int na = 0;
+                for (const auto& cc : cats)
+                    if (models::isAnimalCategory(cc.name))
+                        for (int i : cc.items) na += shown(all[size_t(i)]) ? 1 : 0;
+                m.link("Animals", g_animalMenu, util::fmt(spawn ? "%d animals by kind: mammals, birds, reptiles, fish and more." :
+                                                                  "%d animals by kind. Animal Controls let you attack, jump and call as one.", na),
+                       [spawn] { g_spawnHere = spawn; })
+                    .val([na] { return util::fmt("%d", na); });
+                continue;
+            }
             int ci = int(c);
             m.link(cats[c].name, g_catMenu, util::fmt(spawn ? "%d peds. Select one to spawn it in front of you." : "%d models.", n), [ci, spawn] {
                  g_cat = ci;
@@ -413,7 +437,47 @@ int buildMenu() {
     ui::get(changer).rebuild = [fillCategories](ui::Menu& m) {
         fillCategories(m, false);
     };
+    ui::get(g_animalMenu).rebuild = [](ui::Menu& m) {
+        auto& cats = models::categories(models::PEDS);
+        auto& all = models::list(models::PEDS);
+        // class (the part after "Animals/") -> every model of it, whatever the habitat
+        std::vector<std::pair<std::string, std::vector<int>>> classes;
+        std::vector<int> every;
+        for (const auto& c : cats) {
+            if (!models::isAnimalCategory(c.name)) continue;
+            std::string cls = c.name.size() > 8 ? c.name.substr(8) : std::string("Other");
+            const size_t slash = cls.find('/');
+            if (slash != std::string::npos) cls = cls.substr(0, slash);
+            auto it = std::find_if(classes.begin(), classes.end(), [&](const auto& p) { return p.first == cls; });
+            if (it == classes.end()) classes.push_back({cls, {}}), it = classes.end() - 1;
+            for (int i : c.items) it->second.push_back(i), every.push_back(i);
+        }
+        auto row = [&m, &all](const std::string& title, std::vector<int> items, const char* help) {
+            std::sort(items.begin(), items.end(), [&all](int a, int b) { return models::prettyName(all[size_t(a)].name) < models::prettyName(all[size_t(b)].name); });
+            int n = 0;
+            for (int i : items) n += shown(all[size_t(i)]) ? 1 : 0;
+            if (!n) return;
+            m.link(title, g_catMenu, util::fmt(help, n), [title, items] {
+                 g_cat = -2;
+                 g_customTitle = title;
+                 g_customItems = items;
+                 ui::get(g_catMenu).filter.clear();
+             })
+                .val([n] { return util::fmt("%d", n); });
+        };
+        if (g_animalControls >= 0)
+            m.link("Animal Controls", g_animalControls, "Playing as an animal: attack, jump, call and fly, on the keys and pad.");
+        row("All Animals", every, "%d animals, A to Z.");
+        for (const auto& c : classes) row(c.first, c.second, "%d animals of this kind.");
+    };
     ui::get(g_catMenu).rebuild = [](ui::Menu& m) {
+        if (g_cat == -2) {
+            m.title = g_customTitle;
+            m.action("Search in " + m.title, "Filter this list by name.", [] { search(ui::currentMenu()); });
+            if (!m.filter.empty()) m.action("Clear Search", "Show the whole list.", [] { ui::get(ui::currentMenu()).filter.clear(); ui::refresh(); });
+            addModelItems(m, g_customItems, m.filter);
+            return;
+        }
         auto& cats = models::categories(models::PEDS);
         if (g_cat < 0 || g_cat >= int(cats.size())) return;
         m.title = cats[size_t(g_cat)].name;

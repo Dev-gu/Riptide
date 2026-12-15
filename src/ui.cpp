@@ -428,21 +428,21 @@ const KeyName kKeyNames[] = {
     {VK_END, "End"}, {VK_PRIOR, "Page Up"}, {VK_NEXT, "Page Down"}, {VK_DELETE, "Delete"}, {VK_MULTIPLY, "Num *"},
     {VK_DIVIDE, "Num /"}, {VK_SUBTRACT, "Num -"}, {VK_ADD, "Num +"}, {VK_SCROLL, "Scroll Lock"}, {VK_PAUSE, "Pause"},
 };
-const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "No Clip", "First Person", "Free Cam", "Teleport to Waypoint", "Teleport to Where You Look", "Builder Mode"};
-const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "freecam_key", "waypoint_key", "look_teleport_key", "builder_key"};
+const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "No Clip", "First Person", "Free Cam", "Teleport to Waypoint", "Teleport to Where You Look", "Builder Mode", "Telekinesis: Grab / Throw"};
+const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "freecam_key", "waypoint_key", "look_teleport_key", "builder_key", "telekinesis_key"};
 // Riptide under darner: F4 opens the menu (where ChronoSense / Kerosene had it on the owner's PC) and F10 is the free
 // cam (as the Free Cam mod had it; Shift+F10 no clip, Ctrl+F10 moves you to the camera), so clean recording moves to F12.
-const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR};
-const int kAutoDarner[] = {VK_F4, VK_F12, VK_F6, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR};  // darner: F1-F3, F7-F9
+const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};
+const int kAutoDarner[] = {VK_F4, VK_F12, VK_F6, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};  // darner: F1-F3, F7-F9
 static_assert(sizeof(kHotkeyLabels) / sizeof(kHotkeyLabels[0]) == size_t(Hotkey::Count), "a label per hotkey");
 // larp (LarpCity) uses F5 (force on-foot), F6 (mouse), F7 (first person), F8 (car camera auto-center), F9 (performance
 // panel) and F10 (settings), so Riptide stays on F1-F4, F11, F12 and the keys above the arrows there.
-const int kAutoLarp[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12, VK_F1, VK_END, VK_HOME, VK_PRIOR};
+const int kAutoLarp[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12, VK_F1, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};
 // VODKA (skuza's fork of larp) keeps F5 (force on-foot), F6 (cursor lock), F7 (first person), F8 (car camera
 // auto-center), F9 (performance HUD), F10 (its settings), [ and ] (aim sensitivity) and the letters in its
 // bindings.ini (H headlights, G quick throw, X shoulder, N horn, Q E C V F R Tab, I J K L look). Read in vodka.exe's
 // stock bindings and Kerosene 0.12's notes, 2026-12-14.
-const int kAutoVodka[] = {VK_F4, VK_F1, VK_F2, VK_F11, VK_F12, VK_F3, VK_END, VK_HOME, VK_PRIOR};
+const int kAutoVodka[] = {VK_F4, VK_F1, VK_F2, VK_F11, VK_F12, VK_F3, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};
 
 std::function<void(int)> g_captureDone;
 bool g_capturing = false;

@@ -374,9 +374,9 @@ uint32_t pedColour(const Entity& p) {
     if (p == game::me()) return kColSelf;
     const models::Model* m = models::find(models::PEDS, game::modelOf(p));
     if (!m) return kColPed;
-    if (m->category == "Police & Law") return kColCop;
+    if (models::isCopCategory(m->category)) return kColCop;
     if (m->category == "Gangs") return kColGang;
-    if (m->category == "Animals") return kColAnimal;
+    if (models::isAnimalCategory(m->category)) return kColAnimal;
     return kColPed;
 }
 

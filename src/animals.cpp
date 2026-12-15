@@ -47,6 +47,12 @@ double g_attackUntil = 0, g_attackFrom = 0, g_pounceUntil = 0;
 bool g_hit = false;
 int g_pounceFrames = 0;
 float g_pounceSpeed = 0.f;
+// Riptide: the leap is flown by position (under Vodka the game cancels a velocity set on a ped standing on the ground:
+// the velocity pounce moved the dog half a metre and every bite missed, 2026-12-14). From g_pFrom to g_pTo over g_pDur s
+// on a low arc.
+Vector3 g_pFrom{}, g_pTo{};
+double g_pT0 = 0;
+float g_pDur = 0.f;
 Vector3 g_biteAt{};
 // call: the bark / warn task, cleared at g_callUntil
 double g_callUntil = 0;
@@ -276,8 +282,16 @@ void attack() {
     ENTITY::SET_ENTITY_HEADING(me, headingTo(at, to));
     g_pounceSpeed = std::max(3.f, std::min(13.f, (d - reachOf() * 0.6f) / 0.6f));
     g_pounceFrames = 3;
+    {
+        const float land = std::max(0.f, d - reachOf() * 0.7f);  // just short of the ped: the bite closes the rest
+        const float k = d > 0.01f ? land / d : 0.f;
+        g_pFrom = at;
+        g_pTo = game::vec(at.x + (to.x - at.x) * k, at.y + (to.y - at.y) * k, at.z + (to.z - at.z) * k);
+        g_pDur = std::clamp(land / 9.f, 0.25f, 0.6f);
+        g_pT0 = now;
+    }
     g_attackFrom = now;
-    g_pounceUntil = now + 0.85;
+    g_pounceUntil = now + g_pDur + 0.25;
 }
 
 void jump() {
@@ -407,12 +421,17 @@ void tick(double now) {
             g_pounceUntil = 0;
             g_pounceFrames = 0;
         } else if (g_pounceFrames > 0) {
-            const bool first = g_pounceFrames == 3;
-            --g_pounceFrames;
-            const float h = headingTo(at, game::coords(g_target));
-            const Vector3 v = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, me, FALSE);  // GET_ENTITY_SPEED_VECTOR
-            ENTITY::SET_ENTITY_HEADING(me, h);
-            ENTITY::SET_ENTITY_VELOCITY(me, game::vec(-std::sin(h) * g_pounceSpeed, std::cos(h) * g_pounceSpeed, first || v.z < 0.5f ? 3.f : v.z));
+            const float t = float(now - g_pT0) / std::max(0.05f, g_pDur);
+            const float u = std::min(1.f, t);
+            const float arc = 4.f * u * (1.f - u) * std::min(0.9f, 0.25f + 0.12f * g_pounceSpeed);  // up to 0.9 m high
+            const Vector3 p = game::vec(g_pFrom.x + (g_pTo.x - g_pFrom.x) * u, g_pFrom.y + (g_pTo.y - g_pFrom.y) * u,
+                                        g_pFrom.z + (g_pTo.z - g_pFrom.z) * u + arc);
+            ENTITY::SET_ENTITY_HEADING(me, headingTo(at, game::coords(g_target)));
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, p, FALSE, FALSE, FALSE, 0.f);
+            if (t >= 1.f) {
+                g_pounceFrames = 0;
+                ENTITY::SET_ENTITY_VELOCITY(me, game::vec(0, 0, 0));
+            }
         } else {
             const float d = flatDist(at, game::coords(g_target));
             if (d <= reachOf() || (now >= g_pounceUntil && d <= reachOf() + 0.8f)) {

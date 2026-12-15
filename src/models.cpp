@@ -8,6 +8,9 @@
 // is still loading can't reject everything.
 #include "kerosene.h"
 
+#include <cctype>
+#include <unordered_map>
+
 #include "models_default.inc"
 
 namespace models {
@@ -19,6 +22,9 @@ int g_checked[2] = {0, 0}, g_accepted[2] = {0, 0};
 bool g_calibrated[2] = {false, false};
 constexpr uint64_t kKnownVehicle = 0x4A107770FE63D53Aull;  // "buffalo", from the game's model table
 constexpr uint64_t kKnownPed = 0x6B13B6B43F959856ull;      // "player_story000_00", the protagonist
+
+// A list line's fourth column "name=Polar Bear (Male)" (Kerosene 0.12's peds.txt): what the menu shows for that model.
+std::unordered_map<std::string, std::string> g_labels;
 
 int categoryIndex(Kind k, const std::string& name) {
     auto& cats = g_cats[k];
@@ -43,6 +49,10 @@ void addLine(Kind k, const std::string& raw) {
     if (m.name.empty()) return;
     if (parts.size() >= 3 && parts[2].size() > 2) m.key = strtoull(util::trim(parts[2]).c_str(), nullptr, 16);
     if (!m.key) m.key = util::modelKey(m.name);
+    for (size_t i = 3; i < parts.size(); ++i) {
+        const std::string p = util::trim(parts[i]);
+        if (p.rfind("name=", 0) == 0 && p.size() > 5) g_labels[m.name] = p.substr(5);
+    }
     // A model may be listed under several categories (polmav: Helicopters and Emergency).
     for (const Model& o : g_list[k])
         if (o.key == m.key && o.category == m.category) return;
@@ -120,6 +130,21 @@ void validateSome(int budget) {
 }
 
 std::string prettyName(const std::string& name) {
+    const auto lab = g_labels.find(name);
+    if (lab != g_labels.end()) return lab->second;
+    // Animals (cra_ crb_ crc_ crf_ cri_ crm_ crr_ + species + _m_00 / _f_00): "crb_chicken_leghorn_f_00" -> "Chicken
+    // Leghorn (Female)", "crm_dog_husky_m_01" -> "Dog Husky (Male 2)".
+    if (name.size() > 10 && name[0] == 'c' && name[1] == 'r' && name[3] == '_' && name[2] >= 'a' && name[2] <= 'z') {
+        const size_t n = name.size();
+        if (name[n - 5] == '_' && (name[n - 4] == 'm' || name[n - 4] == 'f') && name[n - 3] == '_' && isdigit((unsigned char)name[n - 2]) &&
+            isdigit((unsigned char)name[n - 1])) {
+            std::string species = prettyName(name.substr(4, n - 9));
+            const int idx = (name[n - 2] - '0') * 10 + (name[n - 1] - '0');
+            species += name[n - 4] == 'm' ? " (Male" : " (Female";
+            if (idx > 0) species += " " + std::to_string(idx + 1);
+            return species + ")";
+        }
+    }
     std::string out;
     bool cap = true;
     for (char c : name) {
