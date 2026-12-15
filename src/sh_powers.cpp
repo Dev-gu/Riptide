@@ -531,13 +531,23 @@ bool closePressed() {
     util::Pad pad{};
     return util::padState(&pad) && (pad.buttons & 0x4000 /* XINPUT_GAMEPAD_X */);
 }
+uint64_t g_fightAt = 0;       // the last time the game had you in a fist fight
 bool recentMove(uint64_t now) {
-    const uint64_t w = 1500;
+    // 1.6.3: longer in a fist fight, where he runs up to them first (a lunge from 4 m hits 1.6 s after the press).
+    const uint64_t w = g_fightAt && now - g_fightAt < 300 ? 2500 : 1500;
     if (g_attackAt && now - g_attackAt < w) return true;
     // 1.6.2: X counts outside a fist fight too: punching a car with it sets none of the game's melee flags, so every
     // such punch was refused (Dev-gu's log, 2026-12-15). A press that makes you jump still doesn't count.
     return g_closeAt && now - g_closeAt < w;
 }
+// 1.6.3: every attack press is followed up. The game records no damage for some punches that clearly land (Dev-gu,
+// 2026-12-15: "I hit things, and sometimes it didn't go off"), so a press that threw nothing within kPressWait, with
+// someone or a vehicle right in front of you, is the hit itself. A press that made you jump, shoot or get in isn't.
+constexpr uint64_t kPressWait = 600;
+uint64_t g_pressAt = 0;       // the press being followed (0: none)
+bool g_pressDown = false;     // the button was down last frame
+bool g_pressMelee = false;    // the game had you in a melee move since the press
+uint64_t g_punchFlungAt = 0;  // the last time a punch of yours threw something
 uint64_t g_guardUntil = 0;  // you're damage-proof and can't ragdoll until then (your own hits)
 uint64_t g_extGuardUntil = 0;  // the same, asked for by another feature (Fun's strikes: Keep Me Safe)
 // A dented car's health is lifted out of reach for a few seconds so the blast can crumple it without wrecking
@@ -909,6 +919,7 @@ bool gunInHand(const Ped& me) {
 
 void startFling(const Ped& me, const Entity& e, bool car, const char* why, int lv, uint64_t now, bool obj = false) {
     const bool punch = std::strncmp(why, "punch", 5) == 0;
+    g_punchFlungAt = now;
     // The punch that blows the car up still dents and throws it (below); it goes up as this returns.
     struct BlowAfter {
         const Ped& me;
@@ -1077,6 +1088,46 @@ float carGap(const Ped& me, const Entity& car, const Known& k, bool* facing) {
     return std::sqrt(ox * ox + oy * oy);
 }
 
+// The press being followed (g_pressAt): once kPressWait is over and it threw nothing, what it should have hit.
+Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, bool shot, bool vehicleUse) {
+    const bool down = attackPressed() || closePressed();
+    if (down && !g_pressDown && !g_pressAt) g_pressAt = now, g_pressMelee = false;
+    g_pressDown = down;
+    if (!g_pressAt) return Entity{};
+    g_pressMelee = g_pressMelee || melee;
+    const char* drop = PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me) ? "jump"
+                     : shot || WEAPON::IS_PED_ARMED(me, 6)                     ? "gun"
+                     : vehicleUse                                             ? "vehicle"
+                     : PED::IS_PED_RAGDOLL(me)                                ? "down"
+                     : g_punchFlungAt >= g_pressAt                            ? "thrown"
+                                                                              : nullptr;
+    if (!drop && now - g_pressAt < kPressWait) return Entity{};
+    g_pressAt = 0;
+    if (drop) return Entity{};
+    Entity best;
+    float bestD = 1.6f;
+    for (const Entity& e : g_nearPeds) {
+        if (!ENTITY::DOES_ENTITY_EXIST(e) || ENTITY::IS_ENTITY_DEAD(e) || riptideIsBodyguard(e.a, e.b)) continue;
+        if (PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) || e == PLAYER::VI_GET_SECONDARY_PLAYER_PED()) continue;
+        const float d = std::sqrt(dist2(ENTITY::GET_ENTITY_COORDS(e, FALSE), at));
+        if (d < bestD && inFront(me, at, e, 1.6f)) best = e, bestD = d;
+    }
+    float gapBest = 99.f;
+    if (!best.valid())
+        for (const Entity& e : g_nearCars) {
+            if (!ENTITY::DOES_ENTITY_EXIST(e) || ENTITY::IS_ENTITY_DEAD(e)) continue;
+            bool isNew = false, facing = false;
+            Known& k = known(e, now, &isNew);
+            carBox(e, k);
+            const float gap = carGap(me, e, k, &facing);
+            if (facing && gap < gapBest) gapBest = gap, best = gap <= 0.9f ? e : Entity{};
+        }
+    logf("strength: a press threw nothing: melee %d, fight %d, %.1f m/s, person %.1f m, vehicle %.1f m: %s", g_pressMelee ? 1 : 0,
+         PED::IS_PED_IN_MELEE_COMBAT(me) ? 1 : 0, ENTITY::GET_ENTITY_SPEED(me), bestD < 1.6f ? bestD : -1.f, gapBest < 99.f ? gapBest : -1.f,
+         best.valid() ? "counted as a hit" : "nothing in front");
+    return best;
+}
+
 // ---- everything else in reach: wrecks, props, whatever the nearby lists leave out ------------------------
 // 1.3.3's play: a kicked wreck didn't move (wrecks aren't handled by the car code, props weren't handled at all).
 // Three short rays from you (chest, waist, shin height, 1.4 m ahead) find what's right in front of you; then what
@@ -1210,6 +1261,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         if (meleeStart) guardMe(me, now), g_swingAt = now;  // whatever you're swinging at can't knock you down
         // In a fist fight counts too: the game's melee task flag misses some moves (2026-12-07 log: punches in a
         // crowd fight all read "no punch or kick of yours").
+        if (PED::IS_PED_IN_MELEE_COMBAT(me)) g_fightAt = now;
         if (melee || PED::IS_PED_IN_MELEE_COMBAT(me)) g_meleeSeenAt = now, g_meleeEver = true;
         // 1.6.2: the game's melee task stays on for a while after a fight, so "in melee" alone flung cars and
         // things you walked up to after a fight. Now only a move that just started (or a hit that just landed)
@@ -1219,7 +1271,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         // the game runs melee moves by itself there, pushing through the crowd). A punch that does damage doesn't.
         if (attackPressed()) g_attackAt = now;
         if (PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me)) g_closeAt = 0;
-        else if (closePressed() && ENTITY::GET_ENTITY_SPEED(me) < 4.f) g_closeAt = now;
+        else if (closePressed()) g_closeAt = now;  // 1.6.3: running too (a punch on the run was refused)
         const bool pressed = g_attackAt && now - g_attackAt < kAttackWindow;
         const bool swing = melee && now - g_swingAt < kSwing && pressed;
         const Entity entering = PED::GET_VEHICLE_PED_IS_ENTERING(me, FALSE);
@@ -1227,6 +1279,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
             (entering.valid() && ENTITY::DOES_ENTITY_EXIST(entering)))
             g_vehicleUseAt = now;
         const bool nearVehicleUse = g_vehicleUseAt && now - g_vehicleUseAt < kVehicleCalm;
+        const Entity missed = followPress(me, at, now, melee, shotRecently, nearVehicleUse);
         for (const Entity& e : g_nearPeds) {
             if (!ENTITY::DOES_ENTITY_EXIST(e)) continue;
             bool isNew = false;
@@ -1254,6 +1307,11 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 noDisarm(e);
             bool hit = false;
             const char* why = "punch";
+            if (missed.valid() && e == missed) {
+                startFling(me, e, false, "punch (no damage recorded)", lv, now), g_swingAt = now;
+                k.contactAt = 0;
+                continue;
+            }
             if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(e) && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(e, me, TRUE, FALSE)) {
                 hit = !isNew && !shotRecently;  // not from before it came near, not a gunshot
                 // No melee move of yours in the last 1.5 s (a greeting, a bump): not a punch, nobody is thrown.
@@ -1327,6 +1385,11 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
             if (carSpeed < 0.15f) {  // standing: where a push would start from
                 k.restAt = now;
                 k.restPos = pc;
+            }
+            if (missed.valid() && e == missed) {
+                startFling(me, e, true, "punch (no damage recorded)", lv, now), g_swingAt = now, k.swingUsed = now;
+                k.contactAt = 0;
+                continue;
             }
             if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(e, me, TRUE, FALSE)) {
                 // In reach: its centre close (a car), or the side of its body box (a trailer, a truck, a bus).
