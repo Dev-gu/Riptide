@@ -246,14 +246,12 @@ void labQuickLand(int mode, float height) {
 namespace {
 int g_labLaunch = -1;
 QuickLand g_ql;
-Launch g_climb;  // the jump's climb (startLaunch)
 float g_jumpTop = 0.f;  // the highest it got
 float g_jumpFrom = 0.f;  // where it left from
 struct JumpLog { int eased = 0, notFree = 0, ragdoll = 0, falling = 0; float fastest = 0.f, touch = 0.f; } g_jl;
 void tickJump(const State& s, const Ped& p, uint64_t now) {
     if (!s.on[mods::kJump] || g_jumpHeld) {
         g_airGuard = g_wasJumping = false;
-        g_climb.on = false;
         return;
     }
     const bool jumping = PED::IS_PED_JUMPING(p) != FALSE;
@@ -263,7 +261,7 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         const Vector3 f = ENTITY::GET_ENTITY_FORWARD_VECTOR(p);
         const float jp = float(std::clamp(g_opt.jumpPct, 10, 1000)) / 100.f;  // Advanced: Super Jump Power
         if (g_opt.jumpLandOnFeet) PED::SET_PED_CAN_RAGDOLL(p, FALSE);  // before the launch: the kick itself can tumble you
-        startLaunch(g_climb, p, vec(f.x * j[0] * jp, f.y * j[0] * jp, j[1] * jp));
+        ENTITY::SET_ENTITY_VELOCITY(p, vec(f.x * j[0] * jp, f.y * j[0] * jp, j[1] * jp));
         g_airGuard = true;
         g_jl = JumpLog{};
         g_jumpTop = g_jumpFrom = ENTITY::GET_ENTITY_COORDS(p, FALSE).z;
@@ -276,10 +274,8 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         g_jumpPosAt = 0;
         return;
     }
-    const bool climbing = tickLaunch(g_climb, p);
     trackFall(p, now);
-    if (climbing) g_jumpTop = std::max(g_jumpTop, ENTITY::GET_ENTITY_COORDS(p, FALSE).z);
-    if (!climbing) {
+    {
         const bool free = canFallFree(p), rag = PED::IS_PED_RAGDOLL(p) != FALSE;
         if (g_opt.softLanding && free && !rag) { softLanding(p); ++g_jl.eased; }
         else if (g_opt.jumpLandOnFeet && !rag) quickLand(p, g_ql, g_vx, g_vy, g_vz);
@@ -290,7 +286,7 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         if (above >= 0.f && above < 0.8f && g_vz < -0.5f && !g_jl.touch) g_jl.touch = g_vz;
         if (PED::IS_PED_FALLING(p)) ++g_jl.falling;
     }
-    const bool airborne = climbing || jumping || ENTITY::IS_ENTITY_IN_AIR(p) || PED::IS_PED_FALLING(p) || PED::IS_PED_RAGDOLL(p);
+    const bool airborne = jumping || ENTITY::IS_ENTITY_IN_AIR(p) || PED::IS_PED_FALLING(p) || PED::IS_PED_RAGDOLL(p);
     if (airborne || now - g_launchAt < 400) {
         g_groundSince = 0;
     } else if (!g_groundSince) {
