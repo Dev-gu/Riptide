@@ -184,6 +184,13 @@ void spawnNamed(const std::string& nameOrKey);  // the Ped Spawner path: model n
 bool outfitVariant(uint64_t key, int dir, uint64_t* out, std::string* outName);
 std::string nameOf(uint64_t key);  // model name if it's in the lists, else "0x..."
 }  // namespace peds
+// Animal controls from Kerosene 0.12: attack, jump, calls and bird flight when using an animal model.
+namespace animals {
+bool controlling();
+void becameAnimal(const Ped& me);  // worker fiber, immediately after a successful model change
+void tick(double now);
+int buildMenu();
+}  // namespace animals
 namespace npc       { int buildMenu(); void tick(double now); void drawHud(); void reset(); }
 namespace world     { int buildWorld(); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags); }
 namespace freecam {
@@ -200,8 +207,21 @@ void builderInput(bool on);   // Builder Mode is flying it: arrows, Q/E and Z/X 
 void recoverAfterReload();
 }  // namespace freecam
 // Fun's helpers that Hulk Mode uses (fun.cpp).
+// The game's particle effects (fun.cpp). The SDK has no START_PARTICLE_FX_*: these are the unnamed natives Kerosene
+// 0.12 found (research/sandbox/NOTES.md there, MIT). Names are joaat hashes in the `core` asset, always loaded.
+namespace pfx {
+bool ready();
+int start(uint32_t fx, Vector3 at, float scale, Vector3 rot = Vector3{});  // looped, at a point: a handle (0: not ready)
+void once(uint32_t fx, Vector3 at, float scale, Vector3 rot = Vector3{});  // one-shot, at a point
+void release(int& h);  // stops making particles; the ones made fade by themselves
+void stop(int& h);     // stops and removes them at once
+void tick(double now); // releases the timed ones
+void timed(uint32_t fx, Vector3 at, float scale, double secs, Vector3 rot = Vector3{});  // looped for `secs`, then released
+void stopAll();
+}  // namespace pfx
 namespace fun {
-void dustRing(Vector3 at, bool bang, float shake);  // a shockwave's dust rings racing out from `at`
+void dustRing(Vector3 at, bool big, float shake);   // a low cloud of dust rolling out from `at` on the ground
+void dustPuff(Vector3 at, float scale);             // a small scuff of dust
 bool fairTarget(const Entity& e);                   // not you, your ride, your guards or the spawner's preview
 }  // namespace fun
 // Hulk Mode: become Kyle's monster and kick, grab, throw, stomp and super jump (hulk.cpp).

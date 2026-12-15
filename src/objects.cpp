@@ -22,6 +22,7 @@ struct Fav {
     uint64_t key;
     std::string name;
 };
+struct Prop { std::string category, name; uint64_t key = 0; };
 
 // Options (saved).
 int g_dist = 5;            // metres in front of you
@@ -48,6 +49,10 @@ Vector3 g_holdAt{};          // just placed here: no new preview until the spot 
 bool g_hold = false;
 std::string g_wantName;
 int g_mainMenu = -1, g_presetMenu = -1;
+int g_propMenu = -1;
+std::vector<int> g_propCategoryMenus;
+std::vector<Prop> g_props;
+std::vector<std::string> g_propCategories;
 constexpr const char* kPrevVar = "RIPTIDE_OBJ_PREVIEW";
 
 std::vector<Object> g_spawned;
@@ -85,6 +90,26 @@ std::string sizeText(uint64_t k) {
 }
 
 std::wstring favPath() { return util::dataDir() + L"objects.txt"; }
+
+void loadPropCatalog() {
+    g_props.clear();
+    g_propCategories.clear();
+    for (const std::string& raw : util::readLines(util::dataDir() + L"props.txt")) {
+        const std::string line = util::trim(raw);
+        if (line.empty() || line[0] == '#') continue;
+        const size_t first = line.find('|');
+        const size_t second = first == std::string::npos ? first : line.find('|', first + 1);
+        if (first == std::string::npos) continue;
+        const std::string category = util::trim(line.substr(0, first));
+        const std::string name = util::trim(line.substr(first + 1, second == std::string::npos ? second : second - first - 1));
+        if (category.empty() || name.empty()) continue;
+        if (std::find(g_propCategories.begin(), g_propCategories.end(), category) == g_propCategories.end())
+            g_propCategories.push_back(category);
+        g_props.push_back({category, name, util::modelKey(name)});
+    }
+    std::sort(g_propCategories.begin(), g_propCategories.end());
+    util::log("objects: loaded %d IMZ prop models in %d categories", int(g_props.size()), int(g_propCategories.size()));
+}
 
 void saveFavs() {
     std::string out = "# Riptide saved objects: KEY name\n";
@@ -278,7 +303,8 @@ void makePreview(uint64_t key) {
 bool onSpawnList() {
     if (!g_preview || !ui::isOpen()) return false;
     const int cur = ui::currentMenu();
-    return cur == g_mainMenu || cur == g_foundMenu || cur == g_favMenu || cur == g_presetMenu;
+    return cur == g_mainMenu || cur == g_foundMenu || cur == g_favMenu || cur == g_presetMenu ||
+           std::find(g_propCategoryMenus.begin(), g_propCategoryMenus.end(), cur) != g_propCategoryMenus.end();
 }
 
 void tickPreview(double now) {
@@ -477,6 +503,7 @@ void labScan() { scan(); }
 
 int buildMenu() {
     loadFavs();
+    loadPropCatalog();
     const int id = ui::create("Object Spawner", "object_spawner");
     g_mainMenu = id;
     g_foundMenu = ui::create("Nearby Objects", "object_nearby");
@@ -484,6 +511,9 @@ int buildMenu() {
     g_removeMenu = ui::create("Remove Saved Objects", "object_saved_remove");
     const int presetM = ui::create("Rocks & Stones", "object_presets");
     g_presetMenu = presetM;
+    g_propMenu = ui::create("Prop Library", "object_prop_library");
+    g_propCategoryMenus.clear();
+    for (const std::string& category : g_propCategories) g_propCategoryMenus.push_back(ui::create(category.c_str(), "object_prop_category"));
     const int optsM = ui::create("Object Options", "object_options");
     g_placeMenu = ui::create("Position & Rotation", "object_place");
     ui::get(g_placeMenu).rebuild = [](ui::Menu& m) {
@@ -524,6 +554,8 @@ int buildMenu() {
         m.link("Saved Objects", g_favMenu, "Objects you saved, with your names for them.")
             .val([] { return g_favs.empty() ? std::string() : util::fmt("%d", int(g_favs.size())); });
         m.link("Rocks & Stones", presetM, "The boulders and stones the meteor showers use.");
+        m.link("Prop Library", g_propMenu, "Browse the IMZ Map Editor catalogue of 15,000+ props by category; each entry spawns through Riptide's safe object spawner.")
+            .val([] { return g_props.empty() ? std::string("props.txt not installed") : util::fmt("%d models", int(g_props.size())); });
         m.action("Spawn by Key or Name...", "Type a 64-bit model key (0x... as the Aim Inspector shows it) or a model name.", [] {
             ui::textInput("Object key (0x...) or model name:", "", [](const std::string& typed) {
                 uint64_t k = 0;
@@ -563,6 +595,41 @@ int buildMenu() {
             })
             .val([] { return g_spawned.empty() ? std::string() : util::fmt("%d", int(g_spawned.size())); });
     };
+
+    ui::get(g_propMenu).rebuild = [](ui::Menu& m) {
+        if (g_propCategories.empty()) {
+            m.info("Prop catalogue unavailable", "Install the supplied IMZ props.txt as mods\\Riptide\\props.txt.");
+            return;
+        }
+        m.info("IMZ Map Editor models", "Search categories below. Models are loaded only when selected, so the menu doesn't pre-stream all props.",
+               [] { return util::fmt("%d props", int(g_props.size())); });
+        for (size_t i = 0; i < g_propCategories.size(); ++i) {
+            const std::string category = g_propCategories[i];
+            int count = int(std::count_if(g_props.begin(), g_props.end(), [&](const Prop& p) { return p.category == category; }));
+            m.link(category, g_propCategoryMenus[i], "Browse this prop category.").val([count] { return util::fmt("%d", count); });
+        }
+    };
+    for (size_t ci = 0; ci < g_propCategories.size(); ++ci) {
+        const std::string category = g_propCategories[ci];
+        const int menuId = g_propCategoryMenus[ci];
+        ui::get(menuId).rebuild = [category, menuId](ui::Menu& m) {
+            const std::string filter = util::lower(m.filter);
+            m.action("Search in " + category, "Filter this category by prop name.", [menuId] {
+                ui::textInput("Search props:", ui::get(menuId).filter, [menuId](const std::string& s) {
+                    ui::get(menuId).filter = s;
+                    ui::refresh();
+                });
+            });
+            if (!m.filter.empty()) m.action("Clear Search", "Show the whole category.", [menuId] { ui::get(menuId).filter.clear(); ui::refresh(); });
+            for (const Prop& p : g_props) {
+                if (p.category != category || (!filter.empty() && util::lower(p.name).find(filter) == std::string::npos)) continue;
+                const std::string name = models::prettyName(p.name);
+                const uint64_t key = p.key;
+                m.action(name, util::fmt("Spawn prop model %s (0x%016llX). The game will validate it when selected.", p.name.c_str(),
+                                         (unsigned long long)key), [key, name] { spawn(key, name); }).tag(key);
+            }
+        };
+    }
 
     ui::get(g_foundMenu).rebuild = [](ui::Menu& m) {
         m.action("Scan Around Me", "Rays all round the camera, up to 80 m: every object model they hit is listed, nearest first.", [] { scan(); })

@@ -22,6 +22,7 @@ void buildMenus() {
     const int trackersM = notracker::buildMenu();
     const int weaponsM = weapons::buildMenu();
     const int pedM = peds::buildMenu();
+    const int animalsM = animals::buildMenu();
     const int wardrobeM = wardrobe::buildMenu();
     const int animsM = anims::buildMenu();
     const int npcM = npc::buildMenu();
@@ -66,6 +67,7 @@ void buildMenus() {
         .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
         .link("Bodyguards", guardsM, "Armed guards that follow you, ride with you and fight anyone who comes for you.")
         .link("NPC Inspector", npcM, "Director mode: scan, select, marker, and command nearby peds.");
+    ui::get(pedM).link("Animal Controls", animalsM, "Attack, jump, call and fly as an animal model.");
     ui::get(travelGroup)
         .link("Locations", locs, "1,400+ named places: search, nearest, by region or category, interiors.")
         .link("Waypoint, Coordinates & Saved Spots", marks, "Teleport to the waypoint, to where you look, to X Y Z, or to your saved spots.")
@@ -144,6 +146,7 @@ void uiMain() {
             speedometer::tick(now);
             visuals::tick(now);
             peds::tick(now);
+            animals::tick(now);
             hitbox::tick(now);
             fun::tick(now);
             objects::tick(now);

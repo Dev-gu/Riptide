@@ -76,7 +76,10 @@ bool shown(const models::Model& m) { return m.state >= 0 || g_showRejected; }
 void become(uint64_t key, const std::string& label) {
     jobs::post(("Changing model to " + label).c_str(), [key, label] {
         if (!game::modelIsPed(key)) return util::notify("%s is not a ped model in this game build", label.c_str());
-        if (game::setPlayerModel(key)) util::notify("You are now %s", label.c_str());
+        if (game::setPlayerModel(key)) {
+            animals::becameAnimal(game::me());
+            util::notify("You are now %s", label.c_str());
+        }
         else util::notify("The game didn't switch to %s (ViceHook.log)", label.c_str());
     });
 }

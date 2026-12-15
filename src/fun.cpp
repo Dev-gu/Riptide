@@ -987,8 +987,9 @@ void drawTornado(double now) {
 }
 
 // ---- shockwave, launch, earthquake -------------------------------------------------------------------------
-// The shockwave's ring is dust thrown up along the ground: five rings of smoke puffs 3 to 31 m out, 0.07 s apart.
-struct Wave { Vector3 at; double start; int rings; };
+// The shockwave's dust is one low cloud rolling out over the ground (dustRing). Before 1.6 it was five rings of
+// type-14 smoke puffs, each a tall spout that hung in the air. A wave is kept 0.8 s for the on-screen ring.
+struct Wave { Vector3 at; double start; };
 std::vector<Wave> g_waves;
 double g_lastWave = -100;
 void shockwave(double now) {
@@ -1003,29 +1004,14 @@ void shockwave(double now) {
         ++n;
     }
     boom(add(c, v3(0, 0, -0.4f)), 12, 0.5f, true, g_shake ? 0.5f : 0.f, false);
-    g_waves.push_back({c, now, 0});
+    dustRing(v3(c.x, c.y, groundAt(c.x, c.y, c.z)), true, 0.f);
+    g_waves.push_back({c, now});
     g_lastWave = now;
     util::notify(n == 1 ? "Shockwave: 1 thing thrown" : "Shockwave: %d things thrown", n);
 }
 void tickWaves(double now) {
-    for (size_t i = 0; i < g_waves.size();) {
-        Wave& w = g_waves[i];
-        while (w.rings < 5 && now - w.start >= double(w.rings) * 0.07) {
-            const float r = 3.f + float(w.rings) * 7.f;
-            const int n = 8 + w.rings * 3;
-            for (int k = 0; k < n; ++k) {
-                const float a = float(k) * 6.2831853f / float(n) + float(w.rings) * 0.3f;
-                const float x = w.at.x + std::cos(a) * r, y = w.at.y + std::sin(a) * r;
-                puff(v3(x, y, groundAt(x, y, w.at.z) + 0.8f), 14, 0.5f);
-            }
-            ++w.rings;
-        }
-        if (w.rings >= 5 && now - w.start > 0.8) {
-            g_waves.erase(g_waves.begin() + long(i));
-            continue;
-        }
-        ++i;
-    }
+    g_waves.erase(std::remove_if(g_waves.begin(), g_waves.end(), [now](const Wave& w) { return now - w.start > 0.8; }),
+                  g_waves.end());
 }
 // Overlay extras (Draw On Screen Too): a bright ring racing out.
 void drawWaves(double now) {
@@ -1044,10 +1030,77 @@ void drawWaves(double now) {
 }
 }  // namespace
 
-// Hulk Mode's stomps and landings: the shockwave's dust rings at a spot, with or without the bang and the shake.
-void dustRing(Vector3 at, bool bang, float shake) {
-    if (bang) boom(add(at, v3(0, 0, -0.4f)), 12, 0.5f, true, shake, false);
-    g_waves.push_back({at, g_now, 0});
+}  // namespace
+
+namespace pfx {
+namespace {
+constexpr uint32_t kCore = 0xC27BFEA1u;  // joaat("core")
+constexpr uint64_t kLoopedAt = 0x98DF1D7AC33CD18Cull, kOnceAt = 0xAEF262DAD70A4BA1ull;
+struct Timed { int h; double until; };
+std::vector<Timed> g_timed;
+}  // namespace
+bool ready() {
+    if (STREAMING::HAS_NAMED_PTFX_ASSET_LOADED(kCore)) return true;
+    STREAMING::REQUEST_NAMED_PTFX_ASSET(kCore);
+    return false;
+}
+int start(uint32_t fx, Vector3 at, float scale, Vector3 rot) {
+    if (!ready()) return 0;
+    GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+    return vh::invoke<int>(kLoopedAt, int(fx), at, rot, scale, FALSE, FALSE, FALSE, FALSE, 0);
+}
+void once(uint32_t fx, Vector3 at, float scale, Vector3 rot) {
+    if (!ready()) return;
+    GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+    vh::invoke<int>(kOnceAt, int(fx), at, rot, scale, FALSE, FALSE, FALSE, FALSE, 0);
+}
+void release(int& h) {
+    if (h <= 0) return;
+    GRAPHICS::STOP_PARTICLE_FX_LOOPED(h, FALSE);
+    h = 0;
+}
+void stop(int& h) {
+    if (h <= 0) return;
+    GRAPHICS::STOP_PARTICLE_FX_LOOPED(h, FALSE);
+    GRAPHICS::REMOVE_PARTICLE_FX(h, FALSE);
+    h = 0;
+}
+void timed(uint32_t fx, Vector3 at, float scale, double secs, Vector3 rot) {
+    const int h = start(fx, at, scale, rot);
+    if (h > 0) g_timed.push_back({h, util::now() + secs});
+}
+void tick(double now) {
+    for (size_t i = 0; i < g_timed.size();) {
+        if (now >= g_timed[i].until) {
+            release(g_timed[i].h);
+            g_timed.erase(g_timed.begin() + long(i));
+        } else {
+            ++i;
+        }
+    }
+}
+void stopAll() {
+    for (Timed& t : g_timed) stop(t.h);
+    g_timed.clear();
+}
+}  // namespace pfx
+
+namespace fun {
+namespace {
+}  // namespace
+
+// Hulk Mode's stomps and landings: a low cloud of dust rolling out along the ground from `at` (`at` on the ground).
+// The game's own exp_extinguisher_powder burst, made big: in game (2026-12-14, airport apron) it spreads flat and wide
+// and fades in about 2.5 s. Before 1.6 this was rings of type-14 explosion puffs, each a tall spout that hung there.
+void dustRing(Vector3 at, bool big, float shake) {
+    static const uint32_t kPowder = util::joaat("exp_extinguisher_powder");
+    pfx::once(kPowder, add(at, v3(0, 0, 0.05f)), big ? 3.0f : 1.8f);
+    if (shake > 0.f) CAM::SHAKE_GAMEPLAY_CAM(int(util::joaat("JOLT_SHAKE")), shake);
+}
+// A small one: a kick's scuff of dust.
+void dustPuff(Vector3 at, float scale) {
+    static const uint32_t kPowder = util::joaat("exp_extinguisher_powder");
+    pfx::once(kPowder, at, scale);
 }
 bool fairTarget(const Entity& e) { return fair(e); }
 
@@ -1208,6 +1261,7 @@ void meteorOn(const char* what, bool (*where)(Vector3*), int count, float spread
 
 // ---- public ---------------------------------------------------------------------------------------------
 void tick(double now) {
+    pfx::tick(now);
     static double last = now;
     const float dt = float(std::clamp(now - last, 0.0, 0.1));
     last = now;
@@ -1248,6 +1302,7 @@ void draw() {
 }
 
 void reset() {
+    pfx::stopAll();
     g_shower = g_carRain = g_pedRain = g_hole = g_tornado = g_quake = g_fireworks = false;
     g_meteors.clear();
     g_orbitals.clear();

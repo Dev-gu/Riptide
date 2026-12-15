@@ -73,7 +73,7 @@ int64_t parseAmount(std::string s) {
 bool backupSaves(std::string* where, std::string* why) {
     wchar_t buf[MAX_PATH] = {};
     fs::path data;
-    if (ui::layer() == ui::Layer::Larp && GetEnvironmentVariableW(L"LARP_DATA_DIR", buf, MAX_PATH)) {
+    if (ui::larpFamily() && GetEnvironmentVariableW(L"LARP_DATA_DIR", buf, MAX_PATH)) {
         data = fs::path(buf);
     } else if (GetEnvironmentVariableW(L"DARNER_HOME", buf, MAX_PATH)) {
         data = fs::path(buf) / L"data";

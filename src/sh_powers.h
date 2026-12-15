@@ -54,7 +54,18 @@ void labLaunch(int level);  // the lab: a super jump's launch right now, as if y
 // with the fall speed (m/s, from where you were last frame); a few metres up it ends the fall the game is tracking
 // and lets you fall the rest of the way, so the game plays its ordinary landing. Returns true on the frame it acts.
 struct QuickLand { bool done = false; int mode = -1; };
-bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz);
+// `taller`: how much higher than an ordinary person's the body's middle sits when standing (the Hulk: about 0.65 m);
+// the heights here are an ordinary person's (standing, the game reads 1.0 m above the ground).
+bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz, float taller = 0.f);
 void labQuickLand(int mode, float height);
+
+// A super jump's climb, flown by position. Under Vodka (seen 2026-12-14, both an ordinary body and the Hulk's) the
+// game takes nearly all of a speed set on a body that is jumping or standing: a Sky jump rose 0.2 m. So the climb
+// is flown by hand: each frame the body is put where a throw at `v` would have it by now (gravity 9.8 m/s/s), with
+// that speed, until the top, where the game takes over the fall (quickLand still lands it standing). A wall or a
+// roof in the way ends the climb there.
+struct Launch { bool on = false; Vector3 from{}, v{}; double t0 = 0; float topZ = 0; };
+void startLaunch(Launch& l, const Ped& p, Vector3 v);
+bool tickLaunch(Launch& l, const Ped& p);  // true while it is still climbing
 void holdJump(bool hold);  // Hulk Mode's own super jump is on: Superhuman's waits  // the lab: try a variant (mode 0 off) at this height
 }  // namespace features

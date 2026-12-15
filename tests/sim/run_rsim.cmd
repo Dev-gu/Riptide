@@ -4,11 +4,14 @@ rem Needs native_db.inc (gen_native_db.py from ViceHook's natives-1794606036.jso
 setlocal
 cd /d "%~dp0"
 where cl >nul 2>&1 || call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
-if exist run rmdir /s /q run
-mkdir run\mods\Riptide run\obj
-xcopy /e /i /q /y ..\..\data run\mods\Riptide >nul
+rem Keep the older ignored run\ output and use a fresh directory for this run.
+set "RUN=run-codex-%RANDOM%-%RANDOM%"
+mkdir "%RUN%\mods\Riptide" "%RUN%\obj"
+xcopy /e /i /q /y ..\..\data "%RUN%\mods\Riptide" >nul
 rem Optional: settings carried over from older menus (set OLD to that folder; read only).
 if not defined OLD set "OLD=%~dp0old-settings"
-python ..\..\tools\migrate.py run\mods\Riptide --kerosene "%OLD%\darner-mods\Kerosene" --modsdk "%OLD%\darner-mods\modsdk" --menyoo-outfits "%OLD%\game-folder\menyooStuff\Outfits" --vicex "%OLD%\darner-mods\vicex" || exit /b 1
-cl /nologo /std:c++17 /O1 /EHsc /MT /utf-8 /W1 /wd4005 /DVICEHOOK_BUILDING /D_CRT_SECURE_NO_WARNINGS /FIsimtime.h /I. /I..\..\sdk\vicehook\inc /I..\..\src rsim.cpp ..\..\src\*.cpp /Forun\obj\ /Ferun\mods\darner-sim.exe /link user32.lib gdi32.lib >run\build.log || (type run\build.log | findstr /i "error" & exit /b 1)
-run\mods\darner-sim.exe
+python --version >nul 2>&1
+if not errorlevel 1 python ..\..\tools\migrate.py "%RUN%\mods\Riptide" --kerosene "%OLD%\darner-mods\Kerosene" --modsdk "%OLD%\darner-mods\modsdk" --menyoo-outfits "%OLD%\game-folder\menyooStuff\Outfits" --vicex "%OLD%\darner-mods\vicex"
+cl /nologo /std:c++17 /O1 /EHsc /MT /utf-8 /W1 /wd4005 /DVICEHOOK_BUILDING /D_CRT_SECURE_NO_WARNINGS /FIsimtime.h /I. /I..\..\sdk\vicehook\inc /I..\..\src rsim.cpp ..\..\src\*.cpp /Fo%RUN%\obj\ /Fe%RUN%\mods\darner-sim.exe /link user32.lib gdi32.lib >"%RUN%\build.log" || (type "%RUN%\build.log" | findstr /i "error" & exit /b 1)
+set "RIPTIDE_SIM_ROOT=%RUN%/"
+"%RUN%\mods\darner-sim.exe"

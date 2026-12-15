@@ -60,10 +60,19 @@ const Bind kBinds[aCount] = {
 int g_key[aCount], g_pad[aCount];
 bool g_was[aCount];
 int g_labPress = -1;
+// Under VODKA and larp, H is the headlights and N the horn (their stock bindings.ini): Grab is T and Stomp is Z there.
+int defaultKey(int a) {
+    if (ui::larpFamily()) {
+        if (a == aGrab) return 'T';
+        if (a == aStomp) return 'Z';
+    }
+    return kBinds[a].defKey;
+}
 const bool g_defaultsSet = [] {
-    for (int a = 0; a < aCount; ++a) g_key[a] = kBinds[a].defKey, g_pad[a] = kBinds[a].defPad;
+    for (int a = 0; a < aCount; ++a) g_key[a] = defaultKey(a), g_pad[a] = kBinds[a].defPad;
     return true;
 }();
+int g_keysMoved = 0;  // hulk_keys_moved: 1 once H / N saved by an older Riptide were moved off Vodka's keys
 
 // ---- state -----------------------------------------------------------------------------------------------------
 uint64_t g_kyleKey = 0;
@@ -80,6 +89,15 @@ std::vector<PendingKick> g_kicks;
 bool g_air = false;         // after a Hulk jump or a stomp's hop: until you've landed
 bool g_slam = false;        // a super stomp is under way
 bool g_hop = false;         // a stomp's hop: the stomp lands with it
+// What the game reads as his height above the ground while he stands (his body's middle: about 1.7 m for Kyle's
+// model, 1.0 m for an ordinary person). Heights in the air are measured from it: pushing him down to "0 m above
+// the ground" by the raw reading squashed him into a crouch on the ground, held there falling at 14 m/s, never
+// landed (in game, 2026-12-14: the stomp's curl-up).
+float g_standAbove = 1.0f;
+float g_hopFromZ = 0.f;  // where the stomp's hop left the ground
+// The super jump's and the stomp's hop's climb, flown by position (sh_powers.h: the game takes nearly all of a
+// speed set on a jumping body; in game, 2026-12-14, his "super" jump rose 0.3 m).
+features::Launch g_climb;
 Entity g_pendingCar{};      // a car whose riders are being pulled out: lifted once they're clear
 double g_pendingAt = 0;
 bool g_ridersMoved = false;  // the riders who wouldn't get out were set down beside it
@@ -118,8 +136,10 @@ float camHeading() {  // radians, the way the camera looks (flat)
 }
 Vector3 camDir() { return game::rotToDir(CAM::GET_GAMEPLAY_CAM_ROT(2)); }
 
+// Of the game's shake names only JOLT_SHAKE moves the camera in this build (Kerosene 0.12's notes: LARGE_EXPLOSION_SHAKE
+// and the others move it under 0.1 degree; JOLT_SHAKE at 2 about 2.8 degrees).
 void shake(float amp) {
-    if (g_o.shake && amp > 0.f) CAM::SHAKE_GAMEPLAY_CAM(int(util::joaat("LARGE_EXPLOSION_SHAKE")), std::min(amp, 1.5f));
+    if (g_o.shake && amp > 0.f) CAM::SHAKE_GAMEPLAY_CAM(int(util::joaat("JOLT_SHAKE")), std::min(amp * 1.6f, 2.4f));
 }
 
 // ---- throwing things ---------------------------------------------------------------------------------------------
@@ -189,8 +209,8 @@ void groundWave(bool super, const char* what) {
     const float radius = float(super ? g_o.superRadius : g_o.stompRadius);
     const float force = (super ? 30.f : 18.f) * float(g_o.stompForce) / 100.f;
     const int n = blast(at, radius, force);
-    fun::dustRing(at, true, g_o.shake ? (super ? 1.0f : 0.45f) : 0.f);
-    if (super) fun::dustRing(add(at, v3(0, 0, 0.3f)), false, 0.f);
+    // A low cloud of dust rolling out over the ground (the game's own particle effect); the camera shake is below.
+    fun::dustRing(at, super, 0.f);
     shake(super ? 1.2f : 0.5f);
     g_last = util::fmt("%s: %d thrown", what, n);
     util::log("hulk: %s", g_last.c_str());
@@ -254,7 +274,7 @@ void landKick(const PendingKick& k) {
     }
     if (n) {
         shake(0.35f);
-        FIRE::ADD_EXPLOSION(add(at, add(mul(k.dir, 1.6f), v3(0, 0, 0.2f))), 14, 0.f, FALSE, FALSE, 0.f);  // a puff of dust
+        fun::dustPuff(add(at, add(mul(k.dir, 1.6f), v3(0, 0, -0.9f))), 0.3f);  // a scuff of dust where the kick lands
     }
     g_last = n ? util::fmt("Kick: %d sent flying", n) : "Kick: nothing in reach";
     util::log("hulk: %s", g_last.c_str());
@@ -400,7 +420,7 @@ void startStomp() {
     const Ped me = game::me();
     if (g_air || ENTITY::IS_ENTITY_IN_AIR(me) || PED::IS_PED_FALLING(me)) {
         if (!g_o.superStomp) return;
-        if (ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE) < 2.5f) return;  // too low to slam
+        if (ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE) - g_standAbove < 1.0f) return;  // too low to slam
         if (!g_air) {  // a fall the Hulk didn't jump into (off a roof)
             g_launchAt = g_now;
             g_topZ = game::coords(me).z;
@@ -421,19 +441,27 @@ void startStomp() {
 
 void tickAir(const Ped& me) {
     const bool jumping = PED::IS_PED_JUMPING(me) != FALSE;
+    if (!g_air && !jumping && PED::IS_PED_ON_FOOT(me) && !ENTITY::IS_ENTITY_IN_AIR(me) && !PED::IS_PED_FALLING(me) &&
+        !PED::IS_PED_RAGDOLL(me) && ENTITY::GET_ENTITY_SPEED(me) < 3.f) {
+        const float a = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE);
+        if (a > 0.5f && a < 3.f) g_standAbove += (a - g_standAbove) * 0.2f;  // eased: a step or a kerb moves it a little
+    }
     if (g_stompJump && g_now - g_stompAt > 1.0) g_stompJump = false;  // the jump never came (blocked, in a menu)
     if (g_stompJump && jumping && !g_wasJumping) {
         g_stompJump = false;
         g_air = g_hop = true;
         g_slam = false;
         g_launchAt = g_now;
-        g_topZ = game::coords(me).z;
+        g_topZ = g_hopFromZ = game::coords(me).z;
+        features::startLaunch(g_climb, me, v3(0, 0, 7.f));  // a hop about 2.5 m up, then slammed down
         g_ql = features::QuickLand{};
     } else if (g_o.jump && jumping && !g_wasJumping && PED::IS_PED_ON_FOOT(me)) {
         const Vector3 f = ENTITY::GET_ENTITY_FORWARD_VECTOR(me);
-        const float k = float(g_o.jumpPower) / 100.f;
-        ENTITY::SET_ENTITY_VELOCITY(me, v3(f.x * 10.f * k, f.y * 10.f * k, 26.f * k));
-        util::log("hulk: super jump");
+        // The climb is flown now (it used to be a speed the game mostly ignored), so the power scales the height
+        // (100%: about 25 m up and 30 m on; 200%: twice the height), not the speed, which would square it.
+        const float k = std::sqrt(float(g_o.jumpPower) / 100.f);
+        features::startLaunch(g_climb, me, v3(f.x * 10.f * k, f.y * 10.f * k, 22.f * k));
+        util::log("hulk: super jump (%d%%)", g_o.jumpPower);
         g_air = true;
         g_hop = g_slam = false;
         g_launchAt = g_now;
@@ -461,30 +489,41 @@ void tickAir(const Ped& me) {
     const float dt = g_prevAt > 0 ? float(g_now - g_prevAt) : 0.f;
     if (dt > 0.f && dt < 0.2f) vx = (pos.x - g_prevPos.x) / dt, vy = (pos.y - g_prevPos.y) / dt, vz = (pos.z - g_prevPos.z) / dt;
     g_topZ = std::max(g_topZ, pos.z);
+    if (g_slam) g_climb.on = false;  // slammed down from the climb
+    const bool climbing = features::tickLaunch(g_climb, me);
     Vector3 now = pos;
-    const bool hopDown = g_hop && g_now - g_launchAt > 0.3;  // the stomp's hop comes down hard
-    if ((g_slam || hopDown) && dt > 0.f && dt < 0.2f) {
-        // straight down, fast: held by position (the fall's animation overwrites a speed set mid-air)
-        const float above = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE);
+    // The stomp's hop comes down hard once it has topped out (it rose and has started down), or at 0.9 s. (In game his
+    // jump hasn't left the ground at 0.3 s: pulled down then, the hop never got off the ground.)
+    const bool hopDown = g_hop && !climbing && g_now - g_launchAt > 0.2 &&
+                         ((g_topZ - g_hopFromZ > 0.4f && pos.z < g_topZ - 0.05f) || g_now - g_launchAt > 0.9);
+    const float rawAbove = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE);
+    const float clear = rawAbove - g_standAbove;  // his feet's height above the ground (about)
+    if ((g_slam || hopDown) && dt > 0.f && dt < 0.2f && rawAbove >= 0.f) {
+        // straight down, fast: held by position (the fall's animation overwrites a speed set mid-air), down to where
+        // his feet touch, not further
         const float speed = g_slam ? float(g_o.slamSpeed) : 14.f;
         const float step = speed * dt;
-        if (above > 0.f) {
-            const float down = std::min(step, std::max(0.f, above - 0.05f));
+        if (clear > 0.1f) {
+            const float down = std::min(step, clear - 0.05f);
             now = v3(pos.x, pos.y, pos.z - down);
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, now, FALSE, FALSE, FALSE, 0.f);
             ENTITY::SET_ENTITY_VELOCITY(me, v3(0, 0, -speed));
             vz = -speed;
             vx = vy = 0.f;
+        } else {
+            ENTITY::SET_ENTITY_VELOCITY(me, v3(0, 0, 0));  // feet down: the stomp lands here
+            vz = 0.f;
+            vx = vy = 0.f;
         }
     }
-    features::quickLand(me, g_ql, vx, vy, vz);
+    if (!climbing) features::quickLand(me, g_ql, vx, vy, vz, std::max(0.f, g_standAbove - 1.0f));
     g_prevPos = now;
     g_prevAt = g_now;
 
     // Up in the air by any sign: the jump's own flags drop before the top of a boosted jump, so the height counts too.
-    const float aboveNow = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE);
+    const float clearNow = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE) - g_standAbove;
     // (still and high up: standing on a car roof or a ledge counts as landed)
-    const bool airborne = jumping || ENTITY::IS_ENTITY_IN_AIR(me) || PED::IS_PED_FALLING(me) || (aboveNow > 0.6f && std::fabs(vz) > 0.4f);
+    const bool airborne = climbing || jumping || ENTITY::IS_ENTITY_IN_AIR(me) || PED::IS_PED_FALLING(me) || (clearNow > 0.6f && std::fabs(vz) > 0.4f);
     static int groundFrames = 0;
     groundFrames = airborne ? 0 : groundFrames + 1;
     if ((groundFrames >= 2 && g_now - g_launchAt > 0.25) || g_now - g_launchAt > 30.0) {
@@ -494,6 +533,7 @@ void tickAir(const Ped& me) {
         else if (g_o.landingWave && fell > 8.f) groundWave(fell > 20.f, "Landing");
         util::log("hulk: landed after %.1f s, fell %.1f m%s", g_now - g_launchAt, fell, g_slam ? " (super stomp)" : "");
         g_air = g_slam = g_hop = false;
+        g_climb.on = false;
         g_prevAt = 0;
     }
 }
@@ -572,7 +612,7 @@ void bindRows(ui::Menu& m, bool pad) {
             });
     }
     m.action(pad ? "Reset Controller Buttons" : "Reset Keys", "Every one back to its default.", [pad] {
-        for (int a = 0; a < aCount; ++a) (pad ? g_pad : g_key)[a] = pad ? kBinds[a].defPad : kBinds[a].defKey;
+        for (int a = 0; a < aCount; ++a) (pad ? g_pad : g_key)[a] = pad ? kBinds[a].defPad : defaultKey(a);
         util::notify(pad ? "Hulk controller buttons reset" : "Hulk keys reset");
         ui::refresh();
     });
@@ -606,6 +646,7 @@ const persist::Reg kPrefs([] {
         persist::addInt(names[a * 2].c_str(), &g_key[a], 0, 255);
         persist::addInt(names[a * 2 + 1].c_str(), &g_pad[a], 0, 255);
     }
+    persist::addInt("hulk_keys_moved", &g_keysMoved, 0, 1);
 });
 }  // namespace
 
@@ -613,6 +654,15 @@ bool active() { return powersOn(); }
 
 void tick(double now) {
     g_now = now;
+    // Once: an older Riptide saved Grab on H and Stomp on N, Vodka's headlights and horn.
+    if (!g_keysMoved && ui::larpFamily()) {
+        g_keysMoved = 1;
+        for (int a : {int(aGrab), int(aStomp)})
+            if (g_key[a] == kBinds[a].defKey) {
+                g_key[a] = defaultKey(a);
+                util::log("hulk: %s key moved to %c (Vodka uses %c)", kBinds[a].label, char(g_key[a]), char(kBinds[a].defKey));
+            }
+    }
     const Ped me = game::me();
     if (!game::exists(me)) return;
     const bool hulk = isHulk();
@@ -642,6 +692,7 @@ void tick(double now) {
         if (game::exists(g_held)) { ENTITY::DETACH_ENTITY(g_held, TRUE, TRUE); g_held = Entity{}; }
         g_pendingCar = Entity{};
         g_air = g_slam = g_hop = false;
+        g_climb.on = false;
         g_kicks.clear();
         return;
     }
@@ -697,6 +748,7 @@ void reset() {
     g_held = Entity{};
     g_pendingCar = Entity{};
     g_air = g_slam = g_hop = false;
+    g_climb.on = false;
     g_kicks.clear();
     g_launches.clear();
     g_pressFrames = 0;
@@ -706,6 +758,15 @@ void labState() {
     util::log("lab: hulk: hulk %d powers %d held %d (car %d) air %d slam %d hop %d last '%s' kyle key %016llX me %016llX",
               isHulk(), powersOn(), game::exists(g_held), g_heldIsCar, g_air, g_slam, g_hop, g_last.c_str(),
               (unsigned long long)kyleKey(), (unsigned long long)game::modelOf(game::me()));
+    const Ped me = game::me();
+    const Vector3 p = game::coords(me);
+    float gz = 0.f;
+    const bool hasGround = game::groundZ(v3(p.x, p.y, p.z + 2.f), &gz);
+    util::log("lab: hulk body: z %.2f ground %.2f (%d) above %.2f jumping %d in air %d falling %d ragdoll %d on foot %d "
+              "speed %.1f since launch %.1f s",
+              p.z, gz, int(hasGround), ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE), int(PED::IS_PED_JUMPING(me)),
+              int(ENTITY::IS_ENTITY_IN_AIR(me)), int(PED::IS_PED_FALLING(me)), int(PED::IS_PED_RAGDOLL(me)),
+              int(PED::IS_PED_ON_FOOT(me)), ENTITY::GET_ENTITY_SPEED(me), g_air ? g_now - g_launchAt : 0.0);
 }
 void labAct(const std::string& a) {
     // the lab runs as a job itself, so these swap right here instead of queueing behind it
@@ -741,7 +802,7 @@ int buildMenu() {
         .link("Controller", padM, "Change the controller buttons.")
         .action("Restore Defaults", "Every Hulk setting and key back to how it first played.", [] {
             g_o = kDefaults;
-            for (int a = 0; a < aCount; ++a) g_key[a] = kBinds[a].defKey, g_pad[a] = kBinds[a].defPad;
+            for (int a = 0; a < aCount; ++a) g_key[a] = defaultKey(a), g_pad[a] = kBinds[a].defPad;
             ui::refresh();
             util::notify("Hulk Mode settings restored");
         });

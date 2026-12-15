@@ -52,6 +52,7 @@
 namespace features { void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
 
 #include <map>
+#include <thread>
 
 extern bool g_unloaded;  // main.cpp
 
@@ -279,6 +280,151 @@ void run(const std::vector<std::string>& lines) {
             else if (!arg(1).empty()) hulk::labAct(arg(1));
             WAIT(0);
             hulk::labState();
+            continue;
+        }
+        if (cmd == "trace") {  // trace MS [EVERY]: your body each frame (or every Nth) for MS: height, speeds, the game's flags
+            const Ped me = game::me();
+            const double end = util::now() + (arg(1).empty() ? 1500.0 : atof(arg(1).c_str())) / 1000.0;
+            const int every = arg(2).empty() ? 1 : std::max(1, atoi(arg(2).c_str()));
+            const double t0 = util::now();
+            Vector3 prev = game::coords(me);
+            double prevT = t0;
+            for (int f = 0; util::now() < end; ++f) {
+                const Vector3 c = game::coords(me);
+                const double tn = util::now();
+                const float dt = float(std::max(1e-4, tn - prevT));
+                const Vector3 v = game::vec((c.x - prev.x) / dt, (c.y - prev.y) / dt, (c.z - prev.z) / dt);  // from the last frame
+                prev = c;
+                prevT = tn;
+                if (f % every == 0) {
+                    util::log("lab: trace %.3f z %.2f above %.2f v %.1f %.1f %.1f jump %d air %d fall %d rag %d foot %d", util::now() - t0, c.z,
+                              ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE), v.x, v.y, v.z, int(PED::IS_PED_JUMPING(me)),
+                              int(ENTITY::IS_ENTITY_IN_AIR(me)), int(PED::IS_PED_FALLING(me)), int(PED::IS_PED_RAGDOLL(me)),
+                              int(PED::IS_PED_ON_FOOT(me)));
+                }
+                WAIT(0);
+            }
+            continue;
+        }
+        if (cmd == "facecam") {  // facecam: turn to where the game camera looks (then "place" offsets go the way keys walk you)
+            const Vector3 d = game::rotToDir(CAM::GET_GAMEPLAY_CAM_ROT(2));
+            const float h = std::atan2(-d.x, d.y);
+            ENTITY::SET_ENTITY_HEADING(game::me(), h);
+            util::log("lab: facecam heading %.2f rad", h);
+            continue;
+        }
+        if (cmd == "ready") {  // ready: is a story session on (the play tester waits for this after the title screen)
+            const Ped me = game::me();
+            util::log("lab: ready player %d playing %d faded %d loading %d layer %s", int(game::exists(me)),
+                      int(PLAYER::IS_PLAYER_PLAYING(game::player())), int(CAM::IS_SCREEN_FADED_OUT()),
+                      int(DLC::GET_IS_LOADING_SCREEN_ACTIVE()), ui::layerName());
+            continue;
+        }
+        if (cmd == "testprep") {  // testprep [X Y [HEADING_DEG]]: god mode, never wanted, wanted cleared, noon, sunny, then a flat open spot
+            player::State& st = player::state();
+            st.god = true;
+            st.neverWanted = true;
+            const Ped me = game::me();
+            PLAYER::CLEAR_PLAYER_WANTED_LEVEL(me);
+            PLAYER::_SET_DISABLE_PLAYER_WANTED_LEVEL(me, TRUE);
+            PLAYER::SET_MAX_WANTED_LEVEL(0);
+            CLOCK::SET_CLOCK_TIME(12, 0, 0, FALSE);
+            MISC::SET_WEATHER_TYPE(util::joaat("sunny"), TRUE, FALSE, TRUE, 0.0f, FALSE, FALSE);
+            // Default: the open apron in front of the Allied Air hangar, Vice City International Airport (flat concrete, no grass).
+            const float x = arg(1).empty() ? -2147.0f : float(atof(arg(1).c_str()));
+            const float y = arg(2).empty() ? -355.0f : float(atof(arg(2).c_str()));
+            bookmarks::rememberSpot();
+            if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
+            game::teleportToGround(me, x, y, 100.f);
+            if (!arg(3).empty()) ENTITY::SET_ENTITY_HEADING(me, float(atof(arg(3).c_str())) * 0.0174533f);
+            for (int i = 0; i < 30; ++i) WAIT(0);
+            PLAYER::CLEAR_PLAYER_WANTED_LEVEL(me);
+            const Vector3 p = game::coords(me);
+            util::log("lab: testprep at %.1f %.1f %.1f god %d never wanted %d wanted %d", p.x, p.y, p.z, int(st.god),
+                      int(st.neverWanted), PLAYER::GET_PLAYER_WANTED_LEVEL(me));
+            continue;
+        }
+        if (cmd == "pfx") {  // pfx NAME SCALE MS [RING_R N] [ONCE]: an effect at your feet (or on a ring round you) for MS, then released
+            const Vector3 me = game::offset(game::me(), 0, 0, -0.95f);
+            const uint32_t fx = util::joaat(arg(1).c_str());
+            const float scale = arg(2).empty() ? 1.f : float(atof(arg(2).c_str()));
+            const double secs = (arg(3).empty() ? 1000.0 : atof(arg(3).c_str())) / 1000.0;
+            const float r = arg(4).empty() ? 0.f : float(atof(arg(4).c_str()));
+            const int n = arg(5).empty() ? 1 : std::max(1, atoi(arg(5).c_str()));
+            const bool one = arg(6) == "once";
+            for (int i = 0; i < 40 && !pfx::ready(); ++i) WAIT(0);
+            for (int k = 0; k < n; ++k) {
+                const float a = float(k) * 6.2831853f / float(n);
+                const Vector3 at = game::vec(me.x + std::cos(a) * r, me.y + std::sin(a) * r, me.z);
+                if (one) pfx::once(fx, at, scale);
+                else pfx::timed(fx, at, scale, secs);
+            }
+            util::log("lab: pfx %s (%08X) x%d scale %.2f %s", arg(1).c_str(), fx, n, scale, one ? "once" : "looped");
+            continue;
+        }
+        if (cmd == "pfxscan") {  // pfxscan SUBSTR [MAX]: effect names in the game's memory (exp_ ent_ veh_ bul_ ...) that contain SUBSTR
+            // On a thread of its own: a long scan on the script thread stalls the game until it crashes (2026-12-14).
+            const std::string want = util::lower(arg(1));
+            const size_t maxOut = arg(2).empty() ? 160 : size_t(atoi(arg(2).c_str()));
+            std::thread([want, maxOut] {
+                std::vector<std::string> found;
+                static const char* const kPre[] = {"exp_", "ent_", "veh_", "bul_", "scr_", "ptfx_", "wheel_", "liquid_", "blood_",
+                                                   "proj_", "env_", "amb_", "water_", "weap_", "muz_", "imp_"};
+                MEMORY_BASIC_INFORMATION mbi{};
+                uint8_t* p = nullptr;
+                std::vector<char> buf;
+                size_t scanned = 0;
+                while (VirtualQuery(p, &mbi, sizeof(mbi)) == sizeof(mbi) && found.size() < 4000 && scanned < (6ull << 30)) {
+                    uint8_t* next = static_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+                    const DWORD prot = mbi.Protect & 0xFF;
+                    if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && !(mbi.Protect & PAGE_GUARD) &&
+                        (prot == PAGE_READWRITE || prot == PAGE_READONLY) && mbi.RegionSize <= (64u << 20)) {
+                        buf.resize(mbi.RegionSize);
+                        SIZE_T got = 0;
+                        if (ReadProcessMemory(GetCurrentProcess(), mbi.BaseAddress, buf.data(), mbi.RegionSize, &got) && got > 8) {
+                            scanned += got;
+                            const char* bb = buf.data();
+                            for (size_t i = 1; i + 8 < got; ++i) {
+                                if (bb[i - 1] != 0 || bb[i] < 'a' || bb[i] > 'z') continue;
+                                bool pre = false;
+                                for (const char* k : kPre) {
+                                    const size_t kl = strlen(k);
+                                    if (i + kl < got && memcmp(bb + i, k, kl) == 0) { pre = true; break; }
+                                }
+                                if (!pre) continue;
+                                size_t e = i;
+                                while (e < got && e - i < 80 && ((bb[e] >= 'a' && bb[e] <= 'z') || (bb[e] >= '0' && bb[e] <= '9') || bb[e] == '_')) ++e;
+                                if (e >= got || bb[e] != 0 || e - i < 6) continue;
+                                std::string s(bb + i, e - i);
+                                if (!want.empty() && s.find(want) == std::string::npos) continue;
+                                if (std::find(found.begin(), found.end(), s) == found.end()) found.push_back(s);
+                            }
+                        }
+                    }
+                    if (next <= p) break;
+                    p = next;
+                    Sleep(0);
+                }
+                std::sort(found.begin(), found.end());
+                util::log("lab: pfxscan '%s': %d names (%.0f MB read)", want.c_str(), int(found.size()), double(scanned) / 1048576.0);
+                std::string line;
+                for (size_t i = 0; i < found.size() && i < maxOut; ++i) {
+                    line += found[i] + " ";
+                    if (line.size() > 600) { util::log("lab: pfx names %s", line.c_str()); line.clear(); }
+                }
+                if (!line.empty()) util::log("lab: pfx names %s", line.c_str());
+                util::log("lab: pfxscan finished");
+            }).detach();
+            continue;
+        }
+        if (cmd == "camme") {  // camme DIST YAWDEG HEIGHT [FOV]: a fixed camera round you (yaw 0 = in front, looking back at you)
+            const Ped me = game::me();
+            const Vector3 at = game::offset(me, 0, 0, 0.3f);
+            const float h = game::heading(me) + float(atof(arg(2).c_str())) * 0.0174533f;
+            const float dist = arg(1).empty() ? 6.f : float(atof(arg(1).c_str()));
+            // the ped's forward is (-sin h, cos h)
+            const Vector3 eye = game::vec(at.x - std::sin(h) * dist, at.y + std::cos(h) * dist, at.z + float(atof(arg(3).c_str())));
+            labCamLook(eye, at, arg(4).empty() ? 55.f : float(atof(arg(4).c_str())));
             continue;
         }
         if (cmd == "camfov") {  // camfov: the Camera page's state

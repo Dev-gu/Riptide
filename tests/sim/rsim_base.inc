@@ -17,7 +17,7 @@
 #include "native_db.inc"
 
 double g_simTime = 100.0;
-static std::string g_root = "run/";
+static std::string g_root = std::getenv("RIPTIDE_SIM_ROOT") ? std::getenv("RIPTIDE_SIM_ROOT") : "run/";
 
 // ------------------------------------------------------------------ checks
 static int g_pass = 0, g_fail = 0;

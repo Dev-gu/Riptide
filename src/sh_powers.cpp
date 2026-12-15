@@ -35,6 +35,10 @@ namespace ui { bool keyDown(int vk); }  // core.h: input as ViceHook reports it
 namespace util {
 struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry; };
 bool padState(Pad* out);
+double now();  // seconds, high resolution
+}
+namespace game {  // kerosene.h
+bool rayHit(Vector3 from, Vector3 to, int flags, const Entity& ignore, Entity* hitEnt, Vector3* hitAt, Vector3* normal);
 }
 
 // Riptide's bodyguards (bodyguards.cpp): No Disarms leaves their weapons alone.
@@ -172,10 +176,11 @@ float g_qlHeight = 4.f;  // metres above the ground
 bool g_jumpHeld = false;  // Hulk Mode jumps instead (holdJump)
 }  // namespace
 
-bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz) {
+bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz, float taller) {
     if (q.done || g_qlMode <= 0 || vz > -9.f) return false;
-    const float above = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(p, FALSE);
+    float above = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(p, FALSE);
     if (above < 0.f) return false;
+    above -= taller;
     // This frame's step down, so a fast fall doesn't skip the window between two frames.
     const float step = std::min(3.f, -vz / 30.f);
     if (above > g_qlHeight + step) return false;
@@ -189,6 +194,49 @@ bool quickLand(const Ped& p, QuickLand& q, float vx, float vy, float vz) {
     return true;
 }
 void holdJump(bool hold) { g_jumpHeld = hold; }
+
+void startLaunch(Launch& l, const Ped& p, Vector3 v) {
+    l.on = true;
+    l.from = ENTITY::GET_ENTITY_COORDS(p, FALSE);
+    l.v = v;
+    l.t0 = util::now();
+    l.topZ = l.from.z + (v.z > 0.f ? v.z * v.z / 19.6f : 0.f);
+    ENTITY::SET_ENTITY_VELOCITY(p, v);
+}
+bool tickLaunch(Launch& l, const Ped& p) {
+    if (!l.on) return false;
+    const float t = float(util::now() - l.t0);
+    const float vz = l.v.z - 9.8f * t;
+    const Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE);
+    if (vz <= 0.f || t > 6.f || !ENTITY::DOES_ENTITY_EXIST(p) || PED::IS_PED_RAGDOLL(p) || PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) ||
+        PED::IS_PED_SWIMMING(p) || PED::IS_PED_CLIMBING(p) || PED::GET_PED_PARACHUTE_STATE(p) > 0) {
+        l.on = false;  // the top (or something else took over): the game flies the rest
+        ENTITY::SET_ENTITY_VELOCITY(p, vec(l.v.x, l.v.y, std::max(0.f, vz)));
+        return false;
+    }
+    const Vector3 to = vec(l.from.x + l.v.x * t, l.from.y + l.v.y * t, l.from.z + l.v.z * t - 4.9f * t * t);
+    // what's in the way between here and there (the head's height too): stop short of it
+    Entity hitE;
+    Vector3 hitAt, nrm;
+    const Vector3 lift = vec(0, 0, 0.9f);
+    const Vector3 dir = vec(to.x - at.x, to.y - at.y, to.z - at.z);
+    const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    if (len > 0.001f) {
+        const float k = (len + 0.5f) / len;  // half a metre past it: room for the body
+        const Vector3 reach = vec(at.x + dir.x * k, at.y + dir.y * k, at.z + dir.z * k);
+        if (game::rayHit(vec(at.x + lift.x, at.y + lift.y, at.z + lift.z), vec(reach.x, reach.y, reach.z + lift.z), 1 | 16, p,
+                         &hitE, &hitAt, &nrm) ||
+            game::rayHit(at, reach, 1 | 16, p, &hitE, &hitAt, &nrm)) {
+            l.on = false;
+            ENTITY::SET_ENTITY_VELOCITY(p, vec(0, 0, 0));
+            logf("jump: the climb stopped at %.1f m: something in the way", at.z - l.from.z);
+            return false;
+        }
+    }
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, to, FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_VELOCITY(p, vec(l.v.x, l.v.y, vz));
+    return true;
+}
 void labQuickLand(int mode, float height) {
     g_qlMode = mode;
     g_qlHeight = std::clamp(height, 1.f, 12.f);
@@ -198,11 +246,14 @@ void labQuickLand(int mode, float height) {
 namespace {
 int g_labLaunch = -1;
 QuickLand g_ql;
+Launch g_climb;  // the jump's climb (startLaunch)
 float g_jumpTop = 0.f;  // the highest it got
+float g_jumpFrom = 0.f;  // where it left from
 struct JumpLog { int eased = 0, notFree = 0, ragdoll = 0, falling = 0; float fastest = 0.f, touch = 0.f; } g_jl;
 void tickJump(const State& s, const Ped& p, uint64_t now) {
     if (!s.on[mods::kJump] || g_jumpHeld) {
         g_airGuard = g_wasJumping = false;
+        g_climb.on = false;
         return;
     }
     const bool jumping = PED::IS_PED_JUMPING(p) != FALSE;
@@ -212,10 +263,10 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         const Vector3 f = ENTITY::GET_ENTITY_FORWARD_VECTOR(p);
         const float jp = float(std::clamp(g_opt.jumpPct, 10, 1000)) / 100.f;  // Advanced: Super Jump Power
         if (g_opt.jumpLandOnFeet) PED::SET_PED_CAN_RAGDOLL(p, FALSE);  // before the launch: the kick itself can tumble you
-        ENTITY::SET_ENTITY_VELOCITY(p, vec(f.x * j[0] * jp, f.y * j[0] * jp, j[1] * jp));
+        startLaunch(g_climb, p, vec(f.x * j[0] * jp, f.y * j[0] * jp, j[1] * jp));
         g_airGuard = true;
         g_jl = JumpLog{};
-        g_jumpTop = ENTITY::GET_ENTITY_COORDS(p, FALSE).z;
+        g_jumpTop = g_jumpFrom = ENTITY::GET_ENTITY_COORDS(p, FALSE).z;
         g_launchAt = now;
         g_groundSince = 0;
         g_ql = QuickLand{};
@@ -225,8 +276,10 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         g_jumpPosAt = 0;
         return;
     }
+    const bool climbing = tickLaunch(g_climb, p);
     trackFall(p, now);
-    {
+    if (climbing) g_jumpTop = std::max(g_jumpTop, ENTITY::GET_ENTITY_COORDS(p, FALSE).z);
+    if (!climbing) {
         const bool free = canFallFree(p), rag = PED::IS_PED_RAGDOLL(p) != FALSE;
         if (g_opt.softLanding && free && !rag) { softLanding(p); ++g_jl.eased; }
         else if (g_opt.jumpLandOnFeet && !rag) quickLand(p, g_ql, g_vx, g_vy, g_vz);
@@ -237,7 +290,7 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
         if (above >= 0.f && above < 0.8f && g_vz < -0.5f && !g_jl.touch) g_jl.touch = g_vz;
         if (PED::IS_PED_FALLING(p)) ++g_jl.falling;
     }
-    const bool airborne = jumping || ENTITY::IS_ENTITY_IN_AIR(p) || PED::IS_PED_FALLING(p) || PED::IS_PED_RAGDOLL(p);
+    const bool airborne = climbing || jumping || ENTITY::IS_ENTITY_IN_AIR(p) || PED::IS_PED_FALLING(p) || PED::IS_PED_RAGDOLL(p);
     if (airborne || now - g_launchAt < 400) {
         g_groundSince = 0;
     } else if (!g_groundSince) {
@@ -245,9 +298,9 @@ void tickJump(const State& s, const Ped& p, uint64_t now) {
     }
     if ((g_groundSince && now - g_groundSince > 700) || now - g_launchAt > 30000) {
         g_airGuard = false;
-        logf("jump: landed after %.1f s: fastest fall %.1f m/s, touch-down %.1f m/s; eased %d frames, not free %d, ragdoll %d, "
-             "falling %d", float(now - g_launchAt) / 1000.f, -g_jl.fastest, -g_jl.touch, g_jl.eased, g_jl.notFree, g_jl.ragdoll,
-             g_jl.falling);
+        logf("jump: landed after %.1f s, %.1f m up: fastest fall %.1f m/s, touch-down %.1f m/s; eased %d frames, not free %d, "
+             "ragdoll %d, falling %d", float(now - g_launchAt) / 1000.f, g_jumpTop - g_jumpFrom, -g_jl.fastest, -g_jl.touch,
+             g_jl.eased, g_jl.notFree, g_jl.ragdoll, g_jl.falling);
     }
 }
 
@@ -469,9 +522,13 @@ bool attackPressed() {
 // A punch or kick of yours just happened: a melee move started, the game had you in a melee move or a fist fight,
 // or an attack button was down, in the last 1.5 s. Damage on a car only counts as your hit with this (a burning car
 // keeps taking damage "from you" after a Molotov).
+// 1.6.0: an attack you pressed in the last 1.5 s, nothing else. The game's own melee flags stay on after a fight
+// and come on by themselves in a crowd or next to a bike, and with them damage from a bump threw people and cars
+// (Dev-gu, 2026-12-14: "still falsely triggering"). Every punch or kick of yours is an attack press (the left
+// button, R, the pad's B or right trigger, or whatever the game's attack control is bound to).
 bool recentMove(uint64_t now) {
     const uint64_t w = 1500;
-    return (g_swingAt && now - g_swingAt < w) || (g_meleeSeenAt && now - g_meleeSeenAt < w) || (g_attackAt && now - g_attackAt < w);
+    return g_attackAt && now - g_attackAt < w;
 }
 uint64_t g_guardUntil = 0;  // you're damage-proof and can't ragdoll until then (your own hits)
 uint64_t g_extGuardUntil = 0;  // the same, asked for by another feature (Fun's strikes: Keep Me Safe)
@@ -1083,7 +1140,9 @@ void tickTouch(const Ped& me, const Vector3& at, uint64_t now, int lv, bool shot
             ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(t.e);
             // a burning wreck keeps taking damage "from you" after a Molotov: only a move of yours counts (1.5.3)
             const bool burning = FIRE::IS_ENTITY_ON_FIRE(t.e) || FIRE::GET_NUMBER_OF_FIRES_IN_RANGE(p, 5.f) > 0;
-            if (!shotRecently && (!burning || recentMove(now))) why = "punch";
+            // 1.6.0: a move of yours always (walking into a bin or a sign "damages" it too)
+            (void)burning;
+            if (!shotRecently && recentMove(now)) why = "punch";
         } else if (tracked && before < 0.15f && speed > 0.3f && away > 0.15f && rl < 3.5f && swing && !nearVehicleUse &&
                    g_opt.shoves) {
             why = "knock";  // your melee move set it moving (1.6.2: not just walking into it)
@@ -1189,8 +1248,10 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 hit = !isNew && !shotRecently;  // not from before it came near, not a gunshot
                 // No melee move of yours in the last 1.5 s (a greeting, a bump): not a punch, nobody is thrown.
                 // No melee move of yours in the last 1.5 s and hardly any health lost (a greeting, a bump): nobody is thrown.
-                const bool bitten = hpBefore > 0 && hpBefore - hpNow >= 8;
-                if (hit && g_meleeEver && now - g_meleeSeenAt > 1500 && !bitten) {
+                // 1.6.0: damage counts only with a punch or kick of yours in the last 1.5 s (an attack you pressed,
+                // or the game's melee move). Before, damage of 8 or more counted on its own, and running or barging
+                // into people, or a car door, threw them (still false throws, Dev-gu 2026-12-14).
+                if (hit && !recentMove(now)) {
                     hit = false;
                     if (g_skipLogs < 8) ++g_skipLogs, logf("strength: damage on someone %.1f m away with no punch or kick of yours (health %d -> %d): not thrown", d, hpBefore, hpNow);
                 }
@@ -1275,16 +1336,18 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 // A burning car still flies for a punch of yours that just happened.
                 const bool burning = FIRE::IS_ENTITY_ON_FIRE(e) || FIRE::GET_NUMBER_OF_FIRES_IN_RANGE(pc, 5.f) > 0;
                 const bool yourMove = recentMove(now);
-                const bool fresh = !isNew && !shotRecently && inReach && (!burning || yourMove);
+                // 1.6.0: a move of yours is needed for every car, burning or not. Damage alone (walking or running into
+                // a parked car, a car bumping into you, a door) flung cars (Dev-gu, 2026-12-14: still false throws).
+                const bool fresh = !isNew && !shotRecently && inReach && yourMove;
                 logf("strength: car damage %.1f m away: in reach %d, new %d, shot %d, burning %d, your move %d (swing %lld ms, melee %lld ms, attack %lld ms ago), you at %.1f m/s, melee task %d",
                      std::sqrt(dist2(pc, at)), inReach ? 1 : 0, isNew ? 1 : 0, shotRecently ? 1 : 0, burning ? 1 : 0, yourMove ? 1 : 0,
                      g_swingAt ? (long long)(now - g_swingAt) : -1LL, g_meleeSeenAt ? (long long)(now - g_meleeSeenAt) : -1LL,
                      g_attackAt ? (long long)(now - g_attackAt) : -1LL, ENTITY::GET_ENTITY_SPEED(me), melee ? 1 : 0);
                 if (fresh) startFling(me, e, true, "punch", lv, now), g_swingAt = now, k.swingUsed = now;
-                else if (inReach && burning && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
+                else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
                     ++g_skipLogs, g_skipLogAt = now;
-                    logf("strength: damage on a burning car %.1f m away with no punch or kick of yours: not thrown",
-                         std::sqrt(dist2(pc, at)));
+                    logf("strength: damage on a car %.1f m away with no punch or kick of yours%s: not thrown",
+                         std::sqrt(dist2(pc, at)), burning ? " (burning)" : "");
                 }
                 ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
                 k.contactAt = 0;
@@ -1302,7 +1365,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 carBox(e, k);
                 bool facingIt = false;
                 const bool big = k.by1 - k.by0 > 7.f;
-                if ((big || (pressed && !k.narrow)) && carGap(me, e, k, &facingIt) <= 1.0f && facingIt) {
+                if (pressed && (big || !k.narrow) && carGap(me, e, k, &facingIt) <= 1.0f && facingIt) {  // 1.6.0: pressed for big ones too
                     k.swingUsed = g_swingAt;
                     startFling(me, e, true, big ? "punch (big vehicle)" : "punch (no damage recorded)", lv, now);
                     continue;
