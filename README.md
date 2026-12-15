@@ -9,8 +9,8 @@ Riptide is one menu for everything: spawning, building, superpowers, teleports, 
 world effects and a free-cam map builder. It is built on **Kerosene 0.9.0-alpha** by ACDevkit (MIT), keeps
 Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it never touches online play.
 
-**Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-larp.zip` for LARP or
-`Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
+**Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
+`Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
 ## Features
 
@@ -76,7 +76,11 @@ LARP opens its own settings on F10, so use Teleport > Free Cam & No Clip for the
 
 ### VODKA
 
-Use the darner zip and copy its `mods` files into `%LOCALAPPDATA%\VODKA\mods`. Start the game through VODKA and press **F4**.
+1. Download `Riptide-<version>-vodka.zip` from [Releases](../../releases).
+2. Open `%LOCALAPPDATA%\VODKA\mods` (paste it into File Explorer's address bar; create `mods` if it's missing).
+3. Copy everything in the zip's `mods` folder there.
+4. Start the game through VODKA. Press **F4** (controller: **RB + d-pad left**).
+
 VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Menu Settings > Hotkeys shows them. The Hulk grab
 and stomp are on T and Z.
 

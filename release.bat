@@ -1,9 +1,10 @@
 @echo off
-rem Riptide - make the ready-to-install release zips: dist\Riptide-<version>-darner.zip and dist\Riptide-<version>-larp.zip
+rem Riptide - make the ready-to-install release zips, dist\Riptide-<version>-vodka.zip, -darner.zip and -larp.zip
 rem
 rem   Double-click this file.
 rem
-rem It builds Riptide.asi (build.bat), then makes two zips of the same build, same version:
+rem It builds Riptide.asi (build.bat), then makes three zips of the same build, same version:
+rem   dist\Riptide-<version>-vodka.zip   VODKA: the same files as darner's, with its own install guide
 rem   dist\Riptide-<version>-darner.zip  darner: mods\ (ViceHook.dll, Riptide.asi, Riptide\)
 rem   dist\Riptide-<version>-larp.zip    LARP (LarpCity): bin\ViceHook.dll and mods\ (Riptide.asi, Riptide\)
 rem each with its install guide, the changelog and the licences; their SHA-256 is printed (GitHub also lists it
@@ -34,12 +35,14 @@ if not exist "%VICEHOOK_DLL%" (
 
 rem ---- 3. Lay out the packages ------------------------------------------------------------------
 set "NAME=Riptide-%VER%-darner"
+set "VNAME=Riptide-%VER%-vodka"
 set "LNAME=Riptide-%VER%-larp"
 set "STAGE=%~dp0dist\%NAME%"
+set "VSTAGE=%~dp0dist\%VNAME%"
 set "LSTAGE=%~dp0dist\%LNAME%"
-for %%D in ("%STAGE%" "%LSTAGE%") do if exist "%%~D" rmdir /s /q "%%~D"
-for %%Z in ("dist\%NAME%.zip" "dist\%LNAME%.zip") do if exist "%%~Z" del /q "%%~Z"
-for %%D in ("%STAGE%" "%LSTAGE%") do (
+for %%D in ("%STAGE%" "%VSTAGE%" "%LSTAGE%") do if exist "%%~D" rmdir /s /q "%%~D"
+for %%Z in ("dist\%NAME%.zip" "dist\%VNAME%.zip" "dist\%LNAME%.zip") do if exist "%%~Z" del /q "%%~Z"
+for %%D in ("%STAGE%" "%VSTAGE%" "%LSTAGE%") do (
   mkdir "%%~D\mods\Riptide" "%%~D\licenses" || goto fail
   copy /y build\Riptide.asi "%%~D\mods\" >nul || goto fail
   xcopy /e /i /q /y data "%%~D\mods\Riptide" >nul || goto fail
@@ -51,25 +54,28 @@ for %%D in ("%STAGE%" "%LSTAGE%") do (
   copy /y release\IMZ-LICENSE.txt "%%~D\licenses\IMZ-LICENSE.txt" >nul || goto fail
 )
 copy /y "%VICEHOOK_DLL%" "%STAGE%\mods\ViceHook.dll" >nul || goto fail
+copy /y "%VICEHOOK_DLL%" "%VSTAGE%\mods\ViceHook.dll" >nul || goto fail
 mkdir "%LSTAGE%\bin" || goto fail
 copy /y "%VICEHOOK_DLL%" "%LSTAGE%\bin\ViceHook.dll" >nul || goto fail
 copy /y release\INSTALL.txt "%STAGE%\INSTALL.txt" >nul || goto fail
+copy /y release\INSTALL-vodka.txt "%VSTAGE%\INSTALL.txt" >nul || goto fail
 copy /y release\INSTALL-larp.txt "%LSTAGE%\INSTALL.txt" >nul || goto fail
 rem The version goes into the install guides' first line.
-for %%P in ("%STAGE%\INSTALL.txt" "%LSTAGE%\INSTALL.txt") do (
+for %%P in ("%STAGE%\INSTALL.txt" "%VSTAGE%\INSTALL.txt" "%LSTAGE%\INSTALL.txt") do (
   powershell -NoProfile -Command "$p='%%~P'; (Get-Content -Raw $p).Replace('{VERSION}','%VER%') | Set-Content -NoNewline $p" || goto fail
 )
 
 rem ---- 4. Zip -----------------------------------------------------------------------------------
 rem Windows 10 and 11 ship tar.exe, which writes a standard zip.
 tar -a -c -f "%~dp0dist\%NAME%.zip" -C "%STAGE%" INSTALL.txt CHANGELOG.md mods licenses || goto fail
+tar -a -c -f "%~dp0dist\%VNAME%.zip" -C "%VSTAGE%" INSTALL.txt CHANGELOG.md mods licenses || goto fail
 tar -a -c -f "%~dp0dist\%LNAME%.zip" -C "%LSTAGE%" INSTALL.txt CHANGELOG.md bin mods licenses || goto fail
-for %%N in ("%NAME%" "%LNAME%") do (
+for %%N in ("%VNAME%" "%NAME%" "%LNAME%") do (
   powershell -NoProfile -Command "'%%~N.zip  sha256:' + (Get-FileHash -Algorithm SHA256 '%~dp0dist\%%~N.zip').Hash.ToLower()" || goto fail
 )
 
 echo.
-echo Made dist\%NAME%.zip and dist\%LNAME%.zip
+echo Made dist\%VNAME%.zip, dist\%NAME%.zip and dist\%LNAME%.zip
 goto done
 
 :fail
