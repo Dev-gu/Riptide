@@ -54,6 +54,16 @@ Criminal Profile natives (GPL-3.0) - WorldSmith/WorldSmithTrainerVI (git.gtahub.
   Trainer VI found. Only those facts are used; no WorldSmith code is included. Riptide's code (src/player.cpp) is
   its own.
 
+Kerosene 0.12.0 (MIT) - https://github.com/ACDevkit/Kerosene
+  World > Sandbox (src/sandbox.cpp, by Gamen0ut), the ped and vehicle lists, animal controls, live outfits
+  (src/metaped.cpp) and the Focus refill (after woxa99 and Gamen0ut), changed for Riptide.
+
+IMZ Map Editor (MIT)
+  Riptide\props.txt is its prop catalogue.
+
+LARP Spotify Radio (GPL-3.0) - https://github.com/alexguale0508/LARP-SpotifyRadio
+  World > Spotify Radio switches this separate mod on and off. It is not included, and neither is any of its code.
+
 MinHook (BSD 2-Clause) - https://github.com/TsudaKageyu/minhook
   Linked into ViceHook.dll. Copyright (C) 2009-2017 Tsuda Kageyu.
 

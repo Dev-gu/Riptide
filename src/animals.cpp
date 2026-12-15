@@ -358,8 +358,8 @@ void becameAnimal(const Ped& me) {
         util::notify(i18n::tr("%s lives in the water: it can't get along on land. Become it in the water, or teleport it to the sea").c_str(),
                      g_label.c_str());
     else if (g_on)
-        util::notify(i18n::tr(g_bird ? "Animal controls: R attack, Space take off / land, E call. Pad: B, A, X. In the air: W forward, Space / Ctrl up and down"
-                                     : "Animal controls: R attack, Space jump, E call. Pad: B attack, A jump, X call").c_str());
+        util::notify(i18n::tr(g_bird ? "Animal controls: R or left click attack, Space take off / land, E call. Pad: B, A, X. In the air: W forward, Space / Ctrl up and down"
+                                     : "Animal controls: R or left click attack, Space jump, E call. Pad: RT or B attack, A jump, X call").c_str());
 }
 
 void tick(double now) {
@@ -392,8 +392,17 @@ void tick(double now) {
         snd = ui::keyPressed('E');
         if (g_flying && ui::keyPressed('X')) takeOff();
     }
+    // The usual attack buttons too: left click and the right trigger.
+    static bool s_fire = false;
+    DWORD front = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &front);
+    bool fire = front == GetCurrentProcessId() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
     util::Pad pad;
-    if (util::padState(&pad)) {
+    const bool hasPad = util::padState(&pad);
+    if (hasPad && pad.rightTrigger > 100) fire = true;
+    if (fire && !s_fire && !g_flying && !ui::isOpen() && !ui::textInputActive()) att = true;
+    s_fire = fire;
+    if (hasPad) {
         const WORD down = WORD(pad.buttons & ~g_padPrev);
         g_padPrev = pad.buttons;
         if (!ui::isOpen()) {

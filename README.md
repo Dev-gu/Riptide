@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/riptide-logo.png" alt="Riptide" width="640"></p>
 
 <p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b><br>
-Xbox Series build 1.0.2.1 &middot; runs on <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
+Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
 
 <p align="center"><img src="docs/screenshots/menu-esp-hitboxes.png" alt="Riptide's main menu with ESP and hitboxes in game" width="820"></p>
 
@@ -25,6 +25,9 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |
 | **World & Fun** | Time, weather, traffic and ped density, clear area; meteor showers, orbital strike, black hole, tornado, earthquake, fireworks, car and ped rain, all in the game's world so they show in recordings. |
+| **Sandbox** | Vehicle Gun, Telekinesis, Force Field, Gravity Inverter, Freeze / Gravity / Ragdoll / Money guns, Zombie Mode, Ejector Seat, Dash and more. |
+| **Animals** | Play as any animal, with attacks and calls. |
+| **Spotify Radio** | On/off, song keys and volume for the separate Spotify Radio mod. |
 | **Vehicles & Weapons** | Every vehicle by category, repair, indestructible, engine power, No Trackers, car alarm removal; every weapon, loadouts, infinite ammo, explosive rounds. |
 | **Bodyguards** | Recruit nearby people as a squad that follows and fights for you. |
 
@@ -70,6 +73,17 @@ LARP opens its own settings on F10, so use Teleport > Free Cam & No Clip for the
    mods\Riptide\
    ```
 4. Start the game through darner. Press **F4** (controller: **RB + d-pad left**).
+
+### VODKA
+
+Use the darner zip and copy its `mods` files into `%LOCALAPPDATA%\VODKA\mods`. Start the game through VODKA and press **F4**.
+VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Menu Settings > Hotkeys shows them. The Hulk grab
+and stomp are on T and Z.
+
+### Spotify Radio (optional)
+
+This is a [separate mod](https://github.com/alexguale0508/LARP-SpotifyRadio) (GPL-3.0). With its files in the `mods`
+folder, World > Spotify Radio turns it on and off. Riptide doesn't include it.
 
 ### Updating and uninstalling
 
@@ -139,6 +153,10 @@ in [CHANGELOG.md](CHANGELOG.md).
   game's camera code that it found.
 - **WorldSmith Trainer VI** (GPL-3.0): Keep Professional Profile uses the Criminal Profile natives and level
   numbers it found. No WorldSmith code is included.
+- **Kerosene 0.12** (MIT): the Sandbox by Gamen0ut, the newer ped and vehicle lists, animal controls, live outfits, and
+  Infinite Focus after woxa99 and Gamen0ut.
+- **IMZ Map Editor** (MIT): the prop catalogue.
+- **LARP Spotify Radio** by Alex Guale Munoz and contributors (GPL-3.0): Riptide has switches for it. None of its code is included.
 - **ViceHook** (MIT), the script hook Riptide runs on, and the other projects listed in
   [release/THIRD-PARTY.txt](release/THIRD-PARTY.txt).
 - Location positions: GTA VI Landmarks Data by GTADB.ORG and contributors (CC BY 4.0).

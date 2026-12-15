@@ -1,5 +1,32 @@
 # Riptide changelog
 
+## 1.6.0 (2026-12-15)
+
+**New**
+
+- **VODKA support.** Riptide runs under the VODKA launcher. Hotkeys that clash with VODKA's own F5-F10 move by
+  themselves, and the Hulk grab and stomp keys there are T and Z.
+- **Newer people, animals and vehicles** from Kerosene 0.12: about 2,500 ped models, animals sorted by class and
+  habitat, and more vehicles.
+- **Play as an animal** can attack: it pounces and bites (left click, R or the right trigger).
+- **Sandbox** (World), from Kerosene 0.12: Vehicle Gun, Telekinesis, Force Field, Gravity Inverter, Freeze, Gravity,
+  Ragdoll and Money guns, Zombie Mode, Ejector Seat, Dash, Low-Gravity Cars, Fire Trail and more.
+- **Prop Library** (Object Spawner): 15,000+ props by category, from the IMZ Map Editor's catalogue.
+- **Spotify Radio page** (World): switches for the separate Spotify Radio mod, if you have it: on and off, the song,
+  play, next and previous, and volume. Off mutes it at once; the station itself is put in when the game starts.
+
+**Fixed**
+
+- **Unlimited Focus** filled the wrong bar and did nothing. Focus now stays full.
+- **Saved outfits** keep every piece (shirt, pants, hat, hair, beard) and go on where you stand, without a respawn.
+  Clothes the character doesn't own can be worn. Looks saved before 1.6.0 that lost their clothes must be saved again.
+- **Original Outfit** no longer brings Jason back with the last hat and no shirt.
+- **Superhuman strength** only throws someone you attacked. Bumping into people, doors and fights near you don't set
+  it off. Punches with X on a controller count now.
+- **Super Jump and the Hulk jump** rise all the way, every time. The game used to cancel some of them.
+- **Hulk landings**: he stands up straight after a stomp, and the dust is a low cloud that clears quickly, not a spout.
+- Sandbox toys that lift people (Gravity Gun, Gravity Inverter, Ejector Seat) now really lift them.
+
 ## 1.5.6 (2026-12-10)
 
 - **Keep Professional Profile** replaces Keep Perfect Stats on the Player page: Jason's and Lucia's Criminal Profile
