@@ -226,6 +226,7 @@ std::string wornList() {
         if (o.worn) s += util::fmt("%s%08X", s.empty() ? "" : ",", o.item);
     return s;
 }
+void ownClothes(const std::vector<uint32_t>& listed);  // below: the game's own shirt and pants back on
 void applyList(const std::string& list, std::string what) {
     jobs::post(("Changing into " + what).c_str(), [list, what] {
         if (!reload()) return util::notify("Wardrobe unavailable: %s", g_cWhy.c_str());
@@ -253,6 +254,7 @@ void applyList(const std::string& list, std::string what) {
         clearStoryOutfit();
         const bool built = game::rebuildStoryCharacter(charHash());
         WAIT(200);
+        ownClothes(want);
         reload();
         util::notify(built ? "%s: %s (%d item%s changed)" : "%s: %s saved in the wardrobe (%d) but the character didn't rebuild",
                      whoName(), what.c_str(), n, n == 1 ? "" : "s");
@@ -422,6 +424,41 @@ bool lacksOwnClothes(const Ped& p, const std::vector<metaped::Worn>& want) {
         if (x.keyAt < 0 && !hasItem(on, x.item) && metaped::covers(x.cat) && !metaped::pieceKey(p, x.item, &k, nullptr)) return true;
     }
     return false;
+}
+// After a respawn with a list of wardrobe items (an original outfit saved before 1.6.0 has only those): the game's own
+// look for the character, its default shirt and pants included, without catalog clothes that aren't on the list (in game
+// a respawn kept the last look's hat and left out the shirt).
+void ownClothes(const std::vector<uint32_t>& listed) {
+    const Ped p = livePed();
+    if (!p.valid()) return;
+    std::vector<metaped::Component> before, now;
+    if (metaped::look(p, &before, nullptr) && metaped::dress(p, {}, nullptr))
+        for (int i = 0; i < 40; ++i) {
+            WAIT(50);
+            if (metaped::look(p, &now, nullptr) && metaped::differs(before, now)) { WAIT(400); break; }
+        }
+    std::vector<metaped::Worn> want = everyPiece(p);
+    const size_t had = want.size();
+    want.erase(std::remove_if(want.begin(), want.end(), [&](const metaped::Worn& x) {
+                   return catalog(x.item) && !metaped::hair(x.cat) && !metaped::bodyPart(x.cat) && x.cat != util::joaat("boots") &&
+                          std::find(listed.begin(), listed.end(), x.item) == listed.end(); }), want.end());
+    const int off = int(had - want.size());
+    // Jason's record gives no top back once another has been on (in game, 2026-12-15): his default black T-shirt and
+    // boots, read off him in a game where nothing had been changed.
+    int added = 0;
+    if (whoMale()) {
+        auto wearsAny = [&](std::initializer_list<const char*> cats) {
+            for (const metaped::Worn& x : want)
+                for (const char* c : cats)
+                    if (x.cat == util::joaat(c)) return true;
+            return false;
+        };
+        auto add = [&](uint32_t cat, uint32_t item) { metaped::Worn w; w.cat = cat; w.item = item; want.push_back(w); ++added; };
+        if (!wearsAny({"tshirts", "shirts", "tops", "jackets", "coats", "hoodies", "vests", "tanktops"})) add(util::joaat("tshirts"), 0xDD10F442u);
+        if (!wearsAny({"boots", "shoes", "sneakers", "sandals", "footwear"})) add(util::joaat("boots"), 0x659CEB3Eu);
+    }
+    util::log("wardrobe: %s in the game's own clothes: %d pieces, %d not on the list, %d default ones added", whoName(), int(had), off, added);
+    if (off || added) exactly(p, want, nullptr);
 }
 // The story character's own ped when its clothes can be changed where it stands.
 Ped livePed() {

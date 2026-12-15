@@ -34,6 +34,7 @@ void buildMenus() {
     const int hitboxM = hitbox::buildMenu();
     const int funM = fun::buildMenu();
     const int sandboxM = sandbox::buildMenu();
+    const int spotifyM = spotify::buildMenu();
     const int objectsM = objects::buildMenu();
     const int timeM = world::buildTime();
     const int mission = world::buildMission();
@@ -77,6 +78,7 @@ void buildMenus() {
         .link("Fun", funM, "Meteor showers, meteor strikes, car and ped rain, black holes, tornadoes and shockwaves.")
         .link("Sandbox", sandboxM, "Vehicle Gun, Telekinesis, Force Field, Gravity Inverter, Freeze / Gravity / Ragdoll / Money "
               "guns, Zombie Mode, Ejector Seat, Dash and more (from Kerosene 0.12).")
+        .link("Spotify Radio", spotifyM, "Your Spotify on the WKTT radio station: on or off, song keys and volume.")
         .link("Mission", mission, "Force a mission fail.");
     ui::get(visGroup)
         .link("ESP & HUD", visualsM, "ESP boxes, waypoint marker, crosshair, radar, info panel, hide from capture.")
@@ -152,6 +154,7 @@ void uiMain() {
             hitbox::tick(now);
             fun::tick(now);
             sandbox::tick(now);
+            spotify::tick(now);
             objects::tick(now);
             game::transformTick(now);
             npc::tick(now);
