@@ -360,6 +360,10 @@ Menu& Menu::info(std::string l, std::string d, std::function<std::string()> v) {
 Menu& Menu::exp() { if (!items.empty()) items.back().badge = Badge::Exp; return *this; }
 Menu& Menu::na() { if (!items.empty()) items.back().badge = Badge::NA; return *this; }
 Menu& Menu::val(std::function<std::string()> v) { if (!items.empty()) items.back().value = std::move(v); return *this; }
+Menu& Menu::star(std::function<bool()> is, std::function<void()> flip) {
+    if (!items.empty()) items.back().starred = std::move(is), items.back().flipStar = std::move(flip);
+    return *this;
+}
 Menu& Menu::tag(uint64_t t) { if (!items.empty()) items.back().tag = t; return *this; }
 
 static void runRebuild(int id) {
@@ -399,6 +403,15 @@ void open() {
     g_snap = true;
 }
 void close() { g_open = false; g_blockLinger = true; }
+void openAt(const std::vector<int>& path) {
+    g_nav.clear();
+    for (int id : path) push(id);
+    open();
+}
+bool inPath(int id) {
+    for (const Frame& f : g_nav) if (f.menu == id) return true;
+    return false;
+}
 bool isOpen() { return g_open; }
 bool hidden() { return settings.cleanMode && !g_open; }
 
@@ -1103,7 +1116,10 @@ void adjust(Item& it, int dir) {
 void activate(Item& it) {
     switch (it.type) {
     case Type::Action:
-        if (gateExperimental(it) && it.fn) it.fn();
+        if (gateExperimental(it) && it.fn) {
+            const auto fn = it.fn;  // it may rebuild the page, and this row with it
+            fn();
+        }
         break;
     case Type::Toggle: adjust(it, +1); break;
     case Type::Link:
@@ -1156,6 +1172,15 @@ bool labPress() {
     activate(items[size_t(f.sel)]);
     return true;
 }
+bool labStar() {
+    const Item* it = currentItem();
+    if (!it || !it->flipStar) return false;
+    const auto flip = it->flipStar;
+    flip();
+    refresh();
+    return true;
+}
+
 bool labAdjust(int dir) {
     if (g_nav.empty() || !g_open) return false;
     Frame& f = g_nav.back();
@@ -1250,7 +1275,36 @@ void navigate() {
             if (g_btn[B_RIGHT].fired) { f.sel = std::min(n - 1, f.sel + page); g_snap = true; }
             clampScroll(f, n);
         }
-        if (g_btn[B_SELECT].pressed) { activate(items[size_t(f.sel)]); return; }  // may push / pop
+        Item& cur = items[size_t(f.sel)];
+        if (cur.flipStar) {
+            // A row that can be a favorite: F marks it. On a controller A does both: a tap selects (as it's let go),
+            // holding it marks. (X and the rest still reach the game while the menu is open; A doesn't.)
+            static int heldSel = -1, heldMenu = -1;
+            static double heldAt = 0;
+            const double now = util::now();
+            bool flip = g_pressedNow['F'];
+            if (g_pressedNow[VK_GAMEPAD_A]) heldSel = f.sel, heldMenu = f.menu, heldAt = now;
+            if (heldSel == f.sel && heldMenu == f.menu) {
+                if (!g_down[VK_GAMEPAD_A]) {
+                    heldSel = -1;
+                    activate(cur);
+                    return;
+                }
+                if (now - heldAt > 0.45) heldSel = -1, flip = true;
+            } else {
+                heldSel = -1;
+            }
+            if (flip) {
+                const auto fn = cur.flipStar;
+                fn();
+                refresh();
+                return;
+            }
+            if (g_btn[B_SELECT].pressed && !g_pressedNow[VK_GAMEPAD_A]) { activate(cur); return; }
+        } else if (g_btn[B_SELECT].pressed) {
+            activate(cur);  // may push / pop
+            return;
+        }
     }
     if (g_btn[B_BACK].pressed) pop();
 }
@@ -1545,6 +1599,10 @@ void drawMenu() {
             if (!sel && (idx & 1) && g_look.stripes && (th::RowStripe & 0xFF)) rect(x, rowY, w, th::RowH, th::RowStripe);
             float lx = x + th::PadX + (sel ? PX(4) : 0.f);
             float end = drawValue(it, right, rowY, cy, sel, lx + estW(it.label, th::TextRow));
+            if (it.starred && it.starred()) {
+                text("\xE2\x98\x85", end, cy, th::TextRow, 0xFFD15CFF, 2);
+                end -= UX(20);
+            }
             uint32_t col = it.badge == Badge::NA ? th::TextMuted : sel ? th::TextSel : th::Text;
             if (it.type == Type::Info && !sel) col = th::TextDim;
             text(fit(it.label, end - lx, th::TextRow), lx, cy, th::TextRow, col, 0);
@@ -1599,6 +1657,7 @@ void drawMenu() {
         h.push_back({g_usingPad ? "D-Pad" : "\xE2\x86\x91 \xE2\x86\x93", "Move"});
         if (adj || page) h.push_back({"\xE2\x86\x90 \xE2\x86\x92", page ? "Page" : "Adjust"});
         h.push_back({g_usingPad ? "A" : "Enter", "Select"});
+        if (cur && cur->flipStar) h.push_back({g_usingPad ? "Hold A" : "F", "Favorite"});
         h.push_back({g_usingPad ? "B" : "Bksp", "Back"});
         h.push_back({g_usingPad ? std::string(padMenuName()) : keyName(hotkey(Hotkey::Menu)), "Close"});
         hints(h, x, w, y + fh * 0.5f);
@@ -1748,6 +1807,12 @@ void tick(double now, float dt) {
     if (std::fabs(g_descT - g_descH) < 0.0005f) g_descH = g_descT;
     static double nextMetrics = 0;
     if (now >= nextMetrics) { updateWindowMetrics(); nextMetrics = now + 0.5; }
+}
+void box(float x, float y, float w, float h, float radiusPx, uint32_t c) { rbox(x, y, w, h, radiusPx, c); }
+void keyHints(const std::vector<std::pair<std::string, std::string>>& list, float x, float w, float cy) {
+    std::vector<Hint> h;
+    for (const auto& p : list) if (!p.first.empty()) h.push_back({p.first, p.second});
+    hints(h, x, w, cy);
 }
 // After everything else has drawn, so ESP lines and hitboxes stay behind the menu.
 void draw() {

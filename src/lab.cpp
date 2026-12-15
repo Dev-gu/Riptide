@@ -1740,7 +1740,8 @@ void run(const std::vector<std::string>& lines) {
             util::log("lab: menu %s%s", ok ? "ok" : "FAILED: ", err.c_str());
             util::log("lab: rows %s", ui::labRows().c_str());
         } else if (cmd == "press") {  // press: Enter on the highlighted row
-            util::log("lab: press %s", ui::labPress() ? "ok" : "FAILED (menu closed?)");
+            const bool mark = arg(1) == "star";  // press star: F, the row becomes a favorite or stops being one
+            util::log("lab: press %s", (mark ? ui::labStar() : ui::labPress()) ? "ok" : "FAILED (menu closed, or that row has no star?)");
             WAIT(0);
             util::log("lab: rows %s", ui::labRows().c_str());
         } else if (cmd == "adj") {  // adj N: Left/Right N times on the highlighted row (negative: left)

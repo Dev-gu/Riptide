@@ -14,6 +14,14 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
+## What's new in 1.8
+
+- **The whole library inside Builder Mode**: press B (L3 on a controller) while you build for every vehicle, ped, animal and
+  object, 15,000+ props included, with one search for all of it. What you highlight stands at the crosshair.
+- **Favorites**: press F on any vehicle, ped, animal or object in a list (hold A on a controller) to keep it at hand, in the
+  spawners and in Builder Mode.
+- **Scenes**: save everything you've built under a name, and load it again any time, where it was or where you are.
+
 ## What's new in 1.7
 
 - **A new look**: rounded panels, real on/off switches, sliders with a knob, and key hints that match what you're holding
@@ -28,7 +36,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 
 | | |
 |---|---|
-| **Builder Mode** (Page Up) | Fly a free cam and build: your saved objects, rocks, vehicles and peds as a see-through ghost where you aim, placed with a click (Choose an Object lists them all). Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
+| **Builder Mode** (Page Up) | Fly a free cam and build with any vehicle, ped, animal or object in the game: a see-through ghost stands where you aim, placed with a click. The Library (B) has it all with search and favorites, and Scenes saves what you built. Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
 | **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
@@ -49,8 +57,8 @@ Everything else is in the [changelog](CHANGELOG.md).
 | Builder Mode: Move & Edit, pointing at a car | Carrying a motorbike to a new spot |
 |---|---|
 | ![Move & Edit hover](docs/screenshots/move-edit-hover.png) | ![Carrying a bike](docs/screenshots/move-edit-carry.png) |
-| **Placing a saved object** | **Placing rocks, with ESP and hitboxes on** |
-| ![Saved object in Builder](docs/screenshots/builder-saved-object.png) | ![Builder Mode](docs/screenshots/builder-mode.png) |
+| **Builder Mode's Library, with favorites** | **Placing a car** |
+| ![Builder Mode's Library](docs/screenshots/builder-library.jpg) | ![Builder Mode](docs/screenshots/builder-mode.jpg) |
 | **Super Strength: one kick, frame by frame** | **The Superhuman page** |
 | ![A kick sends a car flying](docs/screenshots/superhuman-kick.jpg) | ![Superhuman menu](docs/screenshots/superhuman-menu.jpg) |
 | **Color themes: Riptide, Neon Vice, Christmas, Midnight Gold** | **Vehicle preview before you spawn** |
@@ -117,6 +125,7 @@ other mod uses it).
 - Riptide is made for Xbox Series build 1.0.2.1.
 - `ViceHook.log` (next to `ViceHook.dll` or in `mods`) shows what happened. Include it when you ask for help.
 
+- A car in a saved scene comes back with whatever paint the game picks, not the one it had.
 - Vehicle previews can take a few seconds to appear the first time you pick a model: the game is loading it.
 
 ## Keys
@@ -147,7 +156,9 @@ let a hotkey be set to those.
 | Delete what you point at | Delete | B |
 | Next mode (Objects, Vehicles, Peds, Move & Edit) | Tab | Y |
 | Next / previous item | ] / [ | RB / LB |
-| Next / previous shelf | . / , | L3 |
+| Open the Library | B | L3 |
+| Favorite what you're holding | H | |
+| Next / previous shelf | . / , | |
 | Turn | Q / E | d-pad left / right |
 | Raise / lower | R / F | d-pad up / down |
 | Tilt / roll | T / G, Z / X | |

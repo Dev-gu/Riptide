@@ -21,7 +21,7 @@
 
 namespace peds {
 namespace {
-int g_catMenu = -1, g_searchMenu = -1, g_charMenu = -1, g_spawnMenu = -1;
+int g_favMenu = -1, g_catMenu = -1, g_searchMenu = -1, g_charMenu = -1, g_spawnMenu = -1;
 int g_cat = 0;
 // The Animals page (peds.txt's "Animals/<class>/<habitat>", Kerosene 0.12): a list picked there is shown by the category
 // page with g_cat = -2.
@@ -242,6 +242,7 @@ void addModelItems(ui::Menu& menu, const std::vector<int>& idx, const std::strin
         menu.action(pretty, util::fmt("%s this ped%s. Model \"%s\", key 0x%016llX, %s.", spawn ? "Spawn" : "Become", spawn && g_preview ? " where its preview hovers" : "", m.name.c_str(), (unsigned long long)key, st),
                     [key, pretty, spawn] { if (spawn) spawnBeside(key, pretty); else become(key, pretty); });
         if (spawn) menu.tag(key);
+        favs::star(menu, favs::kPed, key, pretty);
         if (m.state < 0) menu.na();
     }
 }
@@ -326,7 +327,23 @@ int buildMenu() {
         })
         .info("Current Model", "The model you're playing as.", [] { return nameOf(game::modelOf(game::me())); });
 
+    g_favMenu = ui::create("Favorite Peds", "ped_favorites");
+    ui::get(g_favMenu).rebuild = [](ui::Menu& m) {
+        const bool spawn = g_spawnHere;
+        for (const favs::Fav f : favs::list(favs::kPed)) {
+            m.action(f.name, util::fmt("%s this ped. Model \"%s\".", spawn ? "Spawn" : "Become", nameOf(f.key).c_str()),
+                     [f, spawn] { if (spawn) spawnBeside(f.key, f.name); else become(f.key, f.name); });
+            if (spawn) m.tag(f.key);
+            favs::star(m, favs::kPed, f.key, f.name);
+        }
+        if (favs::list(favs::kPed).empty())
+            m.info("No Favorites Yet", "Highlight any ped or animal in a list and press F, or hold A on a controller.");
+    };
+
     auto fillCategories = [](ui::Menu& m, bool spawn) {
+        m.link("Favorites", g_favMenu, "Your favorite peds and animals. Press F on any of them in a list to add it, or hold A on a controller.",
+               [spawn] { g_spawnHere = spawn; })
+            .val([] { return favs::list(favs::kPed).empty() ? std::string() : util::fmt("%d", int(favs::list(favs::kPed).size())); });
         m.link("Search All Peds", g_searchMenu, spawn ? "Find a ped by name and spawn it." : "Find a ped model by name.", [spawn] {
              g_spawnHere = spawn;
          });
@@ -525,7 +542,7 @@ namespace {
 bool onSpawnList() {
     if (!g_spawnHere || !g_preview || !ui::isOpen()) return false;
     const int cur = ui::currentMenu();
-    return cur == g_catMenu || cur == g_searchMenu;
+    return cur == g_catMenu || cur == g_searchMenu || cur == g_favMenu;
 }
 
 // Where the preview hovers: g_previewDist m out along the camera's flat forward from you.

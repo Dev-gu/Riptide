@@ -12,7 +12,7 @@ namespace {
 // ---- spawner state ----
 bool g_spawnInside = true, g_despawnPrev = true, g_showRejected = false;
 Vehicle g_last;
-int g_catMenu = -1, g_searchMenu = -1;
+int g_catMenu = -1, g_searchMenu = -1, g_favMenu = -1;
 int g_cat = 0;
 std::string g_lastName;
 bool g_keepYours = true;   // spawned cars are yours: kept from despawning, unlocked, not stolen, no hotwiring
@@ -172,6 +172,7 @@ void addModelItems(ui::Menu& menu, const std::vector<int>& idx, const std::strin
         uint64_t key = m.key;
         std::string pretty = models::prettyName(m.name);
         menu.action(pretty, modelDesc(m), [key, pretty] { spawn(key, pretty); }).tag(key);
+        favs::star(menu, favs::kVehicle, key, pretty);
         if (m.state < 0) menu.na();
     }
 }
@@ -208,7 +209,7 @@ Vehicle needVehicle() {
 bool onSpawnList() {
     if (!g_preview || !ui::isOpen() || game::vehicle().valid()) return false;  // not while you're driving
     const int cur = ui::currentMenu();
-    return cur == g_catMenu || cur == g_searchMenu;
+    return cur == g_catMenu || cur == g_searchMenu || cur == g_favMenu;
 }
 
 float lengthOf(uint64_t key, float* bottom) {
@@ -392,6 +393,17 @@ int buildSpawner() {
         addModelItems(m, all, m.filter);
     };
 
+    g_favMenu = ui::create("Favorite Vehicles", "vehicle_favorites");
+    ui::get(g_favMenu).rebuild = [](ui::Menu& m) {
+        for (const favs::Fav f : favs::list(favs::kVehicle)) {
+            const models::Model* known = models::find(models::VEHICLES, f.key);
+            m.action(f.name, known ? modelDesc(*known) : std::string("Spawn it in front of you."), [f] { spawn(f.key, f.name); }).tag(f.key);
+            favs::star(m, favs::kVehicle, f.key, f.name);
+        }
+        if (favs::list(favs::kVehicle).empty())
+            m.info("No Favorites Yet", "Highlight any vehicle in a list and press F, or hold A on a controller.");
+    };
+
     g_placeMenu = ui::create("Position, Turn & Flip", "vehicle_place");
     ui::get(g_placeMenu).rebuild = [](ui::Menu& m) {
         m.info("Placing", "The last vehicle you highlighted stays up while you adjust it here: go back to the list and select it "
@@ -412,6 +424,8 @@ int buildSpawner() {
                 util::notify(game::deleteEntity(g_last) ? "Deleted %s" : "Couldn't delete %s", g_lastName.c_str());
             })
             .val([] { return game::exists(g_last) ? g_lastName : std::string(); })
+            .link("Favorites", g_favMenu, "Your favorite vehicles. Press F on any vehicle in a list to add it, or hold A on a controller.")
+            .val([] { return favs::list(favs::kVehicle).empty() ? std::string() : util::fmt("%d", int(favs::list(favs::kVehicle).size())); })
             .link("Search All Vehicles", g_searchMenu, "Find any vehicle by name.")
             .action("Spawn by Model Name...",
                     "Type an internal model name exactly as in the game files (e.g. banshee), or a 64-bit key (0x...) "

@@ -1,5 +1,28 @@
 # Riptide changelog
 
+## 1.8.0 (2026-12-15)
+
+**Builder Mode**
+
+- **Library.** B (L3 on a controller) opens every vehicle, ped, animal and object without leaving Builder Mode: by category,
+  with one search across everything, your favorites and what you placed recently. The highlighted one stands at the crosshair;
+  selecting it puts it in your hand. A model name or key can be typed too.
+- **Scenes.** Save This Scene keeps everything you placed or moved. Load it where it was built (you go there first if it's
+  far), or where you are. Save over, rename, take down, delete. Each scene is a text file in `Riptide\scenes`.
+- Clear What I Built takes everything down at once.
+- A bigger building panel in the new look, and people get a plain box instead of a wireframe over them.
+- L3 was Next Shelf. Shelves are in the Library now; the key can be changed back on the Controller page.
+
+**Favorites**
+
+- F on any vehicle, ped, animal or object in a list (hold A on a controller) marks it with a star. Each spawner has a
+  Favorites page, and Builder Mode has one for all of them. Saved Objects became the object favorites, with what you had in it.
+- Favorite scenes are listed first.
+
+**Good to know**
+
+- A car in a scene comes back with paint the game picks.
+
 ## 1.7.0 (2026-12-15)
 
 **New look**

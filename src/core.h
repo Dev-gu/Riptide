@@ -154,6 +154,8 @@ struct Item {
     int target = -1;
     Badge badge = Badge::None;
     std::function<std::string()> value;  // optional right-hand text (Action/Info/Link)
+    std::function<bool()> starred;       // optional: this row can be a favorite, and whether it is one
+    std::function<void()> flipStar;      // F / holding A on it
     uint64_t tag = 0;                    // what the row stands for, for features that follow the highlight (a model key)
     bool adjustable() const { return type == Type::Toggle || type == Type::Int || type == Type::Float || type == Type::List; }
 };
@@ -180,6 +182,7 @@ struct Menu {
     Menu& na();                        // marks the last item unavailable (N/A badge, does nothing)
     Menu& val(std::function<std::string()> v);  // right-hand text for the last item
     Menu& tag(uint64_t t);                      // ui::Item::tag of the last item
+    Menu& star(std::function<bool()> is, std::function<void()> flip);  // the last item can be a favorite (favs::star)
 };
 
 int create(const char* title, const char* image = nullptr);
@@ -188,6 +191,8 @@ void push(int id);
 void pop();
 void open();
 void close();
+void openAt(const std::vector<int>& path);  // open on that page, with the pages before it to go back through
+bool inPath(int id);                        // that page is open or behind the open one
 bool isOpen();
 void refresh();  // re-run the current menu's rebuild()
 int currentMenu();
@@ -196,6 +201,7 @@ const Item* currentItem();
 // highlighted row, move the highlight, and list the open page's rows with their values.
 bool labNav(const std::vector<std::string>& path, std::string* err);
 bool labPress();
+bool labStar();  // F on the highlighted row
 bool labAdjust(int dir);
 bool labMove(int rows);
 std::string labRows();  // the highlighted row of the open menu (nullptr when closed or empty)
@@ -234,6 +240,9 @@ float PY(float py);
 float winAspect();  // width / height
 void rect(float x, float y, float w, float h, uint32_t rgba);
 void text(const std::string& s, float x, float cy, float size, uint32_t rgba, int align);
+void box(float x, float y, float w, float h, float radiusPx, uint32_t rgba);  // a rounded box
+// Key caps with what each does, centred in a width; what doesn't fit is left out from the end.
+void keyHints(const std::vector<std::pair<std::string, std::string>>& hints, float x, float w, float cy);
 // A solid straight line between two window points (fractions 0..1), thickness in pixels. The overlay draws
 // rectangles only, so a slanted line is a run of short axis-aligned bars (one per pixel step across, capped);
 // it is clipped to the window first. Cheap for near-flat lines, about 1 rect per `thick` pixels at 45 degrees.
@@ -290,6 +299,19 @@ extern const char* const kAccentNames[];
 extern const int kAccentCount;
 extern const int kChristmasAccent;
 }  // namespace ui
+
+// Favorites (favorites.cpp): the kinds are Builder Mode's modes in its order, then scenes.
+namespace favs {
+enum Kind { kObject, kVehicle, kPed, kScene, kKinds };
+struct Fav { uint64_t key; std::string name; };
+const std::vector<Fav>& list(int kind);
+bool has(int kind, uint64_t key);
+void add(int kind, uint64_t key, const std::string& name);
+void remove(int kind, uint64_t key);
+void toggle(int kind, uint64_t key, const std::string& name);  // and says so
+int rev();  // goes up with every change
+void star(ui::Menu& m, int kind, uint64_t key, const std::string& name);  // the last row added can be a favorite
+}  // namespace favs
 
 // ============================================================================================
 //  features on the engine (no hook types in their API)
@@ -355,7 +377,11 @@ struct Shelf {               // one shelf of models for Builder Mode
     std::string name;
     std::vector<std::pair<std::string, uint64_t>> items;
 };
-std::vector<Shelf> catalog();  // the presets, your saved objects and the last scan's finds
+std::vector<Shelf> catalog();  // the rocks, the last scan's finds and the whole prop library
+int catalogRev();              // goes up when catalog() would give something else
+void scanAround();             // Scan Around Me
+bool parseKey(const std::string& typed, uint64_t* out);  // "0x..." or a model name
+bool made(const engine::Handle& e);                      // the Object Spawner made it
 }  // namespace objects
 // Visuals: ped and vehicle ESP, waypoint marker, crosshair, radar, info panel (visuals.cpp).
 namespace visuals {

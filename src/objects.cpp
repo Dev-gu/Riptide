@@ -18,10 +18,6 @@ struct Found {
     int hits;
     float dist;
 };
-struct Fav {
-    uint64_t key;
-    std::string name;
-};
 struct Prop { std::string category, name; uint64_t key = 0; };
 
 // Options (saved).
@@ -65,8 +61,8 @@ double g_aimSeen = 0, g_nextAimProbe = 0;
 
 std::vector<Found> g_found;
 bool g_scanning = false;
-std::vector<Fav> g_favs;
-int g_foundMenu = -1, g_favMenu = -1, g_removeMenu = -1;
+int g_scanRev = 0;         // goes up with every finished scan
+int g_foundMenu = -1, g_favMenu = -1;
 
 constexpr float kDeg = 0.0174533f;
 
@@ -89,8 +85,6 @@ std::string sizeText(uint64_t k) {
     return util::fmt("%.1f x %.1f x %.1f m", mx.x - mn.x, mx.y - mn.y, mx.z - mn.z);
 }
 
-std::wstring favPath() { return util::dataDir() + L"objects.txt"; }
-
 void loadPropCatalog() {
     g_props.clear();
     g_propCategories.clear();
@@ -111,57 +105,16 @@ void loadPropCatalog() {
     util::log("objects: loaded %d IMZ prop models in %d categories", int(g_props.size()), int(g_propCategories.size()));
 }
 
-void saveFavs() {
-    std::string out = "# Riptide saved objects: KEY name\n";
-    for (const Fav& f : g_favs) out += keyText(f.key) + " " + f.name + "\n";
-    if (!util::writeFile(favPath(), out)) util::notify("Couldn't save objects.txt");
-}
-
-void loadFavs() {
-    g_favs.clear();
-    for (const std::string& raw : util::readLines(favPath())) {
-        const std::string s = util::trim(raw);
-        if (s.empty() || s[0] == '#') continue;
-        const size_t sp = s.find(' ');
-        const std::string k = s.substr(0, sp);
-        const uint64_t key = strtoull(k.c_str() + (k.size() > 2 && k[1] == 'x' ? 2 : 0), nullptr, 16);
-        if (!key) continue;
-        g_favs.push_back({key, sp == std::string::npos ? keyText(key) : util::trim(s.substr(sp + 1))});
-    }
-}
-
-bool isFav(uint64_t key) {
-    for (const Fav& f : g_favs) if (f.key == key) return true;
-    return false;
-}
-
 void addFav(uint64_t key, const std::string& name) {
     if (!key) return util::notify("No object to save yet");
-    if (isFav(key)) return util::notify("%s is already saved", name.c_str());
-    g_favs.push_back({key, name});
-    saveFavs();
-    util::notify("Saved %s to Saved Objects", name.c_str());
+    if (favs::has(favs::kObject, key)) return util::notify("%s is already a favorite", name.c_str());
+    favs::add(favs::kObject, key, name);
+    util::notify("%s is a favorite now", name.c_str());
 }
 
 void prune() {
     g_spawned.erase(std::remove_if(g_spawned.begin(), g_spawned.end(), [](const Object& o) { return !game::exists(o); }), g_spawned.end());
     if (!game::exists(g_last)) g_last = Object{};
-}
-
-// "0x..." or bare hex (16 digits) is a key; anything else is hashed as a model name.
-bool parseKey(const std::string& typed, uint64_t* out) {
-    std::string s = util::trim(typed);
-    if (s.empty()) return false;
-    bool hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-    if (hex) s = s.substr(2);
-    if (!hex && s.size() == 16 && s.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) hex = true;
-    if (hex) {
-        if (s.empty() || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return false;
-        *out = strtoull(s.c_str(), nullptr, 16);
-    } else {
-        *out = util::modelKey(s);
-    }
-    return *out != 0;
 }
 
 float radiusOf(uint64_t key) {
@@ -400,6 +353,7 @@ void scan() {
         for (auto& [k, f] : seen) v.push_back(f);
         std::sort(v.begin(), v.end(), [](const Found& a, const Found& b) { return a.dist < b.dist; });
         g_found = v;
+        ++g_scanRev;
         g_scanning = false;
         util::log("objects: scan %d rays, %d object models", rays, int(v.size()));
         util::notify(v.empty() ? "No objects found around you" : "Found %d object models: Nearby Objects lists them", int(v.size()));
@@ -416,6 +370,7 @@ void addFoundRows(ui::Menu& m) {
                  [k, nm] { spawn(k, nm); })
             .val([f] { return util::fmt("%.0f m", f.dist); })
             .tag(k);
+        favs::star(m, favs::kObject, k, nm);
     }
 }
 
@@ -480,6 +435,7 @@ void reset() {
     g_want = 0;
     g_hold = false;
     dropPreview();
+    if (!g_found.empty()) ++g_scanRev;
     g_found.clear();
 }
 
@@ -495,20 +451,18 @@ void labState() {
     }
     util::log("lab: objects spawned %d, last %s, aimed %s, found %d, favs %d", int(g_spawned.size()),
               game::exists(g_last) ? keyText(g_lastKey).c_str() : "none", g_aimKey ? keyText(g_aimKey).c_str() : "none",
-              int(g_found.size()), int(g_favs.size()));
+              int(g_found.size()), int(favs::list(favs::kObject).size()));
 }
 
 void labSpawn(uint64_t key) { spawn(key, "Object " + keyText(key).substr(2, 8)); }
 void labScan() { scan(); }
 
 int buildMenu() {
-    loadFavs();
     loadPropCatalog();
     const int id = ui::create("Object Spawner", "object_spawner");
     g_mainMenu = id;
     g_foundMenu = ui::create("Nearby Objects", "object_nearby");
-    g_favMenu = ui::create("Saved Objects", "object_saved");
-    g_removeMenu = ui::create("Remove Saved Objects", "object_saved_remove");
+    g_favMenu = ui::create("Favorite Objects", "object_saved");
     const int presetM = ui::create("Rocks & Stones", "object_presets");
     g_presetMenu = presetM;
     g_propMenu = ui::create("Prop Library", "object_prop_library");
@@ -551,8 +505,8 @@ int buildMenu() {
         if (g_aimKey) m.tag(g_aimKey);
         m.link("Nearby Objects", g_foundMenu, "Every object model around you: scan, then spawn any of them.")
             .val([] { return g_scanning ? std::string("scanning") : g_found.empty() ? std::string() : util::fmt("%d", int(g_found.size())); });
-        m.link("Saved Objects", g_favMenu, "Objects you saved, with your names for them.")
-            .val([] { return g_favs.empty() ? std::string() : util::fmt("%d", int(g_favs.size())); });
+        m.link("Favorites", g_favMenu, "Your favorite objects, the ones you saved before included. Press F on any object in a list to add it, or hold A on a controller.")
+            .val([] { return favs::list(favs::kObject).empty() ? std::string() : util::fmt("%d", int(favs::list(favs::kObject).size())); });
         m.link("Rocks & Stones", presetM, "The boulders and stones the meteor showers use.");
         m.link("Prop Library", g_propMenu, "Browse the IMZ Map Editor catalogue of 15,000+ props by category; each entry spawns through Riptide's safe object spawner.")
             .val([] { return g_props.empty() ? std::string("props.txt not installed") : util::fmt("%d models", int(g_props.size())); });
@@ -565,11 +519,11 @@ int buildMenu() {
         });
         m.link("Object Options", optsM, "Distance, frozen or loose, on the ground, solid, turn, despawn previous.")
             .val([] { return util::fmt("%d m, %s", g_dist, g_frozen ? "frozen" : "loose"); });
-        m.action("Save Last Spawned...", "Add the last object you spawned to Saved Objects, with a name you type.", [] {
+        m.action("Save Last Spawned...", "Add the last object you spawned to your favorites, with a name you type.", [] {
             prune();
             if (!g_lastKey) return util::notify("Spawn an object first");
             const uint64_t k = g_lastKey;
-            if (isFav(k)) return util::notify("It's already in Saved Objects");
+            if (favs::has(favs::kObject, k)) return util::notify("It's already a favorite");
             ui::textInput("Name for this object:", "Object " + keyText(k).substr(2, 8), [k](const std::string& typed) {
                 const std::string nm = util::trim(typed);
                 addFav(k, nm.empty() ? keyText(k) : nm);
@@ -627,6 +581,7 @@ int buildMenu() {
                 const uint64_t key = p.key;
                 m.action(name, util::fmt("Spawn prop model %s (0x%016llX). The game will validate it when selected.", p.name.c_str(),
                                          (unsigned long long)key), [key, name] { spawn(key, name); }).tag(key);
+                favs::star(m, favs::kObject, key, name);
             }
         };
     }
@@ -642,31 +597,20 @@ int buildMenu() {
     };
 
     ui::get(g_favMenu).rebuild = [](ui::Menu& m) {
-        for (const Fav& f : g_favs) {
-            const Fav c = f;
+        for (const favs::Fav c : favs::list(favs::kObject)) {
             m.action(c.name, util::fmt("Spawn it in front of you. Key %s, %s.", keyText(c.key).c_str(), sizeText(c.key).c_str()),
                      [c] { spawn(c.key, c.name); })
                 .tag(c.key);
+            favs::star(m, favs::kObject, c.key, c.name);
         }
-        if (g_favs.empty()) m.info("None Saved Yet", "Spawn an object, then Save Last Spawned on the Object Spawner page.");
-        else m.link("Remove Saved Objects", g_removeMenu, "Take objects off this list.");
-    };
-    ui::get(g_removeMenu).rebuild = [](ui::Menu& m) {
-        for (size_t i = 0; i < g_favs.size(); ++i) {
-            const uint64_t k = g_favs[i].key;
-            m.action("Remove " + g_favs[i].name, "Take it off Saved Objects (spawned copies stay).", [k] {
-                g_favs.erase(std::remove_if(g_favs.begin(), g_favs.end(), [k](const Fav& f) { return f.key == k; }), g_favs.end());
-                saveFavs();
-                util::notify("Removed");
-                ui::refresh();
-            });
-        }
-        if (g_favs.empty()) m.info("None Saved", "Nothing to remove.");
+        if (favs::list(favs::kObject).empty())
+            m.info("No Favorites Yet", "Highlight any object in a list and press F, or hold A on a controller.");
     };
 
     for (const Preset& p : kPresets) {
         const Preset c = p;
         ui::get(presetM).action(c.name, util::fmt("Spawn it in front of you. Key %s.", keyText(c.key).c_str()), [c] { spawn(c.key, c.name); }).tag(c.key);
+        favs::star(ui::get(presetM), favs::kObject, c.key, c.name);
     }
     return id;
 }
@@ -683,22 +627,45 @@ const persist::Reg kPrefs([] {
 });
 
 std::vector<Shelf> catalog() {
-    // Saved objects first (Builder opens on them), then the rocks, then the last scan.
+    // The rocks, the last scan, then every prop by category (Builder Mode puts your favorites before them).
     std::vector<Shelf> out;
-    if (!g_favs.empty()) {
-        Shelf fav{"Saved Objects", {}};
-        for (const Fav& f : g_favs) fav.items.push_back({f.name, f.key});
-        out.push_back(fav);
-    }
     Shelf pre{"Rocks & Stones", {}};
     for (const Preset& p : kPresets) pre.items.push_back({p.name, p.key});
     out.push_back(pre);
     if (!g_found.empty()) {
-        Shelf scan{"Nearby Objects (from the last scan)", {}};
-        for (const Found& f : g_found) scan.items.push_back({util::fmt("%s  (%.0f m)", keyText(f.key).c_str(), f.dist), f.key});
+        Shelf scan{"Nearby Objects", {}};
+        for (const Found& f : g_found) scan.items.push_back({util::fmt("Object %s  (%.0f m)", keyText(f.key).substr(2, 8).c_str(), f.dist), f.key});
         out.push_back(scan);
     }
+    const size_t first = out.size();
+    for (const std::string& c : g_propCategories) out.push_back({c, {}});
+    for (const Prop& p : g_props) {
+        const size_t i = size_t(std::lower_bound(g_propCategories.begin(), g_propCategories.end(), p.category) - g_propCategories.begin());
+        out[first + i].items.push_back({models::prettyName(p.name), p.key});
+    }
     return out;
+}
+int catalogRev() { return g_scanRev; }
+void scanAround() { scan(); }
+bool made(const engine::Handle& h) {
+    const Entity e = toEntity(h);
+    return std::find(g_spawned.begin(), g_spawned.end(), e) != g_spawned.end();
+}
+
+// "0x..." or bare hex (16 digits) is a key; anything else is hashed as a model name.
+bool parseKey(const std::string& typed, uint64_t* out) {
+    std::string s = util::trim(typed);
+    if (s.empty()) return false;
+    bool hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+    if (hex) s = s.substr(2);
+    if (!hex && s.size() == 16 && s.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) hex = true;
+    if (hex) {
+        if (s.empty() || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return false;
+        *out = strtoull(s.c_str(), nullptr, 16);
+    } else {
+        *out = util::modelKey(s);
+    }
+    return *out != 0;
 }
 
 }  // namespace objects
