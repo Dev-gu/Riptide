@@ -23,7 +23,8 @@
 - **Original Outfit** no longer brings Jason back with the last hat and no shirt.
 - **Superhuman strength** only throws someone you attacked. Bumping into people, doors and fights near you don't set
   it off. Punches with X on a controller count now.
-- **Super Jump and the Hulk jump** rise all the way, every time. The game used to cancel some of them.
+- **The Hulk jump** rises all the way, every time. The game used to cancel it. (Superhuman's Super Jump is unchanged: it
+  needs you to be moving under VODKA; from standing still it's only a small hop.)
 - **Hulk landings**: he stands up straight after a stomp, and the dust is a low cloud that clears quickly, not a spout.
 - Sandbox toys that lift people (Gravity Gun, Gravity Inverter, Ejector Seat) now really lift them.
 
