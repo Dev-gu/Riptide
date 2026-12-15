@@ -95,7 +95,7 @@ bool g_hop = false;         // a stomp's hop: the stomp lands with it
 // landed (in game, 2026-12-14: the stomp's curl-up).
 float g_standAbove = 1.0f;
 float g_hopFromZ = 0.f;  // where the stomp's hop left the ground
-// The super jump's and the stomp's hop's climb, flown by position (sh_powers.h: the game takes nearly all of a
+// The stomp's hop's climb, flown by position (sh_powers.h: the game takes nearly all of a
 // speed set on a jumping body; in game, 2026-12-14, his "super" jump rose 0.3 m).
 features::Launch g_climb;
 Entity g_pendingCar{};      // a car whose riders are being pulled out: lifted once they're clear
@@ -457,10 +457,10 @@ void tickAir(const Ped& me) {
         g_ql = features::QuickLand{};
     } else if (g_o.jump && jumping && !g_wasJumping && PED::IS_PED_ON_FOOT(me)) {
         const Vector3 f = ENTITY::GET_ENTITY_FORWARD_VECTOR(me);
-        // The climb is flown now (it used to be a speed the game mostly ignored), so the power scales the height
-        // (100%: about 25 m up and 30 m on; 200%: twice the height), not the speed, which would square it.
-        const float k = std::sqrt(float(g_o.jumpPower) / 100.f);
-        features::startLaunch(g_climb, me, v3(f.x * 10.f * k, f.y * 10.f * k, 22.f * k));
+        // One push, as in 1.5.6 (Dev-gu, 2026-12-15: the flown climb is out, here and in Superhuman).
+        const float k = float(g_o.jumpPower) / 100.f;
+        g_climb.on = false;
+        ENTITY::SET_ENTITY_VELOCITY(me, v3(f.x * 10.f * k, f.y * 10.f * k, 26.f * k));
         util::log("hulk: super jump (%d%%)", g_o.jumpPower);
         g_air = true;
         g_hop = g_slam = false;

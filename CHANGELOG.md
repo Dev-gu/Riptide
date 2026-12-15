@@ -1,5 +1,10 @@
 # Riptide changelog
 
+## 1.6.1 (2026-12-15)
+
+- **The Hulk jump is the one from 1.5.6 again**: one push, and the game does the rest. 1.6.0 carried him up by position.
+  Not play-tested after the change. In earlier tests under VODKA this jump sometimes barely left the ground.
+
 ## 1.6.0 (2026-12-15)
 
 **New**
