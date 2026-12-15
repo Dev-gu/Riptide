@@ -77,6 +77,7 @@ const Num kNums[] = {
     {"weight", "Body Weight", 1, 10, 1, &features::Options::weight, "%dx", "How many people you weigh, with Heavy Body on."},
     {"ped_force", "People Throw Force", 25, 400, 25, &features::Options::pedForcePct, "%d%%", "How hard people fly."},
     {"car_force", "Car & Object Throw Force", 25, 400, 25, &features::Options::carForcePct, "%d%%", "How hard cars and objects fly."},
+    {"body_spin", "Body Spin", 0, 300, 25, &features::Options::spinPct, "%d%%", "How much a punched person turns in the air. Where your fist or foot meets them decides which way."},
     {"dent_size", "Dent Size", 25, 300, 25, &features::Options::dentPct, "%d%%", "How big a punched car's dent is."},
     {"hits_to_explode", "Car Hits to Explode", 0, 20, 1, &features::Options::hitsToExplode, "%d",
      "Punch the same car this many times (with no 30 s break) and it blows up. 0: never."},

@@ -19,6 +19,14 @@
   Favorites page, and Builder Mode has one for all of them. Saved Objects became the object favorites, with what you had in it.
 - Favorite scenes are listed first.
 
+**Super Strength**
+
+- Punched people turn in the air. Where your fist or foot meets them decides how: a hit to the head tips them over
+  backwards, one off to the side twists them. Body Spin in Superhuman's finer settings sets how much (0 to 300%).
+- One swing sends one person flying, the one nearest your fist. Two people standing together no longer both go.
+- Nobody flies unless your fist or foot really swings. Before, a button press in a fight could count as a hit even when
+  your character only ducked.
+
 **Good to know**
 
 - A car in a scene comes back with paint the game picks.

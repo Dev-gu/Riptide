@@ -480,6 +480,10 @@ struct Fling {
     float up;          // upward part of the speed
     int looseAt;       // a person: the frame they went limp (-1: not yet)
     int preHp = -1;    // a punched person: their health the frame before the hit (-1: not known)
+    Vector3 spin{};    // a punched person: the turn the hit gives them (rad/s, world axes)
+    int spins = 0;     // frames it was given
+    Vector3 axis{};    // hips to head the last frame, and how far that has turned since they went limp (degrees)
+    float turned = 0.f;
 };
 std::vector<Known> g_known;  // what was seen near you: a damage flag is only trusted after it's been seen once
 std::vector<Fling> g_flings;
@@ -544,6 +548,73 @@ bool recentMove(uint64_t now) {
 // 2026-12-15: "I hit things, and sometimes it didn't go off"), so a press that threw nothing within kPressWait, with
 // someone or a vehicle right in front of you, is the hit itself. A press that made you jump, shoot or get in isn't.
 constexpr uint64_t kPressWait = 600;
+// 1.8.0: and only once your fist or foot really swung since the press. Before, a press in a fight counted as the hit
+// after 0.6 s whether or not a punch came (Dev-gu, 2026-12-15: "I won't do the hitting animation and they'll go
+// flying"). Up to kPressMost is waited for it: you may run up to them first.
+constexpr uint64_t kPressMost = 2200;
+constexpr uint64_t kSwingSettle = 180;  // ms after the swing's fastest moment for the game's own damage to come first
+
+// ---- your fists and feet -------------------------------------------------------------------------------
+// Each one's place and speed in your own axes (so running and turning don't count), every frame.
+struct Limb {
+    const char* name;
+    const char* bone;
+    bool foot;
+    bool has = false;
+    Vector3 at{}, local{}, vel{};  // world place, place in your axes, speed in your axes
+    float peak = 0.f;              // the lab: the fastest it went while out in front
+};
+Limb g_limbs[4] = {{"left fist", "skel_l_hand", false}, {"right fist", "skel_r_hand", false}, {"left foot", "skel_l_foot", true}, {"right foot", "skel_r_foot", true}};
+constexpr float kFistSpeed = 3.2f, kFootSpeed = 4.0f;  // m/s, out in front of you: a swing
+double g_limbTime = 0;
+uint64_t g_limbAt = 0;  // the last frame one was swinging
+int g_limbIdx = -1;     // which
+float g_limbTop = 0.f;  // its fastest in this swing
+Vector3 g_limbDir{};    // the way it went then (world)
+void tickLimbs(const Ped& me, uint64_t now) {
+    const double t = util::now();
+    const float dt = float(t - g_limbTime);
+    g_limbTime = t;
+    const Vector3 f = ENTITY::GET_ENTITY_FORWARD_VECTOR(me);
+    const bool running = ENTITY::GET_ENTITY_SPEED(me) > 2.5f;
+    for (int i = 0; i < 4; ++i) {
+        Limb& l = g_limbs[i];
+        const Vector3 w = PED::GET_PED_BONE_COORDS(me, int(joaat(l.bone)), vec(0, 0, 0));
+        const Vector3 p = ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(me, w);
+        const bool sane = std::fabs(p.x) < 2.f && std::fabs(p.y) < 2.f && std::fabs(p.z) < 2.f;
+        if (l.has && sane && dt > 0.001f && dt < 0.2f) {
+            l.vel = vec((p.x - l.local.x) / dt, (p.y - l.local.y) / dt, (p.z - l.local.z) / dt);
+            const float sp = std::sqrt(l.vel.x * l.vel.x + l.vel.y * l.vel.y + l.vel.z * l.vel.z);
+            const bool out = p.y > 0.3f && sp < 40.f && (l.foot ? p.z > -0.6f : !running || p.z > 0.3f);  // in front; a foot: off the ground (a step isn't a kick); on the run a fist at chest height (arms pump as fast as a running punch, but low)
+            if (out) l.peak = std::max(l.peak, sp);
+            if (out && l.vel.y > 0.f && sp > (l.foot ? kFootSpeed : kFistSpeed)) {
+                if (now - g_limbAt > 300) g_limbTop = 0.f;
+                g_limbAt = now;
+                if (sp > g_limbTop) {
+                    g_limbTop = sp, g_limbIdx = i;
+                    g_limbDir = vec((f.y * l.vel.x + f.x * l.vel.y) / sp, (-f.x * l.vel.x + f.y * l.vel.y) / sp, l.vel.z / sp);
+                }
+            }
+        }
+        l.has = sane;
+        l.local = p;
+        l.at = w;
+    }
+}
+bool swungLately(uint64_t now, uint64_t ms) { return g_limbAt && now - g_limbAt < ms; }
+
+// One person a swing (Dev-gu, 2026-12-15: "if there's two NPCs standing next to me, both of them will go flying").
+// Someone else flies only after a new press, or a new swing of a combo.
+Entity g_personLast;
+uint64_t g_personAt = 0, g_pressEdgeAt = 0;
+bool g_edgeDown = false;
+int g_oneLogs = 0;
+bool swingSpent(const Entity& e, uint64_t now) {
+    if (!g_personAt || e == g_personLast) return false;
+    if (g_pressEdgeAt > g_personAt) return false;
+    return now - g_personAt < 450 || g_limbAt < g_personAt + 150;
+}
+int g_spinMode = 1;  // the lab: 0 none, 1 the game's angular velocity, 2 a pair of forces
 uint64_t g_pressAt = 0;       // the press being followed (0: none)
 bool g_pressDown = false;     // the button was down last frame
 bool g_pressClose = false;    // it was X / Space: the only button that swings at a vehicle (seen in photos)
@@ -977,6 +1048,7 @@ void startFling(const Ped& me, const Entity& e, bool car, const char* why, int l
     }
     // A whip with a gun's butt hits less hard and flatter than a fist (Dev-gu, 1.4.0's play).
     const bool whip = punch && gunInHand(me);
+    if (!car) g_personLast = e, g_personAt = now;
     Fling fl{e, car, obj, why, dx / l, dy / l, b, 0, 0, false, 0.f, keep, hit, false, whip ? 0.55f : 1.f,
              whip ? 0.15f : car ? kCarUp : kPedUp, -1};
     if (!car && !PED::IS_PED_RAGDOLL(e) && knockable(e)) {  // in a fight: into a ragdoll now, not next frame
@@ -986,7 +1058,60 @@ void startFling(const Ped& me, const Entity& e, bool car, const char* why, int l
         vh::invoke<void>(kTaskKnockedOut, e, 1.0f, FALSE);
         fl.knockedOut = true;
     }
+    if (!car && punch && g_opt.spinPct > 0) {
+        // The turn: where the fist or foot met them, from their middle, crossed with the way it pushed. A hit to the
+        // head tips them over backwards, one to the legs takes their feet away, one off to a side twists them.
+        Vector3 r = vec(0, 0, hit.h > 0.f ? hit.h - 1.0f : 0.25f);
+        Vector3 push = vec(fl.dx, fl.dy, 0.15f);
+        const char* with = "no limb";
+        if (swungLately(now, 700) && g_limbIdx >= 0) {
+            const Limb& l = g_limbs[g_limbIdx];
+            with = l.name;
+            const Vector3 c = vec(l.at.x - b.x, l.at.y - b.y, l.at.z - b.z);
+            if (c.x * c.x + c.y * c.y < 1.3f * 1.3f) {
+                // only how far to the side it is of the line from you to them (the rest is reach, not where it hit)
+                const float side = std::clamp(c.x * fl.dy - c.y * fl.dx, -0.35f, 0.35f);
+                r = vec(side * fl.dy, -side * fl.dx, std::clamp(c.z, -0.9f, 0.75f));
+            }
+            push = vec(push.x + 0.6f * g_limbDir.x, push.y + 0.6f * g_limbDir.y, push.z + 0.6f * g_limbDir.z);
+        }
+        const float pl = std::sqrt(push.x * push.x + push.y * push.y + push.z * push.z);
+        const float s = (lv == 0 ? 13.f : lv == 1 ? 17.f : 22.f) * fl.power * float(std::clamp(g_opt.spinPct, 0, 300)) / 100.f / std::max(0.1f, pl);
+        Vector3 w = vec((r.y * push.z - r.z * push.y) * s, (r.z * push.x - r.x * push.z) * s, (r.x * push.y - r.y * push.x) * s);
+        const float wl = std::sqrt(w.x * w.x + w.y * w.y + w.z * w.z), most = 25.f;
+        if (wl > most) w = vec(w.x * most / wl, w.y * most / wl, w.z * most / wl);
+        fl.spin = w;
+        if (g_flingLogs < 60)
+            logf("strength: %s at %.1f m/s, met them %.2f m up from the middle, %.2f m to the side: turn %.1f rad/s", with, g_limbTop, r.z,
+                 std::sqrt(r.x * r.x + r.y * r.y), std::min(wl, most));
+    }
     g_flings.push_back(fl);
+}
+
+// Turns a limp body, and measures how far it has turned (hips to head).
+void spinBody(Fling& f) {
+    static const int kHips = int(joaat("skel_pelvis")), kHead = int(joaat("skel_head"));
+    const Vector3 a = PED::GET_PED_BONE_COORDS(f.e, kHips, vec(0, 0, 0)), b = PED::GET_PED_BONE_COORDS(f.e, kHead, vec(0, 0, 0));
+    Vector3 ax = vec(b.x - a.x, b.y - a.y, b.z - a.z);
+    const float l = std::sqrt(ax.x * ax.x + ax.y * ax.y + ax.z * ax.z);
+    if (l > 0.1f && l < 2.f) {
+        ax = vec(ax.x / l, ax.y / l, ax.z / l);
+        if (f.axis.x || f.axis.y || f.axis.z)
+            f.turned += std::acos(std::clamp(ax.x * f.axis.x + ax.y * f.axis.y + ax.z * f.axis.z, -1.f, 1.f)) * 57.3f;
+        f.axis = ax;
+    }
+    const Vector3& w = f.spin;
+    if (f.spins >= 10 || (!w.x && !w.y && !w.z)) return;
+    ++f.spins;
+    if (g_spinMode == 1) {
+        ENTITY::SET_ENTITY_ANGULAR_VELOCITY(f.e, w);
+    } else if (g_spinMode == 2) {
+        const Vector3 p = vec(ax.x * 0.6f, ax.y * 0.6f, ax.z * 0.6f);
+        const float k = 0.25f;
+        const Vector3 v = vec((w.y * p.z - w.z * p.y) * k, (w.z * p.x - w.x * p.z) * k, (w.x * p.y - w.y * p.x) * k);
+        ENTITY::APPLY_FORCE_TO_ENTITY(f.e, 1, v, p, 0, FALSE, FALSE, TRUE, FALSE, TRUE);
+        ENTITY::APPLY_FORCE_TO_ENTITY(f.e, 1, vec(-v.x, -v.y, -v.z), vec(-p.x, -p.y, -p.z), 0, FALSE, FALSE, TRUE, FALSE, TRUE);
+    }
 }
 
 void finish(const Fling& f, float T) {
@@ -999,6 +1124,7 @@ void finish(const Fling& f, float T) {
          f.car ? "" : f.looseAt >= 0 ? (f.looseAt <= 2 ? ", limp at once" : f.looseAt <= 8 ? ", limp within 8 frames" : ", limp late") : ", never limp",
          f.engineKeep > 0.f ? ", dented" : "",
          f.car ? "" : PED::IS_PED_DEAD_OR_DYING(f.e, TRUE) ? ", dead" : ", alive");
+    if (!f.car) logf("strength: their body turned %.0f degrees", f.turned);
 }
 
 void tickFlings(const Ped& me, int level) {
@@ -1043,6 +1169,7 @@ void tickFlings(const Ped& me, int level) {
                                               TRUE, FALSE, TRUE);
             }
         }
+        if (!f.car && f.looseAt >= 0) spinBody(f);
         if (!f.car && f.hit.part >= 0 && (f.velocitySets > 0 || f.frame >= kPedFrames)) {
             f.kill = hurt(me, f.e, lv, f.hit, f.preHp);  // flying now (or never will be): now the kill
             f.hit.part = -1;
@@ -1102,9 +1229,13 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
                      : PED::IS_PED_RAGDOLL(me)                                ? "down"
                      : g_punchFlungAt >= g_pressAt                            ? "thrown"
                                                                               : nullptr;
-    if (!drop && now - g_pressAt < kPressWait) return Entity{};
+    const bool swung = g_limbAt && g_limbAt >= g_pressAt;
+    if (!drop && !(now - g_pressAt >= kPressWait && swung && now - g_limbAt >= kSwingSettle) && now - g_pressAt < kPressMost) return Entity{};
     g_pressAt = 0;
-    if (drop) return Entity{};
+    if (drop || !swung) {  // no fist or foot of yours moved: nobody was hit
+        if (g_oneLogs < 20 && (!drop || drop[0] == 'j')) ++g_oneLogs, logf("strength: a press with no swing of yours (%s): nobody was hit", drop ? drop : "no fist or foot moved");
+        return Entity{};
+    }
     Entity best;
     float bestD = 1.6f;
     // Someone: only in a fight or a melee move (X next to people can also be a greeting).
@@ -1255,6 +1386,12 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
     if (PED::IS_PED_ON_FOOT(me)) {
         const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         scanNear(me, at);  // every frame: a hit is seen a frame sooner
+        tickLimbs(me, now);
+        {
+            const bool down = attackPressed() || closePressed();
+            if (down && !g_edgeDown) g_pressEdgeAt = now;
+            g_edgeDown = down;
+        }
         const Ped other = PLAYER::VI_GET_SECONDARY_PLAYER_PED();
         const bool shotRecently = now - g_lastShot < 500;
         const bool melee = vh::invoke<BOOL>(kRunningMeleeTask, me) != FALSE;
@@ -1282,6 +1419,17 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
             g_vehicleUseAt = now;
         const bool nearVehicleUse = g_vehicleUseAt && now - g_vehicleUseAt < kVehicleCalm;
         const Entity missed = followPress(me, at, now, melee, shotRecently, nearVehicleUse);
+        // Two people the same swing touched: the one your fist or foot is nearest to is the one you hit.
+        Entity struck;
+        float struckD = 99.f;
+        for (const Entity& e : g_nearPeds) {
+            if (!ENTITY::DOES_ENTITY_EXIST(e) || !ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(e) || !ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(e, me, TRUE, FALSE)) continue;
+            Vector3 from = at;
+            if (swungLately(now, 400) && g_limbIdx >= 0) from = g_limbs[g_limbIdx].at;
+            const Vector3 p = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+            const float dd = std::sqrt((p.x - from.x) * (p.x - from.x) + (p.y - from.y) * (p.y - from.y));
+            if (dd < struckD) struckD = dd, struck = e;
+        }
         for (const Entity& e : g_nearPeds) {
             if (!ENTITY::DOES_ENTITY_EXIST(e)) continue;
             bool isNew = false;
@@ -1309,7 +1457,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 noDisarm(e);
             bool hit = false;
             const char* why = "punch";
-            if (missed.valid() && e == missed) {
+            if (missed.valid() && e == missed && !swingSpent(e, now)) {
                 startFling(me, e, false, "punch (no damage recorded)", lv, now), g_swingAt = now;
                 k.contactAt = 0;
                 continue;
@@ -1325,6 +1473,14 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                     hit = false;
                     if (g_skipLogs < 8) ++g_skipLogs, logf("strength: damage on someone %.1f m away with no punch or kick of yours (health %d -> %d; in a fight %d, attack %lld ms ago, X %lld ms ago): not thrown", d, hpBefore, hpNow,
                                                               PED::IS_PED_IN_MELEE_COMBAT(me) ? 1 : 0, g_attackAt ? (long long)(now - g_attackAt) : -1LL, g_closeAt ? (long long)(now - g_closeAt) : -1LL);
+                }
+                if (hit && !swungLately(now, 700)) {
+                    hit = false;
+                    if (g_oneLogs < 20) ++g_oneLogs, logf("strength: damage on someone %.1f m away, but no fist or foot of yours swung: not thrown", d);
+                }
+                if (hit && (!(e == struck) || swingSpent(e, now))) {
+                    hit = false;
+                    if (g_oneLogs < 20) ++g_oneLogs, logf("strength: the same swing touched someone else %.1f m away: one person a swing", d);
                 }
                 if (hit && d <= kPedReach) {
                     startFling(me, e, false, why, lv, now), g_swingAt = now;  // reads the hit bone first
@@ -1361,6 +1517,7 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 hit = true;  // pushed away from you all at once: a shove or a barge
                 why = "shove (pushed)";
             }
+            if (hit && (swingSpent(e, now) || !swungLately(now, 900))) hit = false;  // 1.8.0: your hands have to move for a shove too
             if (hit) {
                 g_flungAt[0] = now;
                 startFling(me, e, false, why, lv, now);
@@ -1860,4 +2017,9 @@ void tick(const State& s, uint64_t now) {
 
 void labLaunch(int level) { g_labLaunch = std::clamp(level, 0, 2); }
 
+void labLimbs(int spinMode) {
+    if (spinMode >= 0) g_spinMode = spinMode;
+    for (Limb& l : g_limbs) logf("limbs: %s fastest %.1f m/s out in front, now (%.2f, %.2f, %.2f)", l.name, l.peak, l.local.x, l.local.y, l.local.z), l.peak = 0.f;
+    logf("limbs: last swing %lld ms ago, spin mode %d", g_limbAt ? (long long)(GetTickCount64() - g_limbAt) : -1LL, g_spinMode);
+}
 }  // namespace features

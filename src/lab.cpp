@@ -49,7 +49,7 @@
 //   blipcheck            log every lab blip: does it exist, and how far is it from its entity (does it follow?)
 //   blipclear [clear]    REMOVE_BLIP every lab blip, by pointer as in GTA V and RDR2 (or _CLEAR_BLIP by id with "clear")
 #include "kerosene.h"
-namespace features { void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
+namespace features { void labLimbs(int spinMode); void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
 
 #include <map>
 #include <thread>
@@ -438,6 +438,26 @@ void run(const std::vector<std::string>& lines) {
         if (cmd == "sit") {  // sit TARGET: into its driver's seat at once
             PED::SET_PED_INTO_VEHICLE(game::me(), entityArg(arg(1)), -1);
             VEHICLE::SET_VEHICLE_ENGINE_ON(entityArg(arg(1)), TRUE, TRUE, FALSE);
+            continue;
+        }
+        if (cmd == "limbs") {  // limbs [SPINMODE]
+            features::labLimbs(arg(1).empty() ? -1 : atoi(arg(1).c_str()));
+            continue;
+        }
+        if (cmd == "route") {  // route X Y Z SPEED: you along a straight line there, level, SPEED m/s: the same trip for every benchmark
+            const Entity e = game::vehicle().valid() ? Entity(game::vehicle()) : Entity(game::me());
+            const Vector3 from = game::coords(e), to = game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())));
+            const float dx = to.x - from.x, dy = to.y - from.y, len = std::sqrt(dx * dx + dy * dy), speed = float(atof(arg(4).c_str()));
+            ENTITY::SET_ENTITY_HEADING(e, std::atan2(-dx, dy));
+            const double t0 = util::now();
+            while (speed > 0.f && len > 1.f) {
+                const float k = std::min(1.f, float(util::now() - t0) * speed / len);
+                ENTITY::SET_ENTITY_VELOCITY(e, game::vec(0, 0, 0));
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(e, game::vec(from.x + dx * k, from.y + dy * k, to.z), FALSE, FALSE, FALSE, 0.f);
+                if (k >= 1.f) break;
+                WAIT(0);
+            }
+            util::log("lab: route %.0f m in %.1f s", len, util::now() - t0);
             continue;
         }
         if (cmd == "aimput") {  // aimput TARGET D: on the ground at your feet's height, D m along the camera's line

@@ -33,6 +33,7 @@ struct Options {
     int weight = 5;         // times a person's weight (1: normal)
     int pedForcePct = 100;  // how hard people are thrown
     int carForcePct = 100;  // how hard cars and objects are thrown
+    int spinPct = 100;      // how much a punched person turns in the air (0: not at all)
     int dentPct = 100;      // the dent's size
     int hitsToExplode = 5;  // punches that blow a car up (0: never)
     int jumpPct = 100;      // super jump power
@@ -46,6 +47,7 @@ void guardFor(uint64_t ms);
 
 // `now` is GetTickCount64(). Applies what `s` asks for and undoes what was switched off since the last call.
 void tick(const mods::State& s, uint64_t now);
+void labLimbs(int spinMode);  // the lab: how fast your fists and feet went since last asked; how a punched body is turned (-1: as it is)
 void labLaunch(int level);  // the lab: a super jump's launch right now, as if you had just jumped
 
 // Landing a big fall standing up (Superhuman's super jump and Hulk Mode's). The game picks its landing from how far
