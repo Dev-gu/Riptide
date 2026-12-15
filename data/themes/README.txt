@@ -34,7 +34,7 @@ COLOURS  (#RRGGBB, #RRGGBBAA, or r,g,b / r,g,b,a with 0-255)
 
 SIZES  (fractions of the screen, like the defaults below)
   banner_height = 0.088       title_height = 0.036        breadcrumb_height = 0.024
-  row_height = 0.0335         footer_row_height = 0.021   padding = 0.012
+  row_height = 0.035          footer_row_height = 0.021   padding = 0.012
   text_title = 0.022          text_row = 0.018            text_description = 0.015
   text_small = 0.0135         text_footer = 0.0125
   text_scale = 1.0            multiplies every text size (0.5 - 2)
@@ -42,6 +42,7 @@ SIZES  (fractions of the screen, like the defaults below)
   rows_visible = 11           rows shown before scrolling (4 - 20)
   border_width = 0            frame thickness in pixels
   glow_size = 0               glow size in pixels
+  corner_radius = 12          rounded corners in pixels at 1080p (square with a frame, banner or footer image)
 
 IMAGES  (PNG)
   logo_image                  replaces the Kerosene logo in the banner (logo_scale = 1.0 sizes it)
@@ -53,9 +54,9 @@ IMAGES  (PNG)
 
 ON / OFF  (1 or 0)
   snow, candy_cane            the Christmas effects (Menu Settings > Snow turns snow off everywhere)
-  row_stripes = 1             every-other-row shading
-  banner_lines = 1            the accent lines across the bottom of the banner
-  show_site = 1               "kerosene.gg" in the banner
+  row_stripes = 1             every-other-row shading (needs a row_stripe colour)
+  banner_lines = 1            the waves in the banner
+  show_site = 1               "Story Mode" in the banner
   show_version = 1            version in the banner
   page_title_images = 1       the stylised page-title images (0: plain text titles)
   selection_bar = 1           the accent bar on the left of the selected row

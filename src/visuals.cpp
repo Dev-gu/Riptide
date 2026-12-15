@@ -1376,7 +1376,7 @@ int buildMenu() {
         .info("Clean Recording Mode", "Hides everything Riptide draws (menu closed). Switch it with its hotkey or in Menu Settings.",
               [] { return std::string(ui::settings.cleanMode ? "On" : "Off") + "  (" + ui::keyName(ui::hotkey(ui::Hotkey::CleanMode)) + ")"; });
 
-    const int id = ui::create("Visuals");
+    const int id = ui::create("ESP & HUD");
     ui::get(id)
         .link("Ped ESP", pedM, "Boxes, type, name, distance, health and tracers over the peds you choose.")
         .link("Vehicle ESP", vehM, "Boxes, names and distance over the vehicles you choose.")

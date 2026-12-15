@@ -58,7 +58,7 @@ const Flag kFlags[] = {
     {"own_hit_guard", "Your Hits Can't Knock You Down", &features::Options::ownHitGuard, kFighting,
      "Your own punches, throws and dents never hurt or floor you."},
     {"heavy", "Heavy Body", &features::Options::heavy, kBody, "You weigh several times a normal person (Advanced > Body Weight)."},
-    {"jump_no_damage", "Super Jump: No Damage Until You Land", &features::Options::jumpNoDamage, kBody,
+    {"jump_no_damage", "Super Jump: No Landing Damage", &features::Options::jumpNoDamage, kBody,
      "Nothing hurts you from take-off to landing."},
     {"soft_landing", "Super Jump: Slow Fall", &features::Options::softLanding, kBody, "Floats you down slowly and eases you onto the ground. Off: you fall at normal speed and land with the game's own landing."},
     {"jump_on_feet", "Super Jump: Land On Your Feet", &features::Options::jumpLandOnFeet, kBody,
