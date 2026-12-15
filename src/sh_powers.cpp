@@ -546,6 +546,7 @@ bool recentMove(uint64_t now) {
 constexpr uint64_t kPressWait = 600;
 uint64_t g_pressAt = 0;       // the press being followed (0: none)
 bool g_pressDown = false;     // the button was down last frame
+bool g_pressClose = false;    // it was X / Space: the only button that swings at a vehicle (seen in photos)
 bool g_pressMelee = false;    // the game had you in a melee move since the press
 uint64_t g_punchFlungAt = 0;  // the last time a punch of yours threw something
 uint64_t g_guardUntil = 0;  // you're damage-proof and can't ragdoll until then (your own hits)
@@ -1091,10 +1092,10 @@ float carGap(const Ped& me, const Entity& car, const Known& k, bool* facing) {
 // The press being followed (g_pressAt): once kPressWait is over and it threw nothing, what it should have hit.
 Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, bool shot, bool vehicleUse) {
     const bool down = attackPressed() || closePressed();
-    if (down && !g_pressDown && !g_pressAt) g_pressAt = now, g_pressMelee = false;
+    if (down && !g_pressDown && !g_pressAt) g_pressAt = now, g_pressMelee = false, g_pressClose = closePressed();
     g_pressDown = down;
     if (!g_pressAt) return Entity{};
-    g_pressMelee = g_pressMelee || melee;
+    g_pressMelee = g_pressMelee || melee || PED::IS_PED_IN_MELEE_COMBAT(me);
     const char* drop = PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me) ? "jump"
                      : shot || WEAPON::IS_PED_ARMED(me, 6)                     ? "gun"
                      : vehicleUse                                             ? "vehicle"
@@ -1106,14 +1107,15 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
     if (drop) return Entity{};
     Entity best;
     float bestD = 1.6f;
-    for (const Entity& e : g_nearPeds) {
+    // Someone: only in a fight or a melee move (X next to people can also be a greeting).
+    if (g_pressMelee) for (const Entity& e : g_nearPeds) {
         if (!ENTITY::DOES_ENTITY_EXIST(e) || ENTITY::IS_ENTITY_DEAD(e) || riptideIsBodyguard(e.a, e.b)) continue;
         if (PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) || e == PLAYER::VI_GET_SECONDARY_PLAYER_PED()) continue;
         const float d = std::sqrt(dist2(ENTITY::GET_ENTITY_COORDS(e, FALSE), at));
         if (d < bestD && inFront(me, at, e, 1.6f)) best = e, bestD = d;
     }
     float gapBest = 99.f;
-    if (!best.valid())
+    if (!best.valid() && g_pressClose)
         for (const Entity& e : g_nearCars) {
             if (!ENTITY::DOES_ENTITY_EXIST(e) || ENTITY::IS_ENTITY_DEAD(e)) continue;
             bool isNew = false, facing = false;

@@ -42,13 +42,13 @@ const Accent kAccents[] = {
 
 // Everything a theme file (Kerosene\themes\*.ini) can set. X(variable, default, key in the theme file).
 // The built-in themes use these defaults; a custom theme starts from them and overrides what it lists.
-#define KEROSENE_THEME_COLORS(X)     X(BannerTop, 0x0E3358FF, "banner_top") X(BannerBottom, 0x061427FF, "banner_bottom")     X(TitleBar, 0x05101DF5, "title_bar") X(CrumbBar, 0x0A1A2CF0, "breadcrumb") X(Panel, 0x07131FE3, "panel")     X(RowStripe, 0x9FE8FF08, "row_stripe") X(DescBg, 0x050F1AF0, "description") X(FooterBg, 0x040B14F5, "footer")     X(Track, 0xBFEFFF18, "scrollbar") X(Text, 0xE3F1F8FF, "text") X(TextSel, 0xFFFFFFFF, "text_selected")     X(TextDim, 0x9DB8C8FF, "text_dim") X(TextMuted, 0x5F7A8CFF, "text_muted") X(Shadow, 0x000000B0, "text_shadow")     X(On, 0x22E6D2FF, "toggle_on") X(Off, 0x7890A0FF, "toggle_off") X(TrackOff, 0x1B2B3AFF, "toggle_track")     X(Exp, 0xFFB547FF, "badge_exp") X(NA, 0x6E8394FF, "badge_na") X(Border, 0x00000000, "border_color")     X(Sel, 0x00000000, "selection_color") X(Glow, 0x00000000, "glow_color")
+#define KEROSENE_THEME_COLORS(X)     X(BannerTop, 0x0B2A4AFF, "banner_top") X(BannerBottom, 0x071A2EFF, "banner_bottom")     X(TitleBar, 0x07131FF2, "title_bar") X(CrumbBar, 0x07131FF2, "breadcrumb") X(Panel, 0x07131FE8, "panel")     X(RowStripe, 0x00000000, "row_stripe") X(DescBg, 0x0A1A29F2, "description") X(FooterBg, 0x050E18F8, "footer")     X(Track, 0xBFEFFF18, "scrollbar") X(Text, 0xE3F1F8FF, "text") X(TextSel, 0xFFFFFFFF, "text_selected")     X(TextDim, 0xA9C2D1FF, "text_dim") X(TextMuted, 0x7A95A7FF, "text_muted") X(Shadow, 0x000000B0, "text_shadow")     X(On, 0x22E6D2FF, "toggle_on") X(Off, 0x7890A0FF, "toggle_off") X(TrackOff, 0x1B2B3AFF, "toggle_track")     X(Exp, 0xFFB547FF, "badge_exp") X(NA, 0x6E8394FF, "badge_na") X(Border, 0x00000000, "border_color")     X(Sel, 0x00000000, "selection_color") X(Glow, 0x00000000, "glow_color")
 #define KEROSENE_THEME_SIZES(X) \
     X(BannerH, 0.088f, "banner_height") X(TitleH, 0.036f, "title_height") X(CrumbH, 0.024f, "breadcrumb_height") \
-    X(RowH, 0.0335f, "row_height") X(PadX, 0.012f, "padding") X(FooterRowH, 0.021f, "footer_row_height") \
+    X(RowH, 0.0350f, "row_height") X(PadX, 0.012f, "padding") X(FooterRowH, 0.021f, "footer_row_height") \
     X(TextTitle, 0.022f, "text_title") X(TextRow, 0.0180f, "text_row") X(TextDesc, 0.0150f, "text_description") \
     X(TextSmall, 0.0135f, "text_small") X(TextFooter, 0.0125f, "text_footer") X(BorderPx, 0.f, "border_width") \
-    X(GlowPx, 0.f, "glow_size")
+    X(GlowPx, 0.f, "glow_size") X(RoundPx, 12.f, "corner_radius")
 namespace th {
 #define X(v, d, k) uint32_t v = d;
 KEROSENE_THEME_COLORS(X)
@@ -182,7 +182,8 @@ void applyTheme() {
 #undef X
     const float textScale = std::max(0.5f, std::min(2.f, ini.getf("text_scale", 1.f)));
     const float sizeScale = std::max(0.5f, std::min(2.f, ini.getf("size_scale", 1.f)));
-#define X(v, d, k) th::v = std::max(0.f, std::min(0.3f, ini.getf(k, th::v)));
+// (the pixel sizes were held to 0.3 like the rest until 1.7.0, so a theme's glow and border never showed at their size)
+#define X(v, d, k) th::v = std::max(0.f, std::min(&th::v == &th::BorderPx || &th::v == &th::GlowPx || &th::v == &th::RoundPx ? 40.f : 0.3f, ini.getf(k, th::v)));
     KEROSENE_THEME_SIZES(X)
 #undef X
     for (float* t : {&th::TextTitle, &th::TextRow, &th::TextDesc, &th::TextSmall, &th::TextFooter}) *t *= textScale;
@@ -868,6 +869,52 @@ void hgrad(float x, float y, float w, float h, uint32_t l, uint32_t r) {
         rect(a / g_winW, y, (b - a) / g_winW, h, LerpColor(l, r, (i + 0.5f) / steps));
     }
 }
+// A box with rounded corners (rPx pixels; corners: 1 top left, 2 top right, 4 bottom left, 8 bottom right), top to
+// bottom gradient. Corner rows are one pixel high with a soft edge pixel; nothing overlaps, so see-through colours stay even.
+enum { kTop = 3, kBottom = 12, kAll = 15 };
+void rbox(float x, float y, float w, float h, float rPx, uint32_t top, uint32_t bot, int corners = kAll) {
+    const int x0 = int(std::round(x * g_winW)), x1 = int(std::round((x + w) * g_winW));
+    const int y0 = int(std::round(y * g_winH)), y1 = int(std::round((y + h) * g_winH));
+    const int W = x1 - x0, H = y1 - y0;
+    if (W <= 0 || H <= 0) return;
+    const int r = std::max(0, std::min({int(std::round(rPx * g_winH / 1080.f)), W / 2, H / 2}));
+    const int rt = corners & kTop ? r : 0, rb = corners & kBottom ? r : 0;
+    auto row = [&](int k, int fromEdge, bool left, bool right) {
+        const float q = float(r) - float(fromEdge) - 0.5f, d = float(r) - std::sqrt(std::max(0.f, float(r * r) - q * q));
+        const int in = int(std::ceil(d));
+        const uint32_t c = LerpColor(top, bot, (float(k) + 0.5f) / float(H));
+        const uint32_t soft = WithA(c, uint32_t(float(c & 0xFF) * (float(in) - d)));
+        const int a = left ? x0 + in : x0, b = right ? x1 - in : x1;
+        const float ry = float(y0 + k) / g_winH, rh = 1.f / g_winH;
+        if (b > a) rect(float(a) / g_winW, ry, float(b - a) / g_winW, rh, c);
+        if (left && in > 0) rect(float(a - 1) / g_winW, ry, 1.f / g_winW, rh, soft);
+        if (right && in > 0) rect(float(b) / g_winW, ry, 1.f / g_winW, rh, soft);
+    };
+    for (int k = 0; k < rt; ++k) row(k, k, (corners & 1) != 0, (corners & 2) != 0);
+    if (H - rt - rb > 0)
+        vgrad(float(x0) / g_winW, float(y0 + rt) / g_winH, float(W) / g_winW, float(H - rt - rb) / g_winH,
+              LerpColor(top, bot, float(rt) / float(H)), LerpColor(top, bot, float(H - rb) / float(H)));
+    for (int k = H - rb; k < H; ++k) row(k, H - 1 - k, (corners & 4) != 0, (corners & 8) != 0);
+}
+void rbox(float x, float y, float w, float h, float rPx, uint32_t c) { rbox(x, y, w, h, rPx, c, c); }
+float U(float px) { return px * g_winH / 1080.f; }          // design pixels (at 1080p) to this window's
+float UX(float px) { return PX(U(px)); }
+float UY(float px) { return PY(U(px)); }
+// The banner's water: three still swells, each a little brighter than the one behind it.
+void waves(float x, float y, float w, float h, uint32_t a, uint32_t b) {
+    const int W = int(std::round(w * g_winW)), step = std::max(3, int(U(5.f)));
+    const int x0 = int(std::round(x * g_winW));
+    const float bottom = y + h;
+    for (int j = 0; j < 3; ++j) {
+        const float level = 0.40f - 0.11f * float(j), amp = U(6.f - float(j)), len = U(230.f - 45.f * float(j)), ph = 1.7f * float(j);
+        const uint32_t c = WithA(j == 1 ? b : a, 0x16);
+        for (int px = 0; px < W; px += step) {
+            const float t = float(px) / len * 6.2832f + ph;
+            const float hh = h * level + PY(amp * (std::sin(t) + 0.35f * std::sin(t * 2.1f)));
+            rect(float(x0 + px) / g_winW, bottom - hh, float(std::min(step, W - px)) / g_winW, hh, c);
+        }
+    }
+}
 float estW(const std::string& s, float size) { return float(util::utf8Len(s)) * size * th::CharW * (g_winH / g_winW); }
 std::string fit(const std::string& s, float maxW, float size) {
     if (estW(s, size) <= maxW) return s;
@@ -1225,10 +1272,9 @@ float fraction(const Item& it) {
 }
 
 void badge(const char* txt, float right, float cy, uint32_t col) {
-    float w = estW(txt, th::TextSmall) + PX(10), h = PY(16);
-    rect(right - w, cy - h * 0.5f, w, h, WithA(col, 0x30));
-    rect(right - w, cy - h * 0.5f, PX(2), h, col);
-    text(txt, right - w * 0.5f + PX(1), cy, th::TextSmall - 0.001f, col, 1);
+    const float w = estW(txt, th::TextSmall) + UX(12), h = UY(18);
+    rbox(right - w, cy - h * 0.5f, w, h, 9.f, WithA(col, 0x34));
+    text(txt, right - w * 0.5f, cy, th::TextSmall - 0.001f, col, 1);
 }
 
 // Draws the right side of a row; returns where the label must end. labelEnd: where the label's text would end, so a
@@ -1241,43 +1287,44 @@ float drawValue(const Item& it, float right, float rowY, float cy, bool sel, flo
         return right - PX(52);
     }
     switch (it.type) {
-    case Type::Toggle: {
-        bool on = *it.b;
-        float tw = PX(30), tht = PY(14), tx = right - tw, ty = cy - tht * 0.5f;
-        rect(tx, ty, tw, tht, on ? WithA(th::On, 0x48) : th::TrackOff);
-        rect(tx, ty, tw, PY(1), on ? WithA(th::On, 0x90) : 0xFFFFFF18);
-        float kw = PX(12), kh = PY(10);
-        rect(on ? tx + tw - kw - PX(2) : tx + PX(2), cy - kh * 0.5f, kw, kh, on ? th::On : th::Off);
-        text(on ? "ON" : "OFF", tx - PX(8), cy, th::TextSmall, on ? th::On : th::Off, 2);
-        end = tx - PX(8) - estW("OFF", th::TextSmall) - PX(8);
+    case Type::Toggle: {  // a switch: filled with its knob on the right when on
+        const bool on = *it.b;
+        const float tw = UX(36), tht = UY(19), tx = right - tw, kd = U(13.f);
+        rbox(tx, cy - tht * 0.5f, tw, tht, 9.5f, on ? th::On : th::TrackOff);
+        rbox(on ? right - PX(kd) - UX(3) : tx + UX(3), cy - PY(kd) * 0.5f, PX(kd), PY(kd), 6.5f, on ? 0x06202AFF : th::Off);
+        end = tx - UX(10);
         break;
     }
     case Type::Int:
-    case Type::Float: {
-        float bw = th::SliderBoxW, bx = right - bw, t = fraction(it);
-        uint32_t chev = sel ? acc : th::TextMuted;
-        text("<", bx, cy, th::TextRow, t <= 0.0001f ? WithA(chev, 0x40) : chev, 0);
-        text(">", right, cy, th::TextRow, t >= 0.9999f ? WithA(chev, 0x40) : chev, 2);
-        text(valueText(it), bx + bw * 0.5f, cy, th::TextRow, sel ? th::TextSel : th::Text, 1);
-        float barX = bx + PX(14), barW = bw - PX(28), barY = rowY + th::RowH - PY(5);
-        rect(barX, barY, barW, PY(2), th::Track);
-        rect(barX, barY, std::max(PX(2), barW * t), PY(2), sel ? acc : WithA(acc, 0x70));
-        end = bx - PX(8);
+    case Type::Float: {  // a bar with a knob, the value on its right
+        const std::string v = valueText(it);
+        const float t = std::max(0.f, std::min(1.f, fraction(it)));
+        const float vw = std::max(UX(58), estW(v, th::TextRow) + UX(4)), barW = UX(84), bx = right - vw - UX(8) - barW, bh = UY(4);
+        text(v, right, cy, th::TextRow, sel ? th::TextSel : th::TextDim, 2);
+        rbox(bx, cy - bh * 0.5f, barW, bh, 2.f, th::Track | 0x18);
+        if (t > 0.f) rbox(bx, cy - bh * 0.5f, std::max(UX(4), barW * t), bh, 2.f, sel ? acc : WithA(acc, 0xA0));
+        const float kd = U(sel ? 12.f : 8.f);
+        rbox(bx + barW * t - PX(kd) * 0.5f, cy - PY(kd) * 0.5f, PX(kd), PY(kd), 6.f, sel ? 0xFFFFFFFF : acc);
+        end = bx - UX(12);
         break;
     }
-    case Type::List: {
-        const std::string v = valueText(it);
-        const float room = right - labelEnd - PX(12), need = estW(v, th::TextRow) + PX(30);
-        float bw = need > th::ListBoxW ? std::max(th::ListBoxW, std::min(need, room)) : th::ListBoxW, bx = right - bw;
-        uint32_t chev = sel ? acc : th::TextMuted;
-        text("<", bx, cy, th::TextRow, chev, 0);
-        text(">", right, cy, th::TextRow, chev, 2);
-        text(fit(v, bw - PX(30), th::TextRow), bx + bw * 0.5f, cy, th::TextRow, sel ? th::TextSel : th::Text, 1);
-        end = bx - PX(8);
+    case Type::List: {  // the choice on the right, with arrows on the selected row only
+        const std::string full = valueText(it);
+        const float arrows = UX(16), room = right - labelEnd - UX(16) - arrows * 2.f;
+        const std::string v = fit(full, std::max(th::ListBoxW - arrows * 2.f, room), th::TextRow);
+        const float vw = estW(v, th::TextRow);
+        if (sel) {
+            text("\xE2\x80\xBA", right, cy, th::TextRow * 1.2f, acc, 2);
+            text(v, right - arrows, cy, th::TextRow, th::TextSel, 2);
+            text("\xE2\x80\xB9", right - arrows - vw - UX(6), cy, th::TextRow * 1.2f, acc, 2);
+        } else {
+            text(v, right, cy, th::TextRow, th::TextDim, 2);
+        }
+        end = right - vw - arrows * 2.f - UX(6);
         break;
     }
     case Type::Link: {
-        text(">", right, cy, th::TextRow, sel ? acc : th::TextMuted, 2);
+        text("\xE2\x80\xBA", right, cy, th::TextRow * 1.2f, sel ? acc : th::TextMuted, 2);
         end = right - PX(18);
         std::string v = it.value ? it.value() : std::string();
         if (!v.empty()) {
@@ -1308,8 +1355,8 @@ std::string breadcrumb(float maxW) {
     std::vector<std::string> parts;
     for (size_t i = 0; i < g_nav.size(); ++i) parts.push_back(i == 0 ? std::string("HOME") : util::upper(get(g_nav[i].menu).title));
     auto join = [&](size_t from) {
-        std::string s = from > 0 ? "... > " : "";
-        for (size_t i = from; i < parts.size(); ++i) s += (i > from ? "  >  " : "") + parts[i];
+        std::string s = from > 0 ? "...  \xE2\x80\xBA  " : "";
+        for (size_t i = from; i < parts.size(); ++i) s += (i > from ? "  \xE2\x80\xBA  " : "") + parts[i];
         return s;
     };
     size_t first = 0;
@@ -1318,8 +1365,27 @@ std::string breadcrumb(float maxW) {
     return fit(s, maxW, th::TextSmall);
 }
 
-void footerCell(const char* t, float x, float w, float cy, bool active) {
-    text(t, x + w * 0.5f, cy, th::TextFooter, active ? th::TextDim : WithA(th::TextMuted, 0x70), 1);
+// Footer: key caps with what they do, spread over the width. What doesn't fit is left out from the end.
+struct Hint { std::string key, what; };
+void hints(const std::vector<Hint>& all, float x, float w, float cy) {
+    const float gap = UX(6), pad = UX(7), capH = UY(19), room = w - UX(24);
+    auto wid = [](const std::string& t) { return estW(t, th::TextFooter) * 0.92f; };  // short words in this size run narrower than the average
+    std::vector<float> cap, wide;
+    float sum = 0.f;
+    for (const Hint& h : all) {
+        const float c = std::max(UX(20), wid(h.key) + pad * 2.f), t = c + gap + wid(h.what);
+        if (sum + t + UX(8) * float(wide.size()) > room) break;
+        cap.push_back(c), wide.push_back(t);
+        sum += t;
+    }
+    const float space = wide.size() > 1 ? std::min(UX(26), (room - sum) / float(wide.size() - 1)) : 0.f;
+    float at = x + (w - sum - space * float(wide.size() > 0 ? wide.size() - 1 : 0)) * 0.5f;
+    for (size_t i = 0; i < wide.size(); ++i) {
+        rbox(at, cy - capH * 0.5f, cap[i], capH, 5.f, WithA(th::TextDim, 0x2A));
+        text(all[i].key, at + cap[i] * 0.5f, cy, th::TextFooter, th::Text, 1);
+        text(all[i].what, at + cap[i] + gap, cy, th::TextFooter, th::TextDim, 0);
+        at += wide[i] + space;
+    }
 }
 
 // ---- Christmas (Limited) -------------------------------------------------------------------
@@ -1386,40 +1452,28 @@ void drawMenu() {
             rect(x - g, y - gy, w + g * 2.f, s_lastH + gy * 2.f, WithA(th::Glow, uint32_t(ga * g_alpha / 5.f)));
         }
     }
-    vgrad(x, y, w, th::BannerH, builtinXmas ? xmas::BannerTop : th::BannerTop, builtinXmas ? xmas::BannerBottom : th::BannerBottom);
+    // Pictures and frames from a custom theme are square, so the corners are too then.
+    const float round = g_look.banner >= 0 || g_look.footer >= 0 || th::BorderPx > 0.f ? 0.f : th::RoundPx;
+    for (int k = 8; k >= 1; --k)  // a soft shadow lifts the menu off the game
+        rbox(x - UX(1.5f * k), menuTop - UY(1.f * k), w + UX(3.f * k), s_lastH + UY(3.f * k), round + 1.5f * k, 0x00000009);
+    rbox(x, y, w, th::BannerH, round, builtinXmas ? xmas::BannerTop : th::BannerTop, builtinXmas ? xmas::BannerBottom : th::BannerBottom, kTop);
     if (g_look.banner >= 0) drawImage(g_look.banner, x, y, w, th::BannerH, g_alpha * g_look.bannerAlpha);
     if (snowOn) xmas::snow(x, y, w, th::BannerH, 34, 0xC8);
-    if (g_look.bannerLines)
-        for (int i = 0; i < 3; ++i)
-            rect(x, y + th::BannerH - PY(7.f + i * 6.f), w, PY(1), WithA(acc2, uint32_t(0x34 - i * 0x10)));
-    hgrad(x, y, w, PY(2), acc, acc2);
+    if (g_look.bannerLines && g_look.banner < 0) waves(x, y, w, th::BannerH, acc, acc2);
     int logo = settings.showLogo ? (g_look.logo >= 0 ? g_look.logo : logoTex()) : -1;
     const float logoAspect = g_look.logo >= 0 && g_look.logoAspect > 0.f ? g_look.logoAspect : g_logoAspect;
     if (logo >= 0) {
-        float lh = th::BannerH * 0.70f * g_look.logoScale, lw = lh * logoAspect * (g_winH / g_winW);
+        float lh = th::BannerH * 0.74f * g_look.logoScale, lw = lh * logoAspect * (g_winH / g_winW);
         if (lw > w * 0.80f) { lw = w * 0.80f; lh = lw / (logoAspect * (g_winH / g_winW)); }
-        drawImage(logo, SnapX(x + (w - lw) * 0.5f), SnapY(y + (th::BannerH - lh) * 0.45f), lw, lh, g_alpha);
+        drawImage(logo, SnapX(x + (w - lw) * 0.5f), SnapY(y + (th::BannerH - lh) * 0.5f), lw, lh, g_alpha);
     } else {
         float cx = x + w * 0.5f, cy = y + th::BannerH * 0.46f;
         text("RIPTIDE", cx + PX(3), cy + PY(3), 0.044f, WithA(acc2, 0xB0), 1);
         text("RIPTIDE", cx, cy, 0.044f, acc, 1);
     }
     if (g_look.version)
-        text("v" KEROSENE_VERSION_STRING, x + w - PX(8), y + th::BannerH - PY(12), th::TextFooter - 0.001f, WithA(th::TextDim, 0xC0), 2);
-    // Bottom left, opposite the version: a "//" in the accent, then "STORY MODE" in soft white, under a soft
-    // accent glow. The glow is still (a pulsing one would make the overlay repaint every frame).
-    if (g_look.site) {
-        const float sx = SnapX(x + PX(9)), sy = SnapY(y + th::BannerH - PY(12)), sz = th::TextFooter - 0.001f;
-        const uint32_t glow = WithA(acc, 0x3A);
-        static const int kOff[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-        const float tx = SnapX(sx + estW("// ", sz));  // both parts and their glow at the same places
-        for (const auto& o : kOff) {
-            text("//", sx + PX(float(o[0])), sy + PY(float(o[1])), sz, glow, 0);
-            text("STORY MODE", tx + PX(float(o[0])), sy + PY(float(o[1])), sz, glow, 0);
-        }
-        text("//", sx, sy, sz, WithA(acc, 0xFF), 0);
-        text("STORY MODE", tx, sy, sz, 0xEAF7FFFF, 0);
-    }
+        text("v" KEROSENE_VERSION_STRING, x + w - UX(10), y + th::BannerH - UY(13), th::TextFooter - 0.001f, WithA(th::TextDim, 0xC0), 2);
+    if (g_look.site) text("Story Mode", x + UX(10), y + th::BannerH - UY(13), th::TextFooter - 0.001f, WithA(th::TextDim, 0xC0), 0);
     if (snowOn) xmas::snowCap(x, y, w);
     hgrad(x, y + th::BannerH - PY(2), w, PY(2), acc, acc2);
     y += th::BannerH;
@@ -1431,34 +1485,42 @@ void drawMenu() {
         for (int k = 0; float(k) * seg < bh; ++k)
             rect(x, y + PY(8) + float(k) * seg, PX(3), std::min(seg, bh - float(k) * seg), (k & 1) ? 0xFFFFFFFF : acc);
     } else {
-        rect(x, y + PY(8), PX(3), th::TitleH - PY(16), acc2);
+        rbox(x + th::PadX, y + UY(9), UX(4), th::TitleH - UY(16), 2.f, acc2);
     }
+    const float titleX = x + th::PadX + (builtinXmas || g_look.candy ? 0.f : UX(12));
     float tcy = y + th::TitleH * 0.5f;
     int tt = g_look.pageTitles ? titleTex(m) : -1;
     if (tt >= 0) {
         float h = th::TitleH * 0.66f, tw = h * th::TitleAspect * (g_winH / g_winW);
-        drawImage(tt, SnapX(x + th::PadX), SnapY(tcy - h * 0.5f), tw, h, g_alpha);
+        drawImage(tt, SnapX(titleX), SnapY(tcy - h * 0.5f), tw, h, g_alpha);
     } else {
         std::string title = g_nav.size() == 1 ? std::string("MAIN MENU") : util::upper(m.title);
         if (pd::ready()) {
             float cap = th::TitleH * 0.50f;
             const float tw = pd::width(title, cap), room = w * 0.68f;
             if (tw > room) cap *= room / tw;
-            pd::draw(title, x + th::PadX, tcy, cap, pd::White, 1.f, 0);
+            pd::draw(title, titleX, tcy, cap, pd::White, 1.f, 0);
         } else {
-            textShadow(fit(title, w * 0.68f, th::TextTitle), x + th::PadX, tcy, th::TextTitle, th::TextSel, 0);
+            textShadow(fit(title, w * 0.68f, th::TextTitle), titleX, tcy, th::TextTitle, th::TextSel, 0);
         }
     }
-    text(util::fmt("%d / %d", n > 0 ? f.sel + 1 : 0, n), x + w - th::PadX, tcy, th::TextSmall, th::TextDim, 2);
+    {
+        const std::string count = util::fmt("%d / %d", n > 0 ? f.sel + 1 : 0, n);
+        const float cw = estW(count, th::TextSmall) + UX(14), ch = UY(20);
+        rbox(x + w - th::PadX - cw, tcy - ch * 0.5f, cw, ch, 10.f, WithA(th::TextDim, 0x1E));
+        text(count, x + w - th::PadX - cw * 0.5f, tcy, th::TextSmall, th::TextDim, 1);
+    }
     y += th::TitleH;
 
-    // 3. Breadcrumb (+ search filter)
-    rect(x, y, w, th::CrumbH, th::CrumbBar);
-    std::string crumb = breadcrumb(w - th::PadX * 2.f - (m.filter.empty() ? 0.f : 0.08f));
-    text(crumb, x + th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, th::TextDim, 0);
-    if (!m.filter.empty())
-        text("\"" + fit(m.filter, 0.07f, th::TextSmall) + "\"", x + w - th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, acc2, 2);
-    y += th::CrumbH;
+    // 3. Breadcrumb (+ search filter); the main page has nowhere to go back to, so it goes without
+    if (g_nav.size() > 1 || !m.filter.empty()) {
+        rect(x, y, w, th::CrumbH, th::CrumbBar);
+        std::string crumb = breadcrumb(w - th::PadX * 2.f - (m.filter.empty() ? 0.f : 0.08f));
+        text(crumb, x + th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, th::TextDim, 0);
+        if (!m.filter.empty())
+            text("\"" + fit(m.filter, 0.07f, th::TextSmall) + "\"", x + w - th::PadX, y + th::CrumbH * 0.5f, th::TextSmall, acc2, 2);
+        y += th::CrumbH;
+    }
 
     // 4. Rows
     const int vis = std::min(n, th::MaxVisible);
@@ -1471,18 +1533,15 @@ void drawMenu() {
     } else {
         float hy = y + g_hl * th::RowH;
         if (g_look.selection >= 0) drawImage(g_look.selection, x, hy, w, th::RowH, g_alpha * g_look.selectionAlpha);
-        else hgrad(x, hy, w, th::RowH, WithA(selc, 0x58), WithA(selc, 0x1C));
-        if (g_look.selBar) {
-            rect(x, hy, PX(4), th::RowH, selc);
-            rect(x + PX(4), hy, PX(2), th::RowH, WithA(acc2, 0x90));
-        }
+        else rbox(x + UX(6), hy + UY(1), w - UX(scroll ? 18.f : 12.f), th::RowH - UY(2), 8.f, WithA(selc, 0x46), WithA(selc, 0x2C));
+        if (g_look.selBar) rbox(x + UX(6), hy + UY(8), UX(4), th::RowH - UY(16), 2.f, selc);
         const float right = x + w - th::PadX - (scroll ? PX(8) : 0.f);
         for (int i = 0; i < vis; ++i) {
             int idx = f.top + i;
             const Item& it = m.items[size_t(idx)];
             bool sel = idx == f.sel;
             float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
-            if (!sel && (idx & 1) && g_look.stripes) rect(x, rowY, w, th::RowH, th::RowStripe);
+            if (!sel && (idx & 1) && g_look.stripes && (th::RowStripe & 0xFF)) rect(x, rowY, w, th::RowH, th::RowStripe);
             float lx = x + th::PadX + (sel ? PX(4) : 0.f);
             float end = drawValue(it, right, rowY, cy, sel, lx + estW(it.label, th::TextRow));
             uint32_t col = it.badge == Badge::NA ? th::TextMuted : sel ? th::TextSel : th::Text;
@@ -1490,13 +1549,10 @@ void drawMenu() {
             text(fit(it.label, end - lx, th::TextRow), lx, cy, th::TextRow, col, 0);
         }
         if (scroll) {
-            float tx = x + w - PX(7), ty = y + PY(4), tH = listH - PY(8);
-            float thumbH = std::max(PY(16), tH * float(vis) / float(n));
-            float thumbY = ty + (tH - thumbH) * float(f.top) / float(n - vis);
-            rect(tx, ty, PX(3), tH, th::Track);
-            rect(tx, thumbY, PX(3), thumbH, acc);
-            if (f.top > 0) hgrad(x, y, w, PY(2), WithA(acc2, 0), acc2);
-            if (f.top + vis < n) hgrad(x, y + listH - PY(2), w, PY(2), acc2, WithA(acc2, 0));
+            const float tx = x + w - UX(8), ty = y + UY(4), tH = listH - UY(8);
+            const float thumbH = std::max(UY(18), tH * float(vis) / float(n));
+            rbox(tx, ty, UX(4), tH, 2.f, th::Track);
+            rbox(tx, ty + (tH - thumbH) * float(f.top) / float(n - vis), UX(4), thumbH, 2.f, acc);
         }
     }
     y += listH;
@@ -1525,39 +1581,30 @@ void drawMenu() {
     float descH = g_descH < 0.f ? g_descT : g_descH;
     rect(x, y, w, descH, th::DescBg);
     if (g_look.description >= 0) drawImage(g_look.description, x, y, w, descH, g_alpha);
-    hgrad(x, y, w, PY(1), WithA(acc, 0xA0), WithA(acc2, 0x40));
-    rect(x, y + PY(6), PX(2), descH - PY(12), acc2);
+    hgrad(x, y, w, PY(1), WithA(acc, 0x90), WithA(acc2, 0x60));
     for (size_t i = 0; i < lines.size(); ++i)
         if (PY(6) + lineH * float(i + 1) <= descH + PY(3))
-            text(lines[i], x + th::PadX + PX(4), y + PY(6) + lineH * (float(i) + 0.5f), th::TextDesc, th::TextDim, 0);
+            text(lines[i], x + th::PadX, y + PY(6) + lineH * (float(i) + 0.5f), th::TextDesc, th::TextDim, 0);
     y += descH;
 
     // 6. Footer
     if (settings.showHints) {
         bool adj = cur && cur->adjustable();
         bool page = !adj && n > th::MaxVisible;
-        float fh = th::FooterRowH;
-        rect(x, y, w, fh * 2.f + PY(4), th::FooterBg);
-        if (g_look.footer >= 0) drawImage(g_look.footer, x, y, w, fh * 2.f + PY(4), g_alpha);
-        hgrad(x, y + fh * 2.f + PY(2), w, PY(2), acc, acc2);
-        float r1 = y + PY(2) + fh * 0.5f, r2 = r1 + fh;
-        if (!g_usingPad) {
-            footerCell("Up/Down: Navigate", x, w * 0.5f, r1, true);
-            footerCell(page ? "Left/Right: Page" : "Left/Right: Adjust", x + w * 0.5f, w * 0.5f, r1, adj || page);
-            footerCell("Enter: Select", x, w / 3.f, r2, true);
-            footerCell("Backspace: Back", x + w / 3.f, w / 3.f, r2, true);
-            footerCell((keyName(hotkey(Hotkey::Menu)) + ": Close").c_str(), x + w * 2.f / 3.f, w / 3.f, r2, true);
-        } else {
-            footerCell("D-Pad: Navigate", x, w * 0.5f, r1, true);
-            footerCell(page ? "D-Pad L/R: Page" : "D-Pad L/R: Adjust", x + w * 0.5f, w * 0.5f, r1, adj || page);
-            footerCell("A: Select", x, w / 3.f, r2, true);
-            footerCell("B: Back", x + w / 3.f, w / 3.f, r2, true);
-            footerCell((std::string(padMenuName()) + ": Close").c_str(), x + w * 2.f / 3.f, w / 3.f, r2, true);
-        }
-        y += fh * 2.f + PY(4);
+        const float fh = th::FooterRowH * 1.6f;
+        rbox(x, y, w, fh, round, th::FooterBg, th::FooterBg, kBottom);
+        if (g_look.footer >= 0) drawImage(g_look.footer, x, y, w, fh, g_alpha);
+        std::vector<Hint> h;
+        h.push_back({g_usingPad ? "D-Pad" : "\xE2\x86\x91 \xE2\x86\x93", "Move"});
+        if (adj || page) h.push_back({"\xE2\x86\x90 \xE2\x86\x92", page ? "Page" : "Adjust"});
+        h.push_back({g_usingPad ? "A" : "Enter", "Select"});
+        h.push_back({g_usingPad ? "B" : "Bksp", "Back"});
+        h.push_back({g_usingPad ? std::string(padMenuName()) : keyName(hotkey(Hotkey::Menu)), "Close"});
+        hints(h, x, w, y + fh * 0.5f);
+        y += fh;
     } else {
-        hgrad(x, y, w, PY(2), acc, acc2);
-        y += PY(2);
+        rbox(x, y, w, UY(12), round, th::DescBg, th::DescBg, kBottom);
+        y += UY(12);
     }
     s_lastH = y - menuTop;
     if (th::BorderPx > 0.f && (th::Border & 0xFF)) {  // frame around the whole menu
@@ -1572,10 +1619,10 @@ void drawMenu() {
     // 7. Text entry box over the list
     if (g_text.active) {
         float bw = w - PX(24), bh = PY(84), bx = x + PX(12), by = settings.y + th::BannerH + th::TitleH + PY(40);
-        rect(bx - PX(2), by - PY(2), bw + PX(4), bh + PY(4), acc);
-        rect(bx, by, bw, bh, 0x0B0814FA);
+        rbox(bx - PX(2), by - PY(2), bw + PX(4), bh + PY(4), 10.f, acc);
+        rbox(bx, by, bw, bh, 9.f, 0x07131FFF);
         text(g_text.prompt, bx + PX(12), by + PY(18), th::TextSmall, th::TextDim, 0);
-        rect(bx + PX(12), by + PY(32), bw - PX(24), PY(28), 0x1A1428FF);
+        rbox(bx + PX(12), by + PY(32), bw - PX(24), PY(28), 6.f, 0x12283BFF);
         bool caret = std::fmod(util::now(), 1.0) < 0.55;
         text(fit(g_text.value, bw - PX(48), th::TextRow) + (caret ? "|" : " "), bx + PX(20), by + PY(46), th::TextRow, th::TextSel, 0);
         text("Type, Enter to save, Esc to cancel", bx + bw - PX(12), by + PY(74), th::TextFooter, th::TextMuted, 2);
