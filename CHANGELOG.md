@@ -1,5 +1,10 @@
 # Riptide changelog
 
+## 1.6.2 (2026-12-15)
+
+- **Super Strength works again when you punch cars with X on a controller** (Space or X on the keyboard under VODKA).
+  1.6.0 and 1.6.1 counted that button only in a fist fight with a person, so cars never moved.
+
 ## 1.6.1 (2026-12-15)
 
 - **The Hulk jump is the one from 1.5.6 again**: one push, and the game does the rest. 1.6.0 carried him up by position.

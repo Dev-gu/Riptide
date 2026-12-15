@@ -524,7 +524,7 @@ bool attackPressed() {
 // button, R, the pad's B or right trigger, or whatever the game's attack control is bound to).
 // A pad's X (Space or X on the keyboard under Vodka) is a punch too when you stand next to someone, and a jump otherwise
 // (seen in game with a pad, 2026-12-15: 23 damage, "not thrown"; the game's melee move flag stays off during it). It
-// counts only in a fist fight, and not when the press made you jump.
+// doesn't count when the press made you jump.
 uint64_t g_closeAt = 0;       // the last time X was down while on your feet and not running
 bool closePressed() {
     if (ui::keyDown(VK_SPACE) || (GetAsyncKeyState(VK_SPACE) & 0x8000) || ui::keyDown('X') || (GetAsyncKeyState('X') & 0x8000)) return true;
@@ -534,7 +534,9 @@ bool closePressed() {
 bool recentMove(uint64_t now) {
     const uint64_t w = 1500;
     if (g_attackAt && now - g_attackAt < w) return true;
-    return g_closeAt && now - g_closeAt < w && g_meleeSeenAt && now - g_meleeSeenAt < 1000;
+    // 1.6.2: X counts outside a fist fight too: punching a car with it sets none of the game's melee flags, so every
+    // such punch was refused (Dev-gu's log, 2026-12-15). A press that makes you jump still doesn't count.
+    return g_closeAt && now - g_closeAt < w;
 }
 uint64_t g_guardUntil = 0;  // you're damage-proof and can't ragdoll until then (your own hits)
 uint64_t g_extGuardUntil = 0;  // the same, asked for by another feature (Fun's strikes: Keep Me Safe)
@@ -1348,10 +1350,11 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 // 1.6.0: a move of yours is needed for every car, burning or not. Damage alone (walking or running into
                 // a parked car, a car bumping into you, a door) flung cars (Dev-gu, 2026-12-14: still false throws).
                 const bool fresh = !isNew && !shotRecently && inReach && yourMove;
-                logf("strength: car damage %.1f m away: in reach %d, new %d, shot %d, burning %d, your move %d (swing %lld ms, melee %lld ms, attack %lld ms ago), you at %.1f m/s, melee task %d",
+                logf("strength: car damage %.1f m away: in reach %d, new %d, shot %d, burning %d, your move %d (swing %lld ms, melee %lld ms, attack %lld ms, X %lld ms ago), you at %.1f m/s, melee task %d",
                      std::sqrt(dist2(pc, at)), inReach ? 1 : 0, isNew ? 1 : 0, shotRecently ? 1 : 0, burning ? 1 : 0, yourMove ? 1 : 0,
                      g_swingAt ? (long long)(now - g_swingAt) : -1LL, g_meleeSeenAt ? (long long)(now - g_meleeSeenAt) : -1LL,
-                     g_attackAt ? (long long)(now - g_attackAt) : -1LL, ENTITY::GET_ENTITY_SPEED(me), melee ? 1 : 0);
+                     g_attackAt ? (long long)(now - g_attackAt) : -1LL, g_closeAt ? (long long)(now - g_closeAt) : -1LL,
+                     ENTITY::GET_ENTITY_SPEED(me), melee ? 1 : 0);
                 if (fresh) startFling(me, e, true, "punch", lv, now), g_swingAt = now, k.swingUsed = now;
                 else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
                     ++g_skipLogs, g_skipLogAt = now;
