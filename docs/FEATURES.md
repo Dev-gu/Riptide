@@ -47,3 +47,7 @@ Riptide 1.7.0 (checked in game under VODKA): the new menu look, Super Strength f
 vehicle list without the police and taxi entries that only spawned the plain car.
 
 Riptide 1.5.1: the fisheye was taken off the Camera page; it keeps the two field of view settings.
+
+Riptide 1.11.0 brings Kerosene 0.9.1 to 0.13.0 in: the Spooner, Item Spawner, Spawn by Hash, Customize Weapons, Body Shape, Wear Their Look,
+Saved NPCs, Training Levels, Heat, Key Bindings, Search All, Favorites, Remember Options, addons and nine translations. Kerosene tested
+these in its own releases; Riptide checked that the menu and its pages open with them in. The full list is in the changelog.

@@ -14,7 +14,6 @@
 // the game's add, the dirt. The notification says how many parts took. "Put On This Vehicle" does the same to the car
 // you're in when it's the same model.
 // Slots: 10 to start, Add More Slots gives 10 more, up to 200 (as Saved NPCs).
-// Ported to Riptide 1.9.0 from Kerosene 0.12 (MIT, ACDevkit); the credits above are its own.
 #include "kerosene.h"
 
 #include <algorithm>
@@ -108,7 +107,8 @@ bool capture(const Vehicle& v, Saved* out, std::string* why) {
     out->key = game::modelOf(v);
     const models::Model* m = models::find(models::VEHICLES, out->key);
     out->model = m ? m->name : util::fmt("0x%016llX", (unsigned long long)out->key);
-    out->name = m ? models::prettyName(m->name) : out->model;
+    out->name = m ? models::vehicleName(*m) : out->model;
+    out->preset = vehicles::presetOf(v);
     out->dirt = -1.f;  // no dirt getter in this build: the dirt slot (if the car has one) is saved with the others
     vmods::Info in;
     std::vector<uint32_t> list;
@@ -214,7 +214,13 @@ void restore(const Vehicle& v, const Saved& s) {
 void spawnSlot(int slot) {
     const Saved s = read(slot);
     if (s.empty()) return util::notify("Slot %d is empty", slot);
-    vehicles::spawnWith(s.key, s.name, [s](const Vehicle& v) { restore(v, s); });
+    // Always a version (a name at least): No Trackers then keeps its look and never swaps in a tracker-free preset.
+    vehicles::spawnWith(s.key, s.name, vpresets::encode([&] { vpresets::Setup x; x.name = s.name; x.preset = s.preset; return x; }()),
+                        [s](const Vehicle& v) {
+                            Saved c = s;
+                            c.preset = 0;  // the Spawner put it on already
+                            restore(v, c);
+                        });
 }
 
 void putOnCurrent(int slot) {
@@ -234,8 +240,8 @@ std::string describe(const Saved& s) {
 int g_page = -1, g_saveAs = -1, g_rename = -1, g_delete = -1;
 
 void buildPage(ui::Menu& m) {
-    m.action("Save Current Vehicle", util::fmt(i18n::tr("Saves the vehicle you're in, exactly as it is (model, version, paint, wrap, "
-             "every part, wheels and tires), into the first free slot of %d. You name it.").c_str(), slots()),
+    m.action("Save Current Vehicle", util::fmt(i18n::tr("Saves the vehicle you're in exactly as it is (paint, parts, "
+             "wheels...) in the first free slot of %d. You name it.").c_str(), slots()),
              [] { saveInto(0, true); });
     m.link("Save Current As...", g_saveAs, "Saves the vehicle you're in into a slot you pick, replacing what's there.");
     util::Ini ini;
@@ -310,6 +316,7 @@ int buildMenu() {
     g_saveAs = ui::create("Save Current As...", "vehicle_saved");
     g_rename = ui::create("Rename a Slot...", "vehicle_saved");
     g_delete = ui::create("Delete a Slot...", "vehicle_saved");
+    for (int id : {g_page, g_saveAs, g_rename, g_delete}) ui::get(id).remember = false;
     for (int id : {g_saveAs, g_rename, g_delete}) ui::get(id).noSearch = true;
     ui::get(g_page).rebuild = buildPage;
     ui::get(g_saveAs).rebuild = [](ui::Menu& m) { buildPicker(m, 0); };

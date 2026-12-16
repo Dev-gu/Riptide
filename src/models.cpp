@@ -10,6 +10,7 @@
 
 #include <cctype>
 #include <unordered_map>
+#include <algorithm>
 
 #include "models_default.inc"
 
@@ -22,9 +23,6 @@ int g_checked[2] = {0, 0}, g_accepted[2] = {0, 0};
 bool g_calibrated[2] = {false, false};
 constexpr uint64_t kKnownVehicle = 0x4A107770FE63D53Aull;  // "buffalo", from the game's model table
 constexpr uint64_t kKnownPed = 0x6B13B6B43F959856ull;      // "player_story000_00", the protagonist
-
-// A list line's fourth column "name=Polar Bear (Male)" (Kerosene 0.12's peds.txt): what the menu shows for that model.
-std::unordered_map<std::string, std::string> g_labels;
 
 int categoryIndex(Kind k, const std::string& name) {
     auto& cats = g_cats[k];
@@ -47,19 +45,23 @@ void addLine(Kind k, const std::string& raw) {
         m.name = util::trim(parts[1]);
     }
     if (m.name.empty()) return;
-    // Kerosene 0.12's police, taxi and wrapped versions ("name=Police Buffalo;presets=0x845C4327,..."): the preset is what
-    // makes the version, and Riptide can't apply one, so they would only spawn the plain car under the wrong name (and
-    // rename the plain car's own entry). Every one of these models is listed as itself too.
-    if (l.find(";presets=") != std::string::npos) return;
     if (parts.size() >= 3 && parts[2].size() > 2) m.key = strtoull(util::trim(parts[2]).c_str(), nullptr, 16);
     if (!m.key) m.key = util::modelKey(m.name);
-    for (size_t i = 3; i < parts.size(); ++i) {
-        const std::string p = util::trim(parts[i]);
-        if (p.rfind("name=", 0) == 0 && p.size() > 5) g_labels[m.name] = p.substr(5);
-    }
     // A model may be listed under several categories (polmav: Helicopters and Emergency).
+    if (parts.size() >= 4) {
+        // "title=" (0.11.1) is the game's English name, not a version: it's taken out, so a plain row stays plain.
+        std::string setup;
+        for (const std::string& kv : util::split(util::trim(parts[3]), ';')) {
+            const std::string t = util::trim(kv);
+            if (t.rfind("title=", 0) == 0) m.title = util::trim(t.substr(6));
+            else if (!t.empty()) setup += (setup.empty() ? "" : ";") + t;
+        }
+        m.setup = setup;
+    }
+    // A model may be listed under several categories (polmav: Helicopters and Emergency), and captured several times
+    // in different versions (a police and a plain Lowline).
     for (const Model& o : g_list[k])
-        if (o.key == m.key && o.category == m.category) return;
+        if (o.key == m.key && o.category == m.category && o.setup == m.setup) return;
     g_list[k].push_back(m);
     g_cats[k][size_t(categoryIndex(k, m.category))].items.push_back(int(g_list[k].size() - 1));
 }
@@ -70,14 +72,36 @@ void loadKind(Kind k, const wchar_t* file, const char* const (&fallback)[N]) {
     g_cats[k].clear();
     std::wstring path = util::dataDir() + file;
     std::vector<std::string> lines = util::readLines(path);
+    if (k == PEDS && !lines.empty()) {
+        // A peds.txt from before 0.10.0 has its 94 animals under one "Animals" heading, and an update that keeps the
+        // old data folder (copying only Kerosene.asi) would hide the 310 by class and habitat. When the file has no
+        // "Animals/<Class>/<Habitat>" line, its old Animals lines give way to the built-in ones.
+        auto starts = [](const std::string& l, const char* p) { return util::trim(l).rfind(p, 0) == 0; };
+        if (std::none_of(lines.begin(), lines.end(), [&](const std::string& l) { return starts(l, "Animals/"); })) {
+            size_t old = lines.size();
+            lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string& l) { return starts(l, "Animals|"); }),
+                        lines.end());
+            size_t added = 0;
+            for (const char* l : fallback)
+                if (starts(l, "Animals/")) lines.push_back(l), ++added;
+            util::log("%s is from before 0.10.0: its %zu animals replaced by the built-in %zu (copy the new peds.txt to keep this quiet)",
+                      util::toUtf8(path).c_str(), old - (lines.size() - added), added);
+        }
+    }
     if (!lines.empty()) {
         for (const std::string& l : lines) addLine(k, l);
         util::log("%s: %zu models in %zu categories", util::toUtf8(path).c_str(), g_list[k].size(), g_cats[k].size());
+    }
+    if (k == VEHICLES) {  // Add Current Vehicle to List writes here (0.9.2), so a new vehicles.txt never loses them
+        const std::vector<std::string> mine = util::readLines(util::dataDir() + L"vehicles_captured.txt");
+        for (const std::string& l : mine) addLine(k, l);
+        if (!mine.empty()) util::log("vehicles_captured.txt: %zu lines", mine.size());
     }
     if (g_list[k].empty()) {
         for (const char* l : fallback) addLine(k, l);
         util::log("%s missing or empty: using the built-in list (%zu models)", util::toUtf8(path).c_str(), g_list[k].size());
     }
+    for (const std::string& l : addons::dataLines(int(k))) addLine(k, l);  // categories of addons are "Addon: Category"
     g_next[k] = 0;
     g_checked[k] = g_accepted[k] = 0;
     g_calibrated[k] = false;
@@ -133,9 +157,17 @@ void validateSome(int budget) {
     }
 }
 
+std::string vehicleName(const Model& m) {
+    return i18n::name("vehicle", m.name, m.title.empty() ? prettyName(m.name) : m.title);
+}
+std::string vehicleName(uint64_t key) {
+    for (const Model& m : g_list[VEHICLES])
+        if (m.key == key && !m.title.empty()) return vehicleName(m);
+    const Model* m = find(VEHICLES, key);
+    return m ? vehicleName(*m) : std::string();
+}
+
 std::string prettyName(const std::string& name) {
-    const auto lab = g_labels.find(name);
-    if (lab != g_labels.end()) return lab->second;
     // Animals (cra_ crb_ crc_ crf_ cri_ crm_ crr_ + species + _m_00 / _f_00): "crb_chicken_leghorn_f_00" -> "Chicken
     // Leghorn (Female)", "crm_dog_husky_m_01" -> "Dog Husky (Male 2)".
     if (name.size() > 10 && name[0] == 'c' && name[1] == 'r' && name[3] == '_' && name[2] >= 'a' && name[2] <= 'z') {

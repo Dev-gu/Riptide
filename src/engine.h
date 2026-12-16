@@ -60,12 +60,17 @@ bool groundZ(Vec3 at, float* z);
 bool waypoint(Vec3* out);                           // false: no waypoint set (z may be 0: not loaded yet)
 void clock(int* hours, int* minutes);               // the game's time of day
 bool playerAiming();                                // free aiming with a weapon (corroborated, not verified)
+Handle storyCharacter();                            // Jason or Lucia, even while you're another ped (then hidden nearby)
+// A line through the world (buildings, vehicles, peds; `ignore` isn't hit). Unknown: the game gave no answer.
+enum class Probe : uint8_t { Unknown, Clear, Hit };
+Probe probe(Vec3 from, Vec3 to, Handle ignore, Vec3* hitAt, Handle* hitEntity);
 }  // namespace world
 
 // ---- the screen and the camera that renders it ----------------------------------------------
 namespace screen {
 bool project(Vec3 w, float* x, float* y);           // window fractions 0..1 (origin top left); false: off screen
 Vec3 cameraPosition();                              // the camera the game rendered this frame
+Vec3 gameplayCameraPosition();                      // the gameplay camera: where the crosshair's line starts
 float cameraYaw();                                  // radians; forward = (-sin yaw, cos yaw, 0)
 }  // namespace screen
 
@@ -83,6 +88,8 @@ bool inAir(Handle e);
 int health(Handle e);
 int maxHealth(Handle e);
 void setHealth(Handle e, int value);                // sets the maximum too
+void setHealthBy(Handle e, int value, Handle source);  // health only, the loss counted as source's doing (a kill too)
+void push(Handle e, Vec3 force);                    // a shove in world directions (an impulse, as Super Jump's)
 void setInvincible(Handle e, bool on);              // no damage at all
 void keep(Handle e);                                // never streamed out or cleaned up by the game
 void release(Handle e);                             // back to the game: it may clean it up again
@@ -93,6 +100,7 @@ bool damagedByAnyPed(Handle e);
 bool damagedBy(Handle victim, Handle attacker);
 void clearDamage(Handle e);                         // forget who last hurt it
 void damageFromSide(Handle e, uint32_t side, bool allowed);  // can that relationship group hurt it
+void shieldFrom(Handle e, uint32_t side);           // nobody in that relationship group can hurt it
 }  // namespace entity
 
 // ---- peds ------------------------------------------------------------------------------------
@@ -134,11 +142,18 @@ void standStill(Handle p);
 void leaveVehicle(Handle p);
 bool putInVehicle(Handle p, Handle vehicle, int seat);
 void registerTarget(Handle p, Handle target);       // tells a fighting ped about another enemy
+Handle currentTarget(Handle p);                     // who it is after right now (combat or the law's chase), or none
+void forgetTarget(Handle p, Handle target);         // takes target off its list of enemies
+bool facing(Handle p, Handle other, float degrees); // other is within that cone in front of it
 void clearDefensiveArea(Handle p);
 
 // Sides and groups
 uint32_t side(Handle p);                            // relationship group hash
 void setSide(Handle p, uint32_t side);
+void setHomeSide(Handle p, uint32_t side);          // the group the game puts it back in (default: the model's own)
+void stripLaw(Handle p);                            // no police, guard or bounty role: it reports, arrests and chases no one
+uint32_t homeSide(Handle p);
+bool canSee(Handle p, Handle target);               // in its fight, it can see that target
 int relationTo(Handle p, Handle other);
 Handle groupOf(Handle leader);                      // none while the game has taken the group away
 bool inGroup(Handle p, Handle group);
@@ -146,6 +161,13 @@ void joinGroup(Handle p, Handle group);
 void leaveGroup(Handle p);
 void setGroupTeleport(Handle p, Handle group, bool allowed);  // the game's "pop to the leader"
 }  // namespace ped
+
+// ---- weapons ---------------------------------------------------------------------------------
+namespace weapon {
+uint32_t held(Handle p);                            // the weapon in its hands (the unarmed hash with none)
+bool isGun(uint32_t weapon);                        // fires bullets: not unarmed, melee, a throwable or a tool
+void fireBullet(Vec3 from, Vec3 to, int damage, uint32_t weapon, Handle owner);  // one bullet of it, owner's shot
+}  // namespace weapon
 
 namespace vehicle {
 bool seatFree(Handle v, int seat);
@@ -189,7 +211,8 @@ enum class Flag : uint8_t {
     OpenCombatWhenDefensiveAreaIsReached, PermitChargeBeyondDefensiveArea, QuitWhenTargetFleesInteractionFight,
     SwitchToAdvanceIfCantFindCover, UseCover, UseVehicle, FleeIfAnyPassengerDamagedByTarget, WaitToFleeUntilSiege,
     WaitToFleeUntilBreach, CanShootFromBoat, AllowFleeAsAmbientBoatOwner,
-    FleeIfAmbientAndInDifferentInteriorThanTarget, IntimidatedWhenDisarmed,
+    FleeIfAmbientAndInDifferentInteriorThanTarget, IntimidatedWhenDisarmed, CanArrest, CanExecuteTarget,
+    UseSweptSphereFriendlyBlockingDetection,
     Count
 };
 enum class Float : uint8_t {

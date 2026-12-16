@@ -25,6 +25,15 @@ call "%~dp0build.bat" < nul
 if errorlevel 1 goto fail
 if not exist build\Riptide.asi (echo build\Riptide.asi is missing & goto fail)
 
+rem ---- 1b. No developer lab in a release (from Kerosene 0.12.0) -----------------------------------
+rem build.bat above builds without src\lab.cpp's lab (only "build.bat lab" builds it in). Its screen capture and key
+rem presses are what antivirus engines flag a DLL for, so a Riptide.asi that still has it is never zipped (SendInput alone is
+rem not checked: the Spotify page presses the media keys with it).
+for %%F in (PrintWindow StretchBlt) do (
+  findstr /m /c:"%%F" build\Riptide.asi >nul && (echo build\Riptide.asi imports %%F: it has the developer lab in it. Nothing was zipped. & goto fail)
+)
+echo No developer lab in build\Riptide.asi.
+
 rem ---- 2. ViceHook.dll --------------------------------------------------------------------------
 if "%VICEHOOK_DLL%"=="" set "VICEHOOK_DLL=%~dp0build\ViceHook.dll"
 if not exist "%VICEHOOK_DLL%" (

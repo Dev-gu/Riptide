@@ -2,8 +2,8 @@ KEROSENE CUSTOM THEMES
 ======================
 
 Put a theme file (anything.ini) in this folder, open the menu, and pick it in
-Menu Settings > Accent Color, under the built-in themes. That's it.
-- New files are found every time you open the menu (or use Menu Settings > Reload Themes).
+Settings > Appearance > Accent Color, under the built-in themes. That's it.
+- New files are found every time you open the menu (or use Settings > Appearance > Reload Themes).
 - While a theme is selected, saving its file applies the change within a second, so you
   can edit it with the game running.
 - Images are PNG files in this folder (or a subfolder: banner_image = mytheme\banner.png).
@@ -28,6 +28,7 @@ COLOURS  (#RRGGBB, #RRGGBBAA, or r,g,b / r,g,b,a with 0-255)
   text, text_selected, text_dim, text_muted, text_shadow
   toggle_on, toggle_off, toggle_track
   badge_exp, badge_na         EXP and N/A badges
+  badge_new                   NEW tags and the dots that lead to them (0.11.0; leave it out: the theme's accent)
   selection_color             selected row highlight (default: accent)
   border_color                frame around the whole menu (needs border_width)
   glow_color                  glow around the whole menu (needs glow_size; its alpha sets the strength)
@@ -45,7 +46,7 @@ SIZES  (fractions of the screen, like the defaults below)
   corner_radius = 12          rounded corners in pixels at 1080p (square with a frame, banner or footer image)
 
 IMAGES  (PNG)
-  logo_image                  replaces the Kerosene logo in the banner (logo_scale = 1.0 sizes it)
+  logo_image                  replaces the Riptide logo in the banner (logo_scale = 1.0 sizes it)
   banner_image                stretched over the banner      (banner_image_opacity = 0-1)
   background_image            stretched behind the rows      (background_image_opacity = 0-1)
   selection_image             replaces the selected-row highlight (selection_image_opacity = 0-1)
@@ -53,7 +54,8 @@ IMAGES  (PNG)
   footer_image                stretched over the footer
 
 ON / OFF  (1 or 0)
-  snow, candy_cane            the Christmas effects (Menu Settings > Snow turns snow off everywhere)
+  snow, candy_cane            the Christmas effects (Settings > Appearance > Snow turns snow off everywhere);
+                              the built-in Christmas theme also has its lights, holly and icicles (Riptide\xmas)
   row_stripes = 1             every-other-row shading (needs a row_stripe colour)
   banner_lines = 1            the waves in the banner
   show_site = 1               "Story Mode" in the banner

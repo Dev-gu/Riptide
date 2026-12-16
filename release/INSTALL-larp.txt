@@ -30,7 +30,7 @@ INSTALL (1 minute)
       Open the menu:   F4
       Controller:      RB + d-pad left
 
-   Every key can be changed in Menu Settings > Hotkeys. LARP opens its own settings on F10, so under
+   Every key can be changed in Settings > Hotkeys. LARP opens its own settings on F10, so under
    LARP use the menu (Teleport > Free Cam & No Clip) for Free Cam, or give it another key.
 
 
@@ -41,6 +41,8 @@ KEYS
    Move / change a value      Up / Down, Left / Right
    Select / back              Enter / Backspace   (controller: A / B)
    No Clip                    F11
+   Search All                 /  (with the menu open: type, Up / Down, Enter)
+   Add to Favorites           =  on any row (or hold A on a controller)
    Teleport to waypoint       End
    Teleport to where you look Home
    Builder Mode               Page Up

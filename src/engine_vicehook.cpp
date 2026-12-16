@@ -6,6 +6,7 @@
 #include "builds/builds.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace engine {
 namespace {
@@ -80,12 +81,27 @@ void clock(int* h, int* m) {
     *m = CLOCK::GET_CLOCK_MINUTES();
 }
 bool playerAiming() { return PLAYER::IS_PLAYER_FREE_AIMING(game::player()) != FALSE; }
+H storyCharacter() { return Hd(game::basePed()); }
+Probe probe(Vec3 from, Vec3 to, H ignore, Vec3* hitAt, H* hitEntity) {
+    // The pair weapons.cpp's gun modes use (tested in game): everything (-1), the ignored entity, options 7.
+    const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(toVector3(from), toVector3(to), -1, E(ignore), 7);
+    alignas(16) uint64_t hit[2] = {}, end[2] = {}, normal[2] = {}, ent[2] = {};
+    const uint32_t st = vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, end, normal, ent, FALSE);  // GET_SHAPE_TEST_RESULT
+    if (st != 2) return Probe::Unknown;
+    if (!(hit[0] & 0xFF)) return Probe::Clear;
+    Vector3 at;
+    std::memcpy(&at, end, sizeof(at));
+    if (hitAt) *hitAt = toVec3(at);
+    if (hitEntity) *hitEntity = H{ent[0], ent[1]};
+    return Probe::Hit;
+}
 }  // namespace world
 
 // ---- screen ----------------------------------------------------------------------------------
 namespace screen {
 bool project(Vec3 w, float* x, float* y) { return game::worldToScreen(toVector3(w), x, y); }
 Vec3 cameraPosition() { return toVec3(CAM::GET_FINAL_RENDERED_CAM_COORD()); }
+Vec3 gameplayCameraPosition() { return toVec3(CAM::GET_GAMEPLAY_CAM_COORD()); }
 float cameraYaw() {
     const Vector3 r = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
     return game::rotIsDegrees() ? r.z * 0.01745329252f : r.z;  // the units game.cpp learns in game
@@ -109,6 +125,10 @@ void setHealth(H e, int v) {
     ENTITY::SET_ENTITY_MAX_HEALTH(E(e), v);
     ENTITY::SET_ENTITY_HEALTH(E(e), v, Entity{}, FALSE, FALSE);
 }
+void setHealthBy(H e, int v, H source) { ENTITY::SET_ENTITY_HEALTH(E(e), v, E(source), FALSE, FALSE); }
+void push(H e, Vec3 f) {
+    ENTITY::APPLY_FORCE_TO_ENTITY(E(e), 1, toVector3(f), game::vec(0, 0, 0), 0, FALSE, TRUE, TRUE, FALSE, TRUE);
+}
 void setInvincible(H e, bool on) {
     ENTITY::SET_ENTITY_INVINCIBLE(E(e), on ? TRUE : FALSE);
     ENTITY::SET_ENTITY_CAN_BE_DAMAGED(E(e), on ? FALSE : TRUE);
@@ -131,6 +151,7 @@ bool damagedByAnyPed(H e) { return ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(E(
 bool damagedBy(H v, H a) { return ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(E(v), E(a), TRUE, FALSE) != FALSE; }
 void clearDamage(H e) { ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(E(e)); }
 void damageFromSide(H e, uint32_t side, bool allowed) { ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP(E(e), allowed ? TRUE : FALSE, side); }
+void shieldFrom(H e, uint32_t side) { ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP(E(e), FALSE, side); }
 }  // namespace entity
 
 // ---- ped -------------------------------------------------------------------------------------
@@ -230,10 +251,20 @@ bool putInVehicle(H p, H v, int seat) {
     return VEHICLE::GET_PED_IN_VEHICLE_SEAT(E(v), seat) == E(p);
 }
 void registerTarget(H p, H t) { PED::REGISTER_TARGET(E(p), E(t), TRUE); }
+H currentTarget(H p) { return Hd(PED::GET_CURRENT_TARGET_FOR_PED(E(p))); }
+void forgetTarget(H p, H t) { PED::_REMOVE_TARGET(E(p), E(t)); }  // guide name; RDR2's _REMOVE_TARGET(ped, targetPed)
+bool facing(H p, H o, float deg) { return PED::IS_PED_FACING_PED(E(p), E(o), deg) != FALSE; }
 void clearDefensiveArea(H p) { PED::REMOVE_PED_DEFENSIVE_AREA(E(p), FALSE); }
 
 uint32_t side(H p) { return PED::GET_PED_RELATIONSHIP_GROUP_HASH(E(p)); }
 void setSide(H p, uint32_t s) { PED::SET_PED_RELATIONSHIP_GROUP_HASH(E(p), s); }
+void setHomeSide(H p, uint32_t s) { PED::SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH(E(p), s); }
+// The ped's law flags (RDR2's CLawBehavior: IsLaw, IsCop, CanReportSpottedPlayers, IsGuard, IsPolice, ... as bits),
+// all cleared. Police and security models carry them from their model: with them the game's law system runs the
+// ped (it answers crimes, arrests, goes after a wanted player) over our tasks.
+void stripLaw(H p) { LAW::_SET_PED_LAW_BEHAVIOUR(E(p), 0); }
+uint32_t homeSide(H p) { return PED::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH(E(p)); }
+bool canSee(H p, H t) { return PED::CAN_PED_IN_COMBAT_SEE_TARGET(E(p), E(t)) != FALSE; }
 int relationTo(H p, H o) { return int(PED::GET_RELATIONSHIP_BETWEEN_PEDS(E(p), E(o))); }
 H groupOf(H leader) { return Hd(PED::GET_PED_GROUP_INDEX(E(leader))); }
 bool inGroup(H p, H g) { return PED::IS_PED_GROUP_MEMBER(E(p), E(g), FALSE) != FALSE; }
@@ -243,6 +274,31 @@ void setGroupTeleport(H p, H g, bool allowed) { PED::SET_PED_CAN_TELEPORT_TO_GRO
 }  // namespace ped
 
 // ---- vehicle ---------------------------------------------------------------------------------
+// ---- weapon ----------------------------------------------------------------------------------
+namespace weapon {
+uint32_t held(H p) {
+    alignas(16) uint64_t out[2] = {};
+    vh::invoke<uint64_t>(0x465FE2ABC5781BB4ull, E(p), out, 0, FALSE);  // GET_CURRENT_PED_WEAPON(ped, Hash*, int, bool)
+    return uint32_t(out[0]);
+}
+bool isGun(uint32_t w) {
+    if (!w || w == 0x5595784Fu) return false;  // nothing, or unarmed
+    static std::vector<std::pair<uint32_t, bool>> known;  // a weapon's group never changes: asked once per weapon
+    for (const auto& k : known)
+        if (k.first == w) return k.second;
+    const uint32_t g = WEAPON::GET_WEAPONTYPE_GROUP(w);
+    bool gun = true;
+    for (const char* no : {"GROUP_UNARMED", "GROUP_MELEE", "GROUP_THROWN", "GROUP_PETROLCAN", "GROUP_FIREEXTINGUISHER", "GROUP_PARACHUTE"})
+        if (g == util::joaat(no)) gun = false;
+    if (known.size() < 256) known.push_back({w, gun});
+    return gun;
+}
+void fireBullet(Vec3 from, Vec3 to, int damage, uint32_t w, H owner) {
+    // As selebate's #29 tested it in game: a perfectly accurate, audible bullet of that weapon.
+    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(toVector3(from), toVector3(to), damage, TRUE, w, E(owner), TRUE, 300.f, FALSE);
+}
+}  // namespace weapon
+
 namespace vehicle {
 bool seatFree(H v, int seat) { return VEHICLE::IS_VEHICLE_SEAT_FREE(E(v), seat) != FALSE; }
 H pedInSeat(H v, int seat) { return Hd(VEHICLE::GET_PED_IN_VEHICLE_SEAT(E(v), seat)); }

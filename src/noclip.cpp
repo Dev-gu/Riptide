@@ -199,19 +199,20 @@ void off() {
 void toggleRow(ui::Menu& m) {
     loadPrefs();
     m.toggle("No Clip", &g_want,
-             "Fly through anything, on foot or in a vehicle (the vehicle comes with you). You and your vehicle turn "
-             "see-through; switch it off and you're released right where you are. WASD move (where the camera looks), "
-             "Space/E up, Ctrl/Q down, Shift fast, Alt slow. Pad: left stick, triggers. Hotkey: Menu Settings > Hotkeys.",
+             "Fly through anything, on foot or in a vehicle. WASD moves where you look, Space / Ctrl up and down, "
+             "Shift fast. Turn it off to drop where you are.",
              [] { setActive(g_want); })
+        .noSave()  // never switched on by itself at a game start (Remember Options)
         .real("No Clip Speed", &g_speed, 0.1f, 10.0f, 0.1f, "%.1fx", "Base speed 10 m/s times this. Shift x4, Alt x0.25.", [] { savePrefs(); })
         .integer("No Clip Transparency", &g_transp, 0, 100, 10, "%d%%", "How see-through you and your vehicle are while flying. 0: solid.", [] {
             savePrefs();
             if (g_on) g_nextAlpha = 0;
         });
+    settingsm::hotkeyRow(m, ui::Hotkey::Noclip, "Noclip Hotkey");
 }
 
 void tick(double now, float dt) {
-    if (ui::keyPressed(ui::hotkey(ui::Hotkey::Noclip)) && !ui::textInputActive() && !ui::capturingKey()) {
+    if (ui::hotkeyPressed(ui::Hotkey::Noclip)) {
         setActive(!g_want);
         if (!freecam::active()) util::notify(g_want ? "No Clip on" : "No Clip off");
     }
@@ -235,7 +236,8 @@ void tick(double now, float dt) {
         if (v.valid()) grab(v, me);
         else grab(me, Ped{});
     }
-    blockGameInput(VH_BLOCK_KEYBOARD | (ui::isOpen() ? VH_BLOCK_PAD_NAV : 0));  // WASD must not walk or drive
+    pads::block(VH_BLOCK_KEYBOARD | (ui::isOpen() ? VH_BLOCK_PAD_NAV : 0));  // WASD must not walk or drive
+    pads::keepCameraPad(false);  // 0.12.0: nor the left stick and triggers; the right stick still turns the game's camera
     fly(now, dt);
 }
 

@@ -964,7 +964,7 @@ int g_waiting = -1;  // which row waits for a key: action, +100 for the pad
 void bindRows(ui::Menu& m, bool pad) {
     for (int a = 0; a < aCount; ++a) {
         if (a == aExit && !pad) {
-            m.info("Exit Builder Mode", "On the keyboard, the Builder Mode hotkey leaves it: change that one in Menu Settings > Hotkeys.",
+            m.info("Exit Builder Mode", "On the keyboard, the Builder Mode hotkey leaves it: change that one in Settings > Hotkeys.",
                    [] { return ui::keyName(ui::hotkey(ui::Hotkey::Builder)); });
             continue;
         }
@@ -974,7 +974,7 @@ void bindRows(ui::Menu& m, bool pad) {
                  [a, pad, slot] {
                      g_waiting = slot;
                      ui::refresh();
-                     ui::captureAnyKey([a, pad](int vk) {
+                     ui::captureRawKey([a, pad](int vk) {
                          g_waiting = -1;
                          if (!vk) return ui::refresh();
                          const bool isPad = vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;

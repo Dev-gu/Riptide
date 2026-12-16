@@ -205,7 +205,7 @@ void fault(const char* what) {
     disarm();
     g_why = "a game memory access failed; First Person is off until you restart";
     util::log("firstperson: fault (%s): switched off for the session", what);
-    util::notify("First Person: %s", g_why.c_str());
+    util::toast("First Person: %s", i18n::tr(g_why).c_str());  // the line above is its log entry
 }
 
 void adopt(uint64_t c) {
@@ -245,7 +245,7 @@ uint64_t component(double now) {
         else if (!g_comp) {
             g_on = false;
             util::log("firstperson: can't catch the camera: %s", g_why.c_str());
-            util::notify("First Person: not available: %s", g_why.c_str());
+            util::toast("First Person: not available: %s", i18n::tr(g_why).c_str());  // the line above is its log entry
         } else g_nextVerify = now + 30.0;  // keep the one we have; try again later
     }
     return g_comp;
@@ -328,7 +328,7 @@ void set(bool want) {
     if (want == g_on) return;
     std::string why;
     if (want && !supported(&why)) {
-        util::notify("First Person: not available: %s", why.c_str());
+        util::notify("First Person: not available: %s", i18n::tr(why).c_str());
         return;
     }
     g_on = want;
@@ -343,7 +343,7 @@ void set(bool want) {
 
 void tick(double now) {
     loadSettings();
-    if (ui::keyPressed(ui::hotkey(ui::Hotkey::FirstPerson)) && !ui::textInputActive() && !ui::capturingKey()) set(!g_on);
+    if (ui::hotkeyPressed(ui::Hotkey::FirstPerson)) set(!g_on);
 #if defined(_WIN32) && defined(_MSC_VER)
     if (g_faulted) return;
     finishRestore(now);
@@ -407,21 +407,27 @@ void rows(ui::Menu& m) {
     std::string why;
     const bool ok = supported(&why);
     m.toggle("First Person", &g_on,
-             ok ? "The game's own first-person view, which GTA VI has but doesn't offer: your character's eyes, with the "
-                  "game's own head hiding and aiming. Off goes back to the view you had. Pauses in the freecam and Ghost "
-                  "Observer, and in vehicles unless First Person In Vehicles is on. Hotkey: see Menu Settings > Hotkeys. "
-                  "Game build 1.0.2.1 only."
-                : "Not available: " + why + ".",
+             ok ? i18n::tr("The game's hidden first-person view, through your character's eyes. Pauses in the "
+                           "freecam and in vehicles unless First Person In Vehicles is on. Build 1.0.2.1 only.") +
+                  (ui::layer() == ui::Layer::Larp
+                      ? " " + i18n::tr("larp has its own first person (F7): use one or the other. While larp's is "
+                                       "on, this one can't turn it off.")
+                      : ui::layer() == ui::Layer::Vodka
+                      ? " " + i18n::tr("Vodka has its own first person (F7): use one or the other. While Vodka's is "
+                                       "on, this one can't turn it off.")
+                      : std::string())
+                : util::fmt("Not available: %s.", i18n::tr(why).c_str()),
              [] { const bool want = g_on; g_on = !want; set(want); });
     if (!ok) m.na();
     m.toggle("First Person In Vehicles", &g_inVehicles,
-             "Keep first person while you drive or ride. Off: vehicles use the normal camera and first person comes back "
+             "Stay in first person while driving or riding. Off: the normal camera in vehicles, first person again "
              "when you get out.",
              [] { saveSettings(); });
     if (!ok) m.na();
-    m.info("First Person View", "What the camera is doing: Off, First person, Paused (freecam or vehicle), or Finding camera "
-           "for a moment right after you switch it on.", [] { return status(); });
+    m.info("First Person View", "What the camera is doing now: Off, First person, Paused (freecam or vehicle), or "
+           "Finding camera just after you turn it on.", [] { return i18n::tr(status()); });
     if (!ok) m.na();
+    settingsm::hotkeyRow(m, ui::Hotkey::FirstPerson, "First Person Hotkey");
 }
 
 void lab(const std::string& sub) {

@@ -316,12 +316,26 @@ void forgetFoe(const Handle& p) {
     ent::clearDamage(p);
 }
 
+// What makes a ped ours rather than the game's, re-applied every couple of seconds (from Kerosene 0.13.0):
+//  * no law role: police, SWAT and security models carry law flags, and the game's law system runs them over our tasks
+//    (they go after you when you're wanted). Cleared, they're plain armed peds;
+//  * your side is also the group the game puts them back in;
+//  * nobody on your side can hurt them, so a stray shot or a punch of yours never turns them on you.
+// side 0: no player ped this frame, leave the sides alone.
+void makeOurs(const Handle& p, uint32_t side) {
+    pd::stripLaw(p);
+    if (!side) return;
+    pd::setSide(p, side);
+    pd::setHomeSide(p, side);
+    ent::shieldFrom(p, side);
+}
+
 // Everything that makes a ped one of yours. No waits: callable from either fiber.
 void enlist(const Handle& p, bool arm) {
     forgetFoe(p);
     ent::keep(p);
     const Handle m = wd::player();
-    pd::setSide(p, pd::side(m));
+    makeOurs(p, pd::side(m));
     // The player's ped group. The game takes it away during a wanted chase (and won't make the player the
     // leader of a new one); guards then follow on our own task until it's back.
     const Handle group = pd::groupOf(m);
@@ -364,7 +378,7 @@ void enlistRecruit(Guard& g) {
     ent::keep(p);
     const Handle m = wd::player();
     if (!g.homeSide) g.homeSide = pd::side(p);
-    pd::setSide(p, pd::side(m));
+    makeOurs(p, pd::side(m));
     // Not in the game's group (it takes about 12, and its own formation fights the slots): our follow task only.
     harden(p);
     brace(p, true);
@@ -513,7 +527,7 @@ void regroup() {
         if (g.deadAt != 0 || !ent::exists(g.ped)) continue;
         // Resetting combat style in the middle of a firefight restarts the shooting animation.
         if (g_foes.empty()) harden(g.ped);
-        pd::setSide(g.ped, side);
+        makeOurs(g.ped, side);
         // In a fight the group follow task cancels combat, so they only rejoin the group once it's over.
         if (g.recruit || g_hold || g_rampage || !group.valid() || !g_foes.empty()) continue;
         if (!pd::inGroup(g.ped, group)) pd::joinGroup(g.ped, group);
@@ -1269,7 +1283,7 @@ int buildMenu() {
             })
             // ---- orders ----
             .action("Attack Aimed Target", "Aim at a ped, open the menu and press this (within 20 s): your guards go for it until it's dead (half the "
-                    "squad, at least 3, if others are attacking you too). Also RB + d-pad right: Menu Settings > Hotkeys.", [] { attackAimed(); })
+                    "squad, at least 3, if others are attacking you too). Also RB + d-pad right: Settings > Hotkeys.", [] { attackAimed(); })
             .action("Follow Me", "Call off every fight and fall in behind you. They still defend you if attacked again.", [] {
                 g_hold = false;
                 g_foes.clear();

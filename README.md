@@ -8,11 +8,21 @@ Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) 
 Riptide is one menu for everything: spawning, building, superpowers, teleports, money, outfits, ESP and hitboxes,
 world effects and a free-cam map builder. Open it with one key (or RB + d-pad left), change what you like while you play,
 and your settings are there next time. It works with keyboard, mouse and controller, and most options explain themselves
-at the bottom of the menu. It is built on **Kerosene 0.9.0-alpha** by ACDevkit (MIT), keeps
+at the bottom of the menu. It is built on **Kerosene 0.13.0** by ACDevkit (MIT), keeps
 Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it never touches online play.
 
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
+
+## What's new in 1.11
+
+Riptide is now on **Kerosene 0.13.0**, with everything Kerosene added since 0.9.0:
+
+- **Customize Weapons**: parts, finishes and tints, saved weapons and loadouts, No Spread, No Recoil and Aim Assist.
+- **Item Spawner** (1,627 items), **Spooner** and **Spawn by Hash**, next to Riptide's own Builder Mode.
+- **Your character**: Body Shape, Wear Their Look, Saved NPCs, outfits that come back exactly, Training Levels.
+- **Search All** (`/`), **Favorites** (`=`), **Key Bindings** for any row, and settings that are remembered.
+- PlayStation and Switch pads without extra tools, WASD with the menu open, and nine translations.
 
 ## What's new in 1.10
 
@@ -45,7 +55,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 |---|---|
 | **Builder Mode** (Page Up) | Fly a free cam and build with any vehicle, ped, animal or object in the game: a see-through ghost stands where you aim, placed with a click. The Library (B) has it all with search and favorites, and Scenes saves what you built. Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
-| **Search & pins** | One search for every option, vehicle and place, usable straight from the results. Pin what you use most to the main menu. |
+| **Search & Favorites** | One search for every option, vehicle, ped and place, usable straight from the results. Keep up to 50 rows and pages in Favorites. |
 | **Auto Drive** | Drives you to the map destination, a saved location or a named place, or cruises around. Calm obeys traffic; Fast and Aggressive see the cars around you and dodge them; Off-Road goes the shortest way. Any driving key takes the wheel back. Tested in cars. |
 | **Mod Shop** | Every part the game lists for your vehicle, paint in any color, nitrous (N, or L3), and saved vehicles that come back as you built them. |
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
@@ -56,6 +66,8 @@ Everything else is in the [changelog](CHANGELOG.md).
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |
 | **World & Fun** | Time, weather, traffic and ped density, clear area; meteor showers, orbital strike, black hole, tornado, earthquake, fireworks, car and ped rain, all in the game's world so they show in recordings. |
 | **Sandbox** | Vehicle Gun, Telekinesis, Force Field, Gravity Inverter, Freeze / Gravity / Ragdoll / Money guns, Zombie Mode, Ejector Seat, Dash and more. |
+| **Spooner & items** | Place and edit objects, cars and peds from a free camera, spawn anything by its hash, and put any of 1,627 items in your inventory. |
+| **Looks** | Body Shape, Wear Their Look, Saved NPCs, any story character, and outfits saved piece by piece. |
 | **Animals** | Play as any animal, with attacks and calls. |
 | **Spotify Radio** | On/off, song keys and volume for the separate Spotify Radio mod. |
 | **Vehicles & Weapons** | Every vehicle by category, repair, indestructible, engine power, No Trackers, car alarm removal; every weapon, loadouts, infinite ammo, explosive rounds. |
@@ -120,7 +132,7 @@ LARP opens its own settings on F10, so use Teleport > Free Cam & No Clip for the
 3. Copy everything in the zip's `mods` folder there.
 4. Start the game through VODKA. Press **F4** (controller: **RB + d-pad left**).
 
-VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Menu Settings > Hotkeys shows them. The Hulk grab
+VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Settings > Hotkeys shows them. The Hulk grab
 and stomp are on T and Z.
 
 ### Spotify Radio (optional)
@@ -151,6 +163,7 @@ other mod uses it).
 | Open / close menu | F4 (controller: RB + d-pad left) |
 | Move, change a value | Up / Down, Left / Right |
 | Select / back | Enter / Backspace (controller: A / B) |
+| Search All / add a row to Favorites | / and = (menu open) |
 | Builder Mode | Page Up |
 | Teleport to waypoint | End |
 | Teleport to where you look | Home |
@@ -161,7 +174,7 @@ other mod uses it).
 | Ghost Observer | F6 |
 | Clean recording (hide everything Riptide draws) | F12 |
 
-Every key can be changed in **Menu Settings > Hotkeys**. darner keeps F1-F3 and F7-F9 for itself, so Riptide won't
+Every key can be changed in **Settings > Hotkeys**. darner keeps F1-F3 and F7-F9 for itself, so Riptide won't
 let a hotkey be set to those.
 
 ### Builder Mode keys
@@ -201,7 +214,8 @@ in [CHANGELOG.md](CHANGELOG.md).
   game's camera code that it found.
 - **WorldSmith Trainer VI** (GPL-3.0): Keep Professional Profile uses the Criminal Profile natives and level
   numbers it found. No WorldSmith code is included.
-- **Kerosene 0.12** (MIT): the Sandbox by Gamen0ut, the newer ped and vehicle lists, animal controls, live outfits, and
+- Everyone who sent Kerosene code, research and translations is listed in [docs/CREDITS.md](docs/CREDITS.md).
+- **Kerosene 0.12 and 0.13** (MIT): the Sandbox by Gamen0ut, the newer ped and vehicle lists, animal controls, live outfits, and
   Infinite Focus after woxa99 and Gamen0ut. Also Auto Drive by akarakalp, the Mod Shop and saved vehicles after Gamen0ut,
   and paint and nitrous by Marek-Codex, with its vehicle part lists.
 - **IMZ Map Editor** (MIT): the prop catalogue.

@@ -14,3 +14,62 @@ each script point at the analysis workspace they were run in; adjust them to you
 
 `psin.py` / `dec.py` are a small PSIN (PSO v122) reader: block table, LSCH schema, arrays (types 82/92),
 sorted maps (type 113: { u64, u64 ref, u16 count }), hash pools (type 77).
+
+`catalog_classes.py items.json` lists the catalog's item classes (clothing, cosmetic, vehiclemod...) and which carry a
+gender tag: a check that the Wardrobe has every piece (0.10.0: clothing + cosmetic = the 6,311 items).
+
+## 0.11.0: the audited catalog
+
+`gen_wardrobe2.py` replaces `gen_wardrobe.py`. Inputs come from `make_catalog_inputs.py` (items.json and cat_sp.json as
+above, plus the English and Chinese text of the base game and the story pack: the story pack's English names 125 pieces
+the base text doesn't). The audit's data is in `wardrobe_audit/`: `overrides.json` (gender and category per piece, with
+the reason), `display_names.json` (each category's name for men and for women), `renames.json` (tattoo design first,
+nail lengths, duplicates numbered), `flags.json` (shops, prices, awards, unlocks per piece) and `extra_items.json`
+(pieces outside the catalog: kit table, story outfit sets, phone cases); `wardrobe_audit/scripts` rebuilds them.
+
+    python3 make_catalog_inputs.py items.json cat_sp.json en,en_story zh_base,zh_story inputs/
+    python3 gen_wardrobe2.py inputs/catalog_all.json inputs/text_en_all.json ../../src/wardrobe_catalog.inc --data wardrobe_audit --zh inputs/text_zh_all.json
+    python3 merge_locales.py ../../src/wardrobe_catalog_locale.json wardrobe_audit/display_names.json ../../data/locales
+
+## 0.11.0: ped bodies (Wear Their Look > Match Body)
+
+`gen_ped_bodies.py` writes `src/ped_bodies.inc`: for each human model in `data/peds.txt`, the body it's built on (man,
+woman, XXL, bodybuilder, child, infant) and its scale, from the `FragName` and `Scale` of
+[DurtyFree's GTA VI data dumps](https://github.com/DurtyFree/gta-vi-data-dumps) `peds.json` (build 1.0.2.1). Match Body
+puts a woman's look on Lucia and a man's on Jason from it. Run it again after `peds.txt` changes:
+
+    python3 gen_ped_bodies.py path/to/gta-vi-data-dumps/peds.json
+
+## 0.13.0: the weapon catalog (Give Weapons, issue #17)
+
+`gen_weapons.py` writes `src/weapons_catalog.inc` (every weapon item of the catalog, with its category and labels, and
+the unique variants with their gun and slot), `data/weapons.txt`, and the weapon name / description / label keys of
+the locale files, from `items.json` and `cat_sp.json` (as above) and the text tables of each language
+(research/wardrobe/NOTES.md lists the archive of each). research/weapons/CATALOG.md has the audit.
+
+    python3 gen_weapons.py items.json cat_sp.json EN_BASE,EN_STORY ../.. fr-FR=FR_BASE,FR_STORY de-DE=... zh-CN=...
+
+`gen_items.py` (0.13.0) writes the Item Spawner's list from the same inputs: `src/items_catalog.inc` (every item of the
+kinds a story character keeps: cards, treasures, documents, valuables, story items, consumables, tools, loot, vouchers;
+its category, its group: a card's subject or an animal; the catalog's name and description), `data/items.txt` and the
+`name.item*` keys of the locale files. research/items/CATALOG.md has the audit.
+
+    python3 gen_items.py items.json cat_sp.json EN_BASE,EN_STORY ../.. fr-FR=FR_BASE,FR_STORY de-DE=... zh-CN=...
+
+
+`gen_weapon_mods.py` (0.13.0) writes Customize Weapons' catalog, `src/weapon_mods_catalog.inc` (every weapon's part
+and finish slots, the parts each takes with their stats and needs, the finish palettes) and the `name.weapon_part`
+keys of the locale files (the game's own names in each language), from `weapon_mods/run_all.sh`'s
+`weapon_slots.json` and `finishes.json` (research/weapons/MODS.md):
+
+    python3 gen_weapon_mods.py weapon_slots.json finishes.json cat_sp.json EN_BASE,EN_STORY ../.. de-DE=DE_BASE,DE_STORY ...
+
+`gen_weapon_info.py` (0.13.0) writes `src/weapon_info_catalog.inc`: each weapon's facts (About This Weapon), the game's
+own builds (Game Builds) and the tones of the unnamed colors, from `weapon_data/run_all.sh`'s `weapon_stats.json`,
+`presets.json` and `finish_colors.json` (research/weapons/DATA.md). Run it after gen_weapon_mods.py:
+
+    python3 gen_weapon_info.py weapon_stats.json presets.json finish_colors.json ../..
+
+`vehicle_pictures/` (0.13.0): `etpf.py` reads the game's texture store index (data\ttdb\ui\ttdb_ui.ttpf) and
+`vehicle_pictures.tsv` maps each vehicle to its picture (research/vehicles/PICTURES.md). Kerosene reads the pictures
+itself at run time (src/ttpf.cpp, a port of bcpack-rs): nothing is extracted or shipped.

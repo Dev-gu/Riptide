@@ -1,5 +1,33 @@
 # Riptide changelog
 
+## 1.11.0 (2026-12-16)
+
+**Riptide is now on Kerosene 0.13.0**
+
+Everything Kerosene added between 0.9.1 and 0.13.0 that Riptide didn't have, next to Riptide's own Superhuman, Hulk Mode, Builder Mode, Fun
+and Auto Drive.
+
+- **Weapons.** Customize Weapons (parts, finishes, tints), Saved Weapons, loadouts that come back exactly, all 130 weapons with their unique
+  variants, No Spread, No Recoil, Aim Assist, Remove All Ammo.
+- **Spawning.** Item Spawner with 1,627 items, the Spooner (place and edit things from a free camera), Spawn by Hash, police and service
+  versions of vehicles, gear for NPCs, placement and spawn limits.
+- **Your character.** Body Shape, Body Layers, Wear Their Look, Character Looks, Saved NPCs, Play as or Copy Nearest NPC, Swap Character,
+  Training Levels, Armour Vest, regeneration, run speed up to 5x, Explosive Landing.
+- **Wanted and money.** A Wanted page with 6 stars and locks, Heat, Criminal Profile levels, Lock Cash and BuckMe.
+- **Vehicles.** Wheels, Brake Power, Grip, Vehicle Jump, Police Siren, No Vehicle Ejection, no fuel use, no key needed.
+- **World.** Every weather type, snow, Reveal Map, and traffic or ped density None really empties the streets.
+- **Menu.** Search All (/), Favorites (=; your pinned options move there), Key Bindings for any row, Remember Options, a full reset, pasting
+  into text boxes, NEW tags, an update check, Restore Failsafe, and pages from addons.
+- **Controls.** PlayStation and Switch pads work without DS4Windows, and WASD works with the menu open.
+- **Languages.** Chinese, French, German, Polish, Spanish, Portuguese, Russian and Turkish. Riptide's own pages are still in English.
+
+**Good to know**
+
+- The parts from Kerosene were tested by Kerosene in its own releases. In Riptide, the merged menu was started in game under VODKA
+  and its pages were opened in the simulator, but not every new option was tried.
+- Vehicle Pictures need ViceHook 0.10.1. The zips carry the older ViceHook, which Riptide is tested on, so the pictures don't show with it.
+- The menu asks GitHub once at each start if there's a newer version. Settings can turn that off.
+
 ## 1.10.0 (2026-12-16)
 
 **Auto Drive, rewritten**

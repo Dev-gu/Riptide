@@ -35,7 +35,7 @@ INSTALL (2 minutes)
       Open the menu:   F4
       Controller:      RB + d-pad left
 
-   Every key can be changed in Menu Settings > Hotkeys. darner keeps F1-F3 and F7-F9 for itself
+   Every key can be changed in Settings > Hotkeys. darner keeps F1-F3 and F7-F9 for itself
    (F9 is its mouse aiming toggle), so Riptide won't let a hotkey be set to those.
 
 
@@ -48,6 +48,8 @@ KEYS
    Free Cam                   F10
    No Clip                    F11 or Shift + F10
    Move player to the camera  Ctrl + F10
+   Search All                 /  (with the menu open: type, Up / Down, Enter)
+   Add to Favorites           =  on any row (or hold A on a controller)
    Teleport to waypoint       End
    Teleport to where you look Home
    Builder Mode               Page Up

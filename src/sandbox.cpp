@@ -2231,7 +2231,7 @@ void saveMade(double now) {
     for (size_t i = 0; i < all.size(); ++i)
         ini.set(util::fmt("e%d", int(i)), util::fmt("%llx:%llx", (unsigned long long)all[i].a, (unsigned long long)all[i].b));
     // 0.12.0: off the game's frame (it changes every second while it rains), as the menu's own settings are written
-    ini.save(util::dataDir() + kMadeFile, "# Kerosene Sandbox: what it made (deleted after a hot reload)\n");
+    ini.save(util::dataDir() + kMadeFile, "# Riptide Sandbox: what it made (deleted after a hot reload)\n");
     g_saved.swap(all);
 }
 
@@ -2266,7 +2266,7 @@ void recoverAfterReload() {
     }
     util::Ini empty;
     empty.seti("count", 0);
-    empty.save(util::dataDir() + kMadeFile, "# Kerosene Sandbox: what it made (deleted after a hot reload)\n");
+    empty.save(util::dataDir() + kMadeFile, "# Riptide Sandbox: what it made (deleted after a hot reload)\n");
     if (!sameRun) util::log("sandbox: what it made last time was in another run of the game; nothing deleted");
     else if (n > 0) util::log("sandbox: after the reload, %d of the %d things it had made were deleted", gone, n);
 }
@@ -2397,10 +2397,13 @@ int buildMenu() {
     g_pedRain.rate = 3.f;
 
     ui::get(id)
-        .toggle("Force Field", &g_field, "Anything that comes near you is pushed away, several times a second.")
+        .action("Shockwave", "Throws every ped and vehicle around you away from you. Bind it in Settings > Key "
+                "Bindings.", [] { shockwave(); })
+        .link("Shockwave Settings", waveM, "Its radius, strength, what it throws, and a blast to see it.")
+        .toggle("Force Field", &g_field, "Anything that comes near you is pushed away, several times a second.").noSave()
         .link("Force Field Settings", fieldM, "Its radius, strength and what it pushes.")
-        .toggle("Gravity Inverter", &g_invert, "What's around you loses its gravity and floats up to the ceiling, where it "
-                "stays. Off: everything falls back down.", [] { if (!g_invert) dropAll(); })
+        .toggle("Gravity Inverter", &g_invert, "Everything around you loses gravity and floats up, and stays there. "
+                "Off: it all falls back down.", [] { if (!g_invert) dropAll(); }).noSave()
         .link("Gravity Inverter Settings", invM, "Its radius, ceiling, lift and what floats.")
         .toggle("Vehicle Gun", &g_vehGun, "Every shot you fire also fires a vehicle of the chosen class the way you aim.")
         .link("Vehicle Gun Settings", launchM, "Which vehicles, how fast, how many stay in the world, and a launch "
@@ -2408,25 +2411,33 @@ int buildMenu() {
         .action("Ejector Seat", "Out of your vehicle and straight up.",
                 [] { eject(); })
         .link("Ejector Seat Settings", ejectM, "How high, a safe landing, and the vehicle blowing up.")
-        .action("Telekinesis: Grab / Throw", "Grabs the ped, vehicle or prop you look at (it floats in front of you and "
-                "follows your aim); again: throws it the way you look. Also on its own hotkey (Settings > Hotkeys; Page Down).",
+        .toggle("Tornado", &g_tornado, "A tornado forms 40 m ahead: whatever it reaches spins up and gets thrown out "
+                "the top.").noSave()
+        .link("Tornado Settings", tornadoM, "Its size, spin, how it moves, and putting it where you look.")
+        .toggle("Black Hole", &g_hole, "A black hole opens where you look: everything nearby is pulled in, and what "
+                "reaches the core is gone.").noSave()
+        .link("Black Hole Settings", holeM, "Its reach, pull, swallowing, and the collapse.")
+        .action("Telekinesis: Grab / Throw", "Grabs the ped, vehicle or prop you look at so it floats in front of "
+                "you; press again to throw it. Its hotkey is Page Down.",
                 [] { grabOrThrow(); })
         .link("Telekinesis Settings", tkM, "How far it's held, how hard it's thrown, how far you can grab.")
         .toggle("Fire Trail", &g_fireTrail, "Fires start behind you as you run or drive.")
         .link("Fire Trail Settings", fireM, "How far apart, how long they burn, how many at once.")
-        .toggle("Freeze Gun", &g_freezeGun, "What you shoot (a ped, vehicle or prop) stops where it is, in the air too. "
-                "Shoot it again to let it go.", [] { if (g_freezeGun) g_gravGun = false; })
+        .toggle("Freeze Gun", &g_freezeGun, "Whatever you shoot freezes where it is, even in the air. Shoot it again "
+                "to let it go.", [] { if (g_freezeGun) g_gravGun = false; })
         .toggle("Gravity Gun", &g_gravGun, "What you shoot loses its gravity and floats up for a while, then falls.",
                 [] { if (g_gravGun) g_freezeGun = false; })
         .link("Freeze & Gravity Gun Settings", gunsM, "Unfreeze everything, the float's lift and time.")
-        .toggle("Chain Explosions", &g_chain, "When a vehicle near you is wrecked, the ones next to it blow up too, and "
-                "theirs after them. Never your own vehicle.")
+        .toggle("Super Punch", &g_punch, "Punches and melee hits send peds and vehicles flying. Shots don't count.")
+        .link("Super Punch Settings", punchM, "How far they fly, and a shockwave around each hit.")
+        .toggle("Chain Explosions", &g_chain, "A wrecked vehicle near you sets off the ones next to it, and so on. "
+                "Never your own.").noSave()
         .link("Chain Explosions Settings", chainM, "How close a vehicle must be to catch, and how quickly.")
-        .toggle("Zombie Mode", &g_zombies, "Some of the peds around you turn and attack the others with their fists, and "
-                "you too if Includes You is on.", [] { if (!g_zombies) stopZombies(); })
+        .toggle("Zombie Mode", &g_zombies, "Some peds around you start fist-fighting the others (and you, if "
+                "Includes You is on).", [] { if (!g_zombies) stopZombies(); }).noSave()
         .link("Zombie Mode Settings", zombieM, "How many turn, how far, and whether they come for you.")
-        .action("Dash", "A short jump forward: the way you look, or the way your vehicle faces (its speed kept). Stops "
-                "before walls.", [] { dash(); })
+        .action("Dash", "A short dash forward where you look or your vehicle faces, stopping before walls. Bind it "
+                "in Settings > Key Bindings.", [] { dash(); })
         .link("Dash Settings", dashM, "How far.")
         .toggle("Ignition Touch", &g_ignite, "Peds you touch, or hit with your vehicle, catch fire.")
         .link("Ignition Touch Settings", igniteM, "How close is a touch, how long the flames show, and keeping you "
@@ -2436,9 +2447,15 @@ int buildMenu() {
         .link("Ragdoll Gun Settings", ragM, "How hard they're knocked, and keeping them alive.")
         .toggle("Money Gun", &g_moneyGun, "Every shot you fire drops cash where it lands, to pick up.")
         .link("Money Gun Settings", moneyM, "Which cash, how much a shot, how much stays.")
+        .toggle("Earthquake", &g_quake, "The ground shakes: the camera jolts, vehicles hop and slide, people stumble "
+                "and fall.").noSave()
+        .link("Earthquake Settings", quakeM, "How strong, how far, and your own vehicle.")
         .toggle("Low-Gravity Cars", &g_lowGrav, "Vehicles fall slowly, jump far and float over bumps. People don't.",
                 [] { if (!g_lowGrav) heavyAll(); })
         .link("Low-Gravity Cars Settings", lgM, "How much gravity is left, and which vehicles.")
+        .action("Ground Slam", "While in the air on foot: slam straight down and blast everything around where you "
+                "land. Bind it in Settings > Key Bindings.", [] { slam(); })
+        .link("Ground Slam Settings", slamM, "How fast you fall, how far and hard the slam throws, a blast.")
         .action("Stop Everything", "Switches every toy on this page off, lets go of what's held, frozen or floating, and "
                 "removes the launched vehicles.", [] {
                     reset();
@@ -2471,17 +2488,17 @@ int buildMenu() {
                 [] { dropAll(); });
     ui::get(launchM)
         .toggle("Vehicle Gun", &g_vehGun, "Every shot you fire also fires a vehicle of the chosen class the way you aim.")
-        .action("Launch Vehicle", "Fires one vehicle the way the camera looks, no gun needed.", [] { launch(); })
-        .list("Vehicle Class", &g_launchClass, names(kLaunchClasses), "A random vehicle of this class each launch (8 of them stay loaded while the "
-              "gun is on). Any: every class but boats, trailers and trains.")
+        .action("Launch Vehicle", "Fires a vehicle where the camera looks, no gun needed. Bind it in Settings > Key "
+                "Bindings.", [] { launch(); })
+        .list("Vehicle Class", &g_launchClass, names(kLaunchClasses), "A random vehicle of this class each shot. "
+              "Any: every class except boats, trailers and trains.")
         .real("Launch Speed", &g_launchSpeed, 10.f, 300.f, 10.f, "%.0f m/s", "How fast it leaves (100 m/s is 360 km/h).")
-        .integer("Magazine", &g_magSize, 1, 40, 1, "%d", "How many vehicles the gun keeps made in advance (hidden under "
-                 "you), so a shot fires one at once. More: longer bursts before it waits on the game, more vehicles in "
-                 "the world.")
-        .integer("Keep Launched", &g_keepLaunched, 1, 60, 1, "%d", "How many launched vehicles stay in the world: the "
-                 "oldest goes when there are more (never the one you're in).")
-        .toggle("Keep All Launched", &g_keepAll, "Every launched vehicle stays in the world (Keep Launched is ignored) "
-                "until Remove Launched Vehicles. A long burst can slow the game down.")
+        .integer("Magazine", &g_magSize, 1, 40, 1, "%d", "How many vehicles the gun keeps ready so each shot fires "
+                 "at once. More: longer bursts, more vehicles in the world.")
+        .integer("Keep Launched", &g_keepLaunched, 1, 60, 1, "%d", "How many launched vehicles stay in the world; "
+                 "the oldest goes first (never the one you're in).")
+        .toggle("Keep All Launched", &g_keepAll, "Every launched vehicle stays until Remove Launched Vehicles. Long "
+                "bursts can slow the game.")
         .action("Remove Launched Vehicles", "Deletes every vehicle you launched.", [] { clearLaunched(); });
     auto rainRows = [](ui::Menu& m, Rain& r, const char* what) {
         m.real("Radius", &r.radius, 5.f, 150.f, 5.f, "%.0f m", "How far around you things fall.")
@@ -2501,7 +2518,7 @@ int buildMenu() {
     ui::Menu& pr = ui::get(pedRainM);
     pr.toggle("Ped Rain", &g_pedRain.on, "People (or animals) fall from the sky around you.")
         .list("Who Falls", &g_pedRain.kind, names(kPedRainKinds), "People: street peds, gangs, police and workers. "
-              "Animals: every animal in the list, fish included.");
+              "Animals: every animal, fish included.");
     rainRows(pr, g_pedRain, "peds");
     pr.action("Remove Rained Peds", "Deletes every ped that fell.", [] { clearRain(g_pedRain); });
     ui::get(meteorM)
@@ -2521,8 +2538,8 @@ int buildMenu() {
         .toggle("Tornado", &g_tornado, "A tornado forms 40 m ahead of you (where the camera looks).")
         .action("Put It Where I Look", "Moves the tornado to the spot you look at (starts one if it's off).",
                 [] { tornadoHere(); })
-        .list("Movement", &g_tMove, names(kTornadoMoves), "Wanders Around You: heads for random spots within Wander "
-              "Range of you. Follows You: comes after you (you're never caught). Stays Put: doesn't move.")
+        .list("Movement", &g_tMove, names(kTornadoMoves), "Wanders: roams near you. Follows You: chases you (never "
+              "catches you). Stays Put: doesn't move.")
         .real("Radius", &g_tRadius, 5.f, 60.f, 1.f, "%.0f m", "How wide the funnel is at the bottom of its reach.")
         .real("Height", &g_tHeight, 10.f, 150.f, 5.f, "%.0f m", "How high things are carried before they're thrown out.")
         .real("Spin", &g_tSpin, 5.f, 80.f, 1.f, "%.0f m/s", "How fast things go around it.")
@@ -2530,8 +2547,8 @@ int buildMenu() {
         .real("Speed", &g_tSpeed, 0.f, 30.f, 1.f, "%.0f m/s", "How fast the tornado itself moves.")
         .real("Wander Range", &g_tRange, 10.f, 200.f, 5.f, "%.0f m", "How far from you it wanders.")
         .list("Affects", &g_tAffect, names(kAffectNames), "What it catches. You, your vehicle and your bodyguards never.")
-        .list("Look", &g_tLook, names(kLooks), "Game Effects: the game's own dust and smoke in the world. Screen "
-              "Drawing: shapes drawn over the screen. Nothing: invisible.");
+        .list("Look", &g_tLook, names(kLooks), "Game Effects: the game's own dust and smoke. Screen Drawing: shapes "
+              "drawn on screen. Nothing: invisible.");
     ui::get(holeM)
         .toggle("Black Hole", &g_hole, "A black hole opens where you look.")
         .action("Put It Where I Look", "Moves the black hole to the spot you look at (opens one if it's closed).",
@@ -2544,11 +2561,11 @@ int buildMenu() {
         .real("Swirl", &g_hSwirl, 0.f, 1.5f, 0.05f, "%.2f", "How much things circle the core on their way in.")
         .real("Height", &g_hLift, 0.f, 40.f, 1.f, "%.0f m", "How far above the ground it opens.")
         .real("Core", &g_hCore, 1.f, 10.f, 0.5f, "%.1f m", "What comes this close is swallowed.")
-        .toggle("Swallow", &g_holeSwallow, "What reaches the core is deleted. Off: it piles up at the core. A story "
-                "mission's peds and vehicles are never deleted.")
+        .toggle("Swallow", &g_holeSwallow, "Whatever reaches the core is deleted. Off: it piles up there. Mission "
+                "peds and vehicles are never deleted.")
         .list("Affects", &g_hAffect, names(kAffectNames), "What it pulls. You, your vehicle and your bodyguards never.")
-        .list("Look", &g_hLook, names(kLooks), "Game Effects: the game's own smoke and electric sparks in the "
-              "world, with a purple light at the core. Screen Drawing: shapes drawn over the screen. Nothing: invisible.");
+        .list("Look", &g_hLook, names(kLooks), "Game Effects: the game's smoke and sparks with a purple light at the "
+              "core. Screen Drawing: shapes drawn on screen. Nothing: invisible.");
     ui::get(tkM)
         .action("Grab / Throw", "Grabs what you look at; again: throws it the way you look.", [] { grabOrThrow(); })
         .action("Drop", "Lets go of what you hold: it falls.", [] { letGo(); })
@@ -2583,12 +2600,12 @@ int buildMenu() {
         .real("Knock Speed", &g_ragSpeed, 0.f, 40.f, 1.f, "%.0f m/s", "How hard they're knocked away once they fall (0: "
               "they just drop).")
         .real("Down Time", &g_ragDown, 0.5f, 30.f, 0.5f, "%.1f s", "How long they lie there before getting up.")
-        .toggle("Keep Them Alive", &g_ragAlive, "The ped you aim at can't be hurt for a moment, so the bullet doesn't "
-                "kill it. Off: they fall and the bullet does its damage.");
+        .toggle("Keep Them Alive", &g_ragAlive, "The ped you aim at can't be hurt for a moment, so the bullet "
+                "doesn't kill them.");
     ui::get(moneyM)
         .toggle("Money Gun", &g_moneyGun, "Every shot you fire drops cash where it lands, to pick up.")
-        .list("Cash", &g_moneyKind, names(kMoneyKinds), "Cash Roll, Cash Clip, Cash Envelope: into your wallet, a random "
-              "amount each (about $60-$190). Marked Bills: +$400 each to the loot you carry (in a duffel bag).")
+        .list("Cash", &g_moneyKind, names(kMoneyKinds), "Cash Roll, Clip or Envelope: about $60-$190 each into your "
+              "wallet. Marked Bills: +$400 each to the loot you carry.")
         .integer("Per Shot", &g_moneyPer, 1, 5, 1, "%d", "How many drop each shot, scattered a little.")
         .integer("Keep", &g_moneyKeep, 5, 100, 5, "%d", "How many lying around stay in the world: the oldest goes when "
                  "there are more.")
@@ -2602,11 +2619,11 @@ int buildMenu() {
         .toggle("Shakes Your Vehicle", &g_quakeMine, "The vehicle you're in hops too.");
     ui::get(lgM)
         .toggle("Low-Gravity Cars", &g_lowGrav, "Vehicles fall slowly, jump far and float over bumps.",
-                [] { if (!g_lowGrav) heavyAll(); })
-        .integer("Gravity", &g_lgShare, 0, 90, 5, "%d%%", "How much of the normal gravity they keep. 0: they float "
-                 "off at the first bump. Less gravity: less grip too.")
-        .list("Which Vehicles", &g_lgWhich, names(kLowGravWhich), "Your Vehicle: only the one you're in. All Around You: "
-              "yours and every vehicle within the radius. Others Only: theirs, not yours.")
+                [] { if (!g_lowGrav) heavyAll(); }).noSave()
+        .integer("Gravity", &g_lgShare, 0, 90, 5, "%d%%", "How much normal gravity they keep. 0: they float off at "
+                 "the first bump. Less gravity also means less grip.")
+        .list("Which Vehicles", &g_lgWhich, names(kLowGravWhich), "Your Vehicle: just yours. All Around You: yours "
+              "and every vehicle in range. Others Only: everyone's but yours.")
         .real("Radius", &g_lgRadius, 20.f, 250.f, 10.f, "%.0f m", "How far around you other vehicles lose their gravity.");
     ui::get(slamM)
         .action("Ground Slam", "In the air on foot: straight down, and a slam where you land.", [] { slam(); })
@@ -2621,9 +2638,9 @@ int buildMenu() {
               "little different).");
     ui::get(zombieM)
         .toggle("Zombie Mode", &g_zombies, "Some of the peds around you turn and attack the others with their fists.",
-                [] { if (!g_zombies) stopZombies(); })
-        .integer("Infected Share", &g_zShare, 10, 100, 10, "%d%%", "How many of the peds around you turn. The others are "
-                 "who they go after. At 100% they only come for you (with Includes You).")
+                [] { if (!g_zombies) stopZombies(); }).noSave()
+        .integer("Infected Share", &g_zShare, 10, 100, 10, "%d%%", "How many peds around you turn violent; the rest "
+                 "are their targets. At 100% they all come for you (with Includes You).")
         .toggle("Includes You", &g_zYou, "They come for you too, when you're the closest.")
         .real("Range", &g_zRadius, 20.f, 150.f, 10.f, "%.0f m", "How far from you peds are turned.")
         .action("Start Over", "Lets everyone go, then turns peds again (a new split).", [] { stopZombies(); });

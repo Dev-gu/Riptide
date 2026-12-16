@@ -19,6 +19,7 @@ Ped g_sel;
 double g_nextScan = 0;
 int g_weaponSet = 0;
 int g_scenario = 0;
+int g_menuId = -1;
 std::vector<std::pair<std::string, uint32_t>> g_scenarios;  // Kerosene\scenarios.txt
 
 int selIndex() {
@@ -41,6 +42,10 @@ void select(int dir) {
     g_sel = g_list[size_t(i)];
 }
 
+}  // namespace
+void select(const Ped& p) { g_sel = p; }
+Ped selected() { return game::exists(g_sel) ? g_sel : Ped{}; }
+namespace {
 bool needSel() {
     if (game::exists(g_sel)) return true;
     g_sel = Ped{};
@@ -55,13 +60,15 @@ void hold(Ped p) {
 }
 
 std::string selName() {
-    if (!game::exists(g_sel)) return "none";
+    if (!game::exists(g_sel)) return i18n::tr("none");
     return models::prettyName(peds::nameOf(game::modelOf(g_sel)));
 }
 
 void loadScenarios() {
     g_scenarios.clear();
-    for (const std::string& raw : util::readLines(util::dataDir() + L"scenarios.txt")) {
+    std::vector<std::string> lines = util::readLines(util::dataDir() + L"scenarios.txt");
+    for (const std::string& l : addons::dataLines(2)) lines.push_back(l);
+    for (const std::string& raw : lines) {
         std::string l = util::trim(raw);
         if (l.empty() || l[0] == '#') continue;
         // "Label|0xHASH" or "Label|scenario_name" or just "scenario_name"
@@ -81,7 +88,7 @@ void swapAppearance(int dir) {
         return util::notify("No other outfit variant of %s is known", peds::nameOf(key).c_str());
     Ped old = g_sel;
     std::string pretty = models::prettyName(name);
-    jobs::post(("Re-dressing as " + pretty).c_str(), [old, next, pretty] {
+    jobs::post(util::fmt("Re-dressing as %s", pretty.c_str()).c_str(), [old, next, pretty] {
         if (!game::exists(old)) return;
         Vector3 pos = game::coords(old);
         float h = game::heading(old);
@@ -103,9 +110,30 @@ void reset() {
     g_list.clear();
 }
 
+// Scenarios of addons came or went: refill the list on the open page.
+void reloadScenarios() {
+    loadScenarios();
+    if (g_menuId < 0) return;
+    for (ui::Item& it : ui::get(g_menuId).items) {
+        if (it.type != ui::Type::List || it.i != &g_scenario) continue;  // by its value, not its label (labels are translated)
+        it.opts.clear();
+        for (auto& s : g_scenarios) it.opts.push_back(s.first);
+        if (it.opts.empty()) it.opts.push_back("(none: see scenarios.txt)");
+        if (g_scenario >= int(it.opts.size())) g_scenario = 0;
+    }
+}
+
 int buildMenu() {
     loadScenarios();
+    // 0.11.0: the inspector's page is picking a ped (scan, next, aimed, marker) and who's picked; what to do with them is
+    // on Actions (freeze, clone, delete, bring, weapons, outfits), Tasks (flee, attack, scenarios...) and Clothing. The
+    // split pages keep their rows' remembered values under npc_inspector, and show who's picked too.
     int id = ui::create("NPC Inspector", "npc_inspector");
+    const int actionsM = ui::create("Actions", "npc_actions");
+    const int tasksM = ui::create("Tasks", "npc_tasks");
+    ui::get(actionsM).rememberAs = "npc_inspector";
+    ui::get(tasksM).rememberAs = "npc_inspector";
+    g_menuId = tasksM;  // the Scenario list (reloadScenarios)
     std::vector<std::string> sets(game::kWeaponSetNames, game::kWeaponSetNames + game::kWeaponSetCount);
     std::vector<std::string> scen;
     for (auto& s : g_scenarios) scen.push_back(s.first);
@@ -115,7 +143,7 @@ int buildMenu() {
         .toggle("Scan Nearby Peds", &g_scan, "Keep a list of the peds around you, refreshed every second, to cycle through.")
         .integer("Scan Radius", &g_radius, 5, 150, 5, "%d m", "How far the scan looks.")
         .action("Next Ped", "Select the next ped in the scan (nearest first).", [] { select(+1); })
-        .val([] { int i = selIndex(); return g_list.empty() ? std::string("0 found") : util::fmt("%d / %zu", i + 1, g_list.size()); })
+        .val([] { int i = selIndex(); return g_list.empty() ? i18n::tr("0 found") : util::fmt("%d / %zu", i + 1, g_list.size()); })
         .action("Previous Ped", "Select the previous ped in the scan.", [] { select(-1); })
         .action("Select Aimed Ped", "Select the ped you aimed at: aim at them, open the menu and press this (within 20 s).", [] {
             Entity e = game::recentAimedPed(20.0);
@@ -125,8 +153,16 @@ int buildMenu() {
         })
         .toggle("3D Selection Marker", &g_marker, "Floating marker above the selected ped, with its name and distance.")
         .info("Selected", "The ped your commands go to.", [] { return selName(); })
-        .toggle("Lock Tasks", &g_lockTasks, "Stop ambient reactions from cancelling the commands below.")
-        // ---- control ----
+        .link("Actions", actionsM, "Freeze, clone, delete or bring the selected ped, go to it, play as it, arm it or "
+              "change its outfit.")
+        .link("Tasks", tasksM, "Make the selected ped flee, attack, put its hands up, cower, wander, or play a scenario.")
+        .link("Clothing", wardrobe::pedClothingMenu(),
+              "Put any wardrobe piece on the selected ped (tops, pants, shoes, hats, hair...), take pieces off, or "
+              "strip everything.",
+              [] { if (game::exists(g_sel)) wardrobe::pedClothingFor(g_sel, ""); })
+        .exp();
+    ui::get(actionsM)
+        .info("Selected", "The ped your commands go to.", [] { return selName(); })
         .action("Freeze", "Pin the selected ped in place.", [] { if (needSel()) ENTITY::FREEZE_ENTITY_POSITION(g_sel, TRUE); })
         .action("Unfreeze", "Release a frozen ped.", [] { if (needSel()) ENTITY::FREEZE_ENTITY_POSITION(g_sel, FALSE); })
         .action("Clone", "Create a copy of the selected ped next to it (same model).", [] {
@@ -158,13 +194,23 @@ int buildMenu() {
             game::teleport(game::mover(), game::offset(g_sel, 0.f, -2.0f, 0.f));
         })
         // ---- weapons ----
+        .action("Play As Selected Ped", "Take over the selected ped and play as them (not story characters, guards, "
+                "animals or people in vehicles). Restore Original Character brings you back.", [] {
+            if (needSel()) peds::playAs(g_sel);
+        })
         .list("Weapon Set", &g_weaponSet, sets, "Which of the game's weapon sets to hand over.")
         .action("Give Weapons", "Give the selected ped the weapon set above (replaces what it carries).", [] {
             if (!needSel()) return;
             game::giveWeaponSet(g_sel, g_weaponSet);
-            util::notify("Gave the %s set", game::kWeaponSetNames[g_weaponSet]);
+            util::notify("Gave the %s set", i18n::tr(game::kWeaponSetNames[g_weaponSet]).c_str());
         })
         // ---- behaviour ----
+        .action("Next Outfit", "Swap the selected ped for the same character in its next outfit variant (_00 -> _01).",
+                [] { swapAppearance(+1); })
+        .action("Previous Outfit", "Swap the selected ped for its previous outfit variant.", [] { swapAppearance(-1); });
+    ui::get(tasksM)
+        .info("Selected", "The ped your commands go to.", [] { return selName(); })
+        .toggle("Lock Tasks", &g_lockTasks, "Stop ambient reactions from cancelling the commands below.")
         .action("Flee From You", "The selected ped runs away from you.", [] {
             if (!needSel()) return;
             hold(g_sel);
@@ -206,8 +252,8 @@ int buildMenu() {
             TASK::CLEAR_PED_TASKS(g_sel, FALSE, FALSE);
         }).exp()
         .list("Scenario", &g_scenario, scen,
-              "Scenarios from Riptide\\scenarios.txt. Their GTA VI names aren't public yet: capture real ones with the "
-              "ViceHook console (trace TASK_START_SCENARIO*) and add them there.")
+              "Scenarios from Riptide\\scenarios.txt. Their GTA VI names aren't public yet: capture them with the "
+              "ViceHook console and add them there.")
         .action("Play Scenario", "Start the scenario above on the selected ped.", [] {
             if (!needSel()) return;
             if (g_scenarios.empty()) return util::notify("No scenarios in Riptide\\scenarios.txt yet");
@@ -235,7 +281,8 @@ void tick(double now) {
 void drawHud() {
     if (!g_marker || !game::exists(g_sel) || ui::hidden()) return;
     Vector3 head = game::coords(g_sel);
-    head.z += 1.25f + 0.06f * std::sin(float(util::now()) * 4.f);  // gentle bob
+    // gentle bob, stepped 10 times a second (0.11.1: moving every frame, it repainted the overlay every frame)
+    head.z += 1.25f + 0.06f * std::sin(float(std::floor(util::now() * 10.0) / 10.0) * 4.f);
     float sx, sy;
     if (!game::worldToScreen(head, &sx, &sy)) return;
     const uint32_t a = ui::accent(), b = ui::accent2();

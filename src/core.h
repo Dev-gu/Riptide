@@ -3,6 +3,9 @@
 //
 // A feature that includes only "core.h" and "engine.h" cannot call the hook's natives: that is the point.
 // See src/ENGINE.md.
+//
+// Translations (0.10.0): the i18n interface and the language setting, by xuanwoa (github.com/xuanwoa, pull request
+// #15).
 #pragma once
 
 #define WIN32_LEAN_AND_MEAN
@@ -17,6 +20,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
+#include <memory>
+#include <string_view>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,7 +56,8 @@
 // ============================================================================================
 namespace util {
 std::string fmt(const char* f, ...);
-void notify(const char* f, ...);  // corner notification (skipped in clean recording mode) + log
+void notify(const char* f, ...);  // corner notification (skipped in clean recording mode) + one log line
+void toast(const char* f, ...);   // corner notification only: for when the same event already has its own log line
 void log(const char* f, ...);     // ViceHook.log, prefixed "[Riptide]"
 std::string upper(std::string s);
 std::string lower(std::string s);
@@ -67,7 +74,15 @@ std::wstring moduleDir();                      // folder of Kerosene.asi (the mo
 std::wstring dataDir();                        // <mods>\Kerosene\  (created on first use)
 std::vector<std::string> readLines(const std::wstring& path);
 bool writeFile(const std::wstring& path, const std::string& text);
+// The same, by a short-lived thread (0.11.1): the game's frame doesn't wait for the disk (or antivirus). Until it is
+// on disk, readLines and fileExists already see the new text, and a writeFile of the same file replaces it.
+void writeFileSoon(const std::wstring& path, const std::string& text);
+// Reset Kerosene (0.12.0, #101): writes to these files are dropped for `seconds` (a text still waiting for the disk too,
+// and one being written is finished first), so a module saving its options meanwhile can't put back a file that was just
+// moved aside. Other files are written as usual.
+void holdFiles(const std::vector<std::wstring>& paths, double seconds);
 double now();                                  // seconds, high resolution
+const std::string& gameSessionId();            // this run of the game (start time and process id): the same across hot reloads
 // Every pad, merged, in XINPUT_GAMEPAD's layout: buttons (XINPUT_GAMEPAD_* bits), triggers 0..255, sticks with up
 // positive. From ViceHook's getPadState when it has one (XInput pads, and under larp the pads larp reads through
 // SDL, PlayStation pads included), else from XInput. False without a pad.
@@ -77,12 +92,14 @@ bool padState(Pad* out);
 uint32_t paddles();
 bool paddlesSeen();          // a controller has answered through Windows.Gaming.Input
 void fakePaddles(int bits);  // the simulator's paddles (-1: the real ones)
+int padFamily();  // the face-button style of the pad pressed last: 0 Xbox (A/B), 1 PlayStation (cross/circle), 2 Nintendo
 
 // key=value file with [no sections]; keeps unknown keys when saving.
 struct Ini {
     std::vector<std::pair<std::string, std::string>> kv;
     bool load(const std::wstring& path);
     bool save(const std::wstring& path, const char* header) const;
+    void saveSoon(const std::wstring& path, const char* header) const;  // by writeFileSoon
     std::string get(const std::string& k, const std::string& def = "") const;
     float getf(const std::string& k, float def) const;
     int geti(const std::string& k, int def) const;
@@ -92,17 +109,81 @@ struct Ini {
 };
 }  // namespace util
 
+// perf_log=1's timings (main.cpp): a part of a step timed on its own (name: a string literal), among the frame's steps.
+namespace perflog {
+bool on();
+void add(const char* name, double ms);
+}  // namespace perflog
+
+// Linux: Wine, Proton and Gamescope (wine.cpp, 0.12.1). Nothing in it does anything on Windows.
+namespace wine {
+bool detected();                    // running under Wine or Proton (ntdll's wine_get_version)
+bool gamescope();                   // ... inside Gamescope (Steam Deck's game mode, a gamescope session)
+void startup();                     // once, after "ready": the Linux log line, Gamescope's UseTakeFocus, the Wayland tip
+void frame(double now, bool drew);  // every frame: under Gamescope, the overlay's last picture cleared (#38)
+void noteToast();                   // a notification was shown (util::notify, util::toast)
+std::string scripts(std::string s); // under Wine: update.bat and install.bat named update.sh and install.sh
+}  // namespace wine
+
+// Controllers Kerosene reads itself, and keeping the menu's buttons from the game (pads.cpp).
+namespace pads {
+// PlayStation (DualShock 4, DualSense, Edge) and Switch Pro pads read from HID by Kerosene's own reader thread (USB or
+// Bluetooth, read only), merged into *io (buttons OR-ed, triggers max, the stick pushed furthest). family: set to the
+// style of a pad with a button down (1 PlayStation, 2 Nintendo). False without such a pad.
+bool readHid(util::Pad* io, int* family);
+int connectedFamily();  // 1 a PlayStation pad is connected, else 2 a Switch Pro, else 0
+void padSeen();         // some pad was read (the GameInput filter waits for one)
+void keepFromGame();    // this frame: the game's GameInput reading leaves out the d-pad, A and B (lapses after 0.4 s)
+// 0.12.0, this frame (Spooner Mode, the Detached Freecam, Ghost Observer, Noclip): the game gets no pad buttons, no
+// triggers and no left stick, and with rightStick no right stick either, so a frozen character doesn't walk on the spot;
+// Kerosene still reads them all (util::padState). Lapses 0.4 s after the last frame it's asked for.
+void keepCameraPad(bool rightStick);
+bool cameraPadKept();   // keepCameraPad reaches the game's pad reading (its stub is in): else the game still turns its camera
+// 0.13.0, the pad combo guard (ui.cpp, every frame): the game's pad reading leaves out `hide` (XInput bits) until the
+// next call, and gets `pass` for passMs from now (a button that turned out not to be a combo, handed on). False where
+// the GameInput filter isn't in (then the game reads the buttons as before).
+bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs);
+// Kerosene's one way to keep input from the game, every frame it's needed (it lapses 0.4 s after the last): ViceHook's
+// blockGameInput flags (VH_BLOCK_KEYBOARD every key, VH_BLOCK_PAD_NAV the pad's d-pad, A and B) plus kBlockMenuKeys:
+// only the keys the open menu uses (arrows, numpad 0 2 4 5 6 8, Enter, Backspace, -, / and =, the menu key), so WASD still walks
+// and drives (0.10.2, from the VISE port). Every way the layer and the game read the keyboard is filtered (pads.cpp);
+// without a keyboard filter in this layer kBlockMenuKeys keeps the whole keyboard, as before.
+constexpr uint32_t kBlockMenuKeys = 0x100;
+void block(uint32_t what);
+// This frame: the game doesn't get this one key (Key Bindings' Keep From Game, 0.11.0; lapses 0.4 s after the last
+// call). Only where the layer has a keyboard filter (the one kBlockMenuKeys uses): false where it hasn't, and nothing
+// is kept.
+bool blockKey(int vk);
+void tick();            // script thread, every frame: the reader's log lines, the GameInput filter
+void shutdown();        // DllMain detach
+}  // namespace pads
+
+// ============================================================================================
+//  i18n
+// ============================================================================================
+// Locale files live under Kerosene\locales. English is the complete fallback locale; a selected
+// locale may override any fixed UI string or dynamic display name without changing game IDs.
+namespace i18n {
+bool load();
+bool setLanguage(const std::string& language);
+const std::string& language();
+std::vector<std::string> languages();             // the Language list: each language's own name
+int languageIndex(std::string_view code);         // its place in languages(); 0 (English) for an unknown code
+const char* languageCode(int index);              // "en-US", "zh-CN", "fr-FR"... (English for a bad index)
+std::string tr(std::string_view source);
+std::string heading(std::string_view source);     // tr(), in capitals the selected language's way (a page title)
+const char* plural(long long n);                  // "s" for an English plural of n, "" in other languages
+std::string name(const char* domain, std::string_view id, std::string_view fallback);
+std::string nameHash(const char* domain, uint32_t id, std::string_view fallback);
+}  // namespace i18n
+
 // ============================================================================================
 //  jobs: slow work runs on a second script fiber, so the menu keeps drawing while a spawn waits
 // ============================================================================================
-// Kerosene's later files carry translation calls; Riptide shows the English text as it is.
-namespace i18n {
-inline std::string tr(const std::string& text) { return text; }
-}  // namespace i18n
-
 namespace jobs {
 bool post(const char* label, std::function<void()> fn);  // false: the queue is full (the user was told)
 bool busy();
+size_t queued();  // jobs waiting (not the one running)
 const char* current();
 void workerMain();  // script entry of the worker fiber
 }  // namespace jobs
@@ -116,6 +197,8 @@ struct Model {
     std::string category;
     uint64_t key = 0;
     int8_t state = 0;  // 0 unchecked, 1 the game accepts it, -1 rejected
+    std::string setup;  // vehicles: 4th column, the version to apply (vpresets::encode: preset=, items=, kind=)
+    std::string title;  // vehicles: the game's English name (4th column "title=", 0.11.1), shown when no translation has one
 };
 struct Category {
     std::string name;
@@ -136,6 +219,9 @@ inline bool isAnimalCategory(const std::string& c) { return c == "Animals" || c.
 inline bool isCopCategory(const std::string& c) {
     return c == "Police & Law" || c == "SWAT & Tactical" || c == "Military & Coast Guard" || c == "Security & Guards";
 }
+// A vehicle's name on screen (0.11.1): the language's name for it, else the game's English name (title=), else prettyName.
+std::string vehicleName(const Model& m);
+std::string vehicleName(uint64_t key);  // the model with this key, or "" when it isn't in the list
 }  // namespace models
 
 // ============================================================================================
@@ -144,6 +230,24 @@ inline bool isCopCategory(const std::string& c) {
 namespace ui {
 enum class Type : uint8_t { Action, Toggle, Int, Float, List, Link, Info };
 enum class Badge : uint8_t { None, Exp, NA };
+
+// A row of the menu by where it is (0.13.0: Favorites, Search All): the rows to press from the Main Menu to reach its
+// page (each a link's key, its English label), that page's name (pageName) and the row's own key (Item::key). A page
+// reached some other way (an action that opens it) has no chain: chainKnown is false and it's found by its name.
+struct RowRef {
+    std::vector<std::string> chain;
+    std::string page, key;
+    bool chainKnown = true;
+    bool operator==(const RowRef& o) const { return chainKnown == o.chainKnown && chain == o.chain && page == o.page && key == o.key; }
+};
+
+// 0.13.0: what a row stands for, when it's one thing of a list (a vehicle, a weapon, an item, a place...): its kind and an
+// id its module can find it by again. = on such a row puts the thing itself on Favorites, wherever the row is (a
+// category, Search All's results), and Favorites makes its row again with the module's own code.
+struct Thing {
+    std::string kind;  // "vehicle", "ped", "weapon", "weapon_variant", "item", "place", "animation"
+    std::string id;    // the module's own id for it (a model key, a hash, a location's id)
+};
 
 struct Item {
     Type type = Type::Action;
@@ -161,9 +265,21 @@ struct Item {
     std::function<std::string()> value;  // optional right-hand text (Action/Info/Link)
     std::function<bool()> starred;       // optional: this row can be a favorite, and whether it is one
     std::function<void()> flipStar;      // F / holding A on it
-    std::function<void()> onRight;       // optional: Right on an Action row
-    std::string rightHint;               // and what it does, for the footer
     uint64_t tag = 0;                    // what the row stands for, for features that follow the highlight (a model key)
+    std::function<void()> onRight;       // optional second action, on one press of Right (woxa99, #20): Saved NPCs
+    std::string rightHint;               // what it does, for the footer ("Save Here")
+    bool wrap = true;                    // List: past the last option back to the first (noWrap(): stops at the ends)
+    std::function<void()> enter;         // List: on select (Enter / A), as opposed to fn after each change (Gamen0ut, #55)
+    std::string key;                     // the row's name in settings.ini (Remember Options): its English label (saveAs())
+    bool remember = true;                // Remember Options keeps this row's value between sessions (noSave(): it doesn't)
+    bool quiet = false;                  // Remember Options sets the value back without running fn (quietRestore())
+    bool rawOpts = false;                // a List's options are shown as written, not translated (keyNames(): key names)
+    const char* newIn = nullptr;         // NEW tag (markNew()): shown while Kerosene is this version, until you've seen it
+    const char* rememberAs = nullptr;    // Remember Options keeps it under this page's name (rememberUnder(): a row moved off it)
+    // 0.13.0: a copy of a row that lives on another page (Favorites, Search All): where the original is. Favoriting it,
+    // binding it to a key or opening it (a link) goes by the original.
+    std::shared_ptr<const RowRef> ref;
+    std::shared_ptr<const Thing> thing;  // 0.13.0: the thing this row stands for (Menu::thing), if any
     bool adjustable() const { return type == Type::Toggle || type == Type::Int || type == Type::Float || type == Type::List; }
 };
 
@@ -175,6 +291,16 @@ struct Menu {
     std::function<void(Menu&)> rebuild;  // dynamic menus: run on enter and on ui::refresh()
     std::string filter;                  // search text for long lists
     bool noSearch = false;               // Search and Pinned Options leave its rows out (they only make sense there)
+    bool remember = true;                // false: no row of this page is remembered (pages that save their own values)
+    const char* newIn = nullptr;         // the page itself is new in this version: its links show NEW until it's opened
+    std::string rememberAs;              // Remember Options keeps its rows under this page's name (a page split out of
+                                         // another, 0.11.0's reorganized menu: the values saved before still come back)
+    // 0.13.0. search: the page's search text, drawn as a search field in the bar under its title (Search All).
+    // reorder: Shift+Up / Shift+Down on row `from` asks to move it one place (to `to`); true if it moved (Favorites).
+    // copies: its rows are copies of rows of other pages (Item::ref): never searched, favorited or remembered as its own.
+    const std::string* search = nullptr;
+    std::function<bool(int from, int to)> reorder;
+    bool copies = false;
 
     Menu& action(std::string label, std::string desc, std::function<void()> fn);
     Menu& toggle(std::string label, bool* v, std::string desc, std::function<void()> onChange = {});
@@ -190,8 +316,17 @@ struct Menu {
     Menu& na();                        // marks the last item unavailable (N/A badge, does nothing)
     Menu& val(std::function<std::string()> v);  // right-hand text for the last item
     Menu& tag(uint64_t t);                      // ui::Item::tag of the last item
-    Menu& right(std::function<void()> fn, std::string hint);  // Right on the last item (an Action)
     Menu& star(std::function<bool()> is, std::function<void()> flip);  // the last item can be a favorite (favs::star)
+    Menu& right(std::function<void()> fn, std::string hint = "Action");  // a second action for the last item, on Right
+    Menu& noWrap();                              // the last item (a list) stops at its first and last option
+    Menu& onEnter(std::function<void()> fn);     // the last item (a list): run fn on select, not on each change
+    Menu& noSave();                              // the last item isn't remembered between sessions (Remember Options)
+    Menu& quietRestore();                        // the last item comes back without its change code running (Remember Options)
+    Menu& keyNames();                            // the last List's options are key names: shown as on the key ("None" translated)
+    Menu& saveAs(std::string key);               // the last item's name in settings.ini, when its label is built or translated
+    Menu& markNew(const char* version);          // the last item is new in `version` ("0.11.0"): a NEW tag until it's seen
+    Menu& rememberUnder(const char* page);       // the last item is remembered under that page's name (it moved off it)
+    Menu& thing(const char* kind, std::string id);  // 0.13.0: the last item stands for this thing (favorites::addKind)
 };
 
 int create(const char* title, const char* image = nullptr);
@@ -205,6 +340,13 @@ bool inPath(int id);                        // that page is open or behind the o
 bool isOpen();
 void refresh();  // re-run the current menu's rebuild()
 void rebuildClosed(int id);  // fills a page in as entering it would, unless it's open (or behind the open one)
+int menuCount();          // every page created so far (ids 0 .. menuCount() - 1)
+// NEW tags (0.11.0): what you've seen, kept in settings.ini as "<version>:<ids>" (a new version starts with none seen).
+std::string seenNewList();
+void setSeenNewList(const std::string& list);
+void markAllNewSeen();
+int unseenNewCount();     // rows and pages of this version not seen yet (pages built so far)
+void rebuildMenu(int id); // run a dynamic page's rebuild() now, so its rows exist (remember.cpp restores into them)
 int currentMenu();
 const Item* currentItem();
 // Lab (play-testing) only: open the menu at a path of row labels (the last one highlighted), press / adjust the
@@ -222,8 +364,43 @@ std::string labItemLabel(int id, int k);
 bool labItemAdjustable(int id, int k);
 std::string labItemValue(int id, int k);
 bool labItemPoke(int id, int k, int dir);
+// A text box (a name, a search). 0.13.0: a caret you move (Left / Right, Ctrl for a word, Home / End), Delete,
+// Ctrl+Backspace / Ctrl+Delete for a word, Ctrl+A / C / X / V, and a held key repeats as in any text box. Characters
+// come from your keyboard layout (ViceHook's keyToText: Shift, AltGr), else the plain US keys. While it's open no key
+// reaches the game, Kerosene's hotkeys and bindings, or another mod reading the game window's key messages, and keys
+// held when it closes (the Enter or Esc that closed it) stay kept until they're let go.
 void textInput(const std::string& prompt, const std::string& initial, std::function<void(const std::string&)> done);
 bool textInputActive();
+// 0.13.0: a text box typed into in place (Search All): the page stays in view and works while you type. onChange
+// after every change; Up / Down (and the d-pad) still move through the page; Enter (A) ends the typing and then runs
+// onEnter; Esc (B), or Backspace with nothing left to delete, ends it and runs onEnd. The page shows the text in its
+// search field (Menu::search).
+void textInputLive(const std::string& initial, std::function<void(const std::string&)> onChange, std::function<void()> onEnter,
+                   std::function<void()> onEnd);
+bool textInputLiveActive();
+void textInputStop();             // ends any text box without running its callbacks
+// Menu helpers (0.13.0, Favorites and Search All).
+int selected();                   // the selected row of the current page, -1 if none
+// 0.13.0: a picture card beside the menu for the selected row when it stands for a thing (Item::thing) of a kind
+// with a card: the module's code fills it each frame it's drawn (true: show it). tex -1: no picture (note says why);
+// loading true: the picture is on its way (the card keeps its last one a moment, no flicker). From kipavy's side card
+// (pull request #221).
+struct Card { int tex = -1; float aspect = 2.f; bool loading = false; std::string title, note; std::vector<std::string> tags; };  // title "": the row's name
+void cardFor(const char* kind, std::function<bool(const std::string& id, Card* out)> fill);
+void select(int index);           // selects that row of the current page (scrolled into view)
+bool currentRef(RowRef* out);     // where the selected row is (a copy: where its original is); false if nothing is selected
+bool currentPageRef(RowRef* out); // the page shown, as the link that opens it; false on the Main Menu or when not known
+// The page and row of a reference. Doesn't run anything: dynamic pages on the way are built, links are followed by
+// their target. *live: the row is there to use as it is, here (no link on the way sets something up first, as a
+// category does); a row behind such a link is found only when its page holds it now (false then). -1: not found.
+int findRef(const RowRef& r, int* index, bool* live, bool* setup = nullptr);  // setup: such a link is on the way
+// Goes to a row as you would through the menu, from the Main Menu: each link pressed in turn (what it sets up runs),
+// the row selected; the menu opens if it's closed. run: then does what Enter does on it. False: not found (the menu
+// stays where it got to).
+bool goToRef(const RowRef& r, bool run);
+bool runItem(Item& it);           // what Enter does on a row of the current page (a copy included)
+bool hotkeyUsesKey(int vk);       // a hotkey has this key (the menu's own keys give way to it)
+void shutdownInput();             // DllMain's detach: the game window's key messages stop coming to this DLL
 
 // Input as ViceHook reports it to plugins (keeps working while the game's input is blocked).
 void onKeyboard(DWORD key, WORD repeats, BYTE scan, BOOL ext, BOOL alt, BOOL wasDown, BOOL isUp);
@@ -234,6 +411,13 @@ double padToggleAt();  // when an RB pad shortcut (RB + d-pad left or right) was
 bool keyDown(int vk);
 bool keyPressed(int vk);  // went down this frame
 bool usingPad();          // the last button pressed was on a controller
+// Modifiers (Key Bindings' combinations, 0.11.0): held when a key was last pressed, held now, held with the key a
+// capture got.
+constexpr int kModCtrl = 1, kModAlt = 2, kModShift = 4;
+int keyMods(int vk);
+int modsNow();
+int capturedMods();
+std::string modsName(int mods);  // "Ctrl+Alt+"; "" for none
 
 void tick(double now, float dt);  // input, navigation
 void draw();                        // the menu itself, on top of everything Riptide draws
@@ -249,6 +433,7 @@ float PX(float px);
 float PY(float py);
 float winAspect();  // width / height
 void rect(float x, float y, float w, float h, uint32_t rgba);
+bool takeDrew();  // whether rect or text drew anything since the last call (wine::frame)
 void text(const std::string& s, float x, float cy, float size, uint32_t rgba, int align);
 void box(float x, float y, float w, float h, float radiusPx, uint32_t rgba);  // a rounded box
 // Key caps with what each does, centred in a width; what doesn't fit is left out from the end.
@@ -259,44 +444,108 @@ void keyHints(const std::vector<std::pair<std::string, std::string>>& hints, flo
 void line(float x0, float y0, float x1, float y1, float thickPx, uint32_t rgba);
 uint32_t accent();
 uint32_t accent2();
+// 0.12.0: panels drawn like the menu, in the theme in effect (the Spooner's object browser).
+struct PanelLook {
+    uint32_t titleBar, crumbBar, panel, stripe, descBg, footerBg, track, text, textSel, textDim, textMuted, sel, shadow;
+    float titleH, crumbH, rowH, padX, footerRowH, textTitle, textRow, textDesc, textSmall, textFooter;
+};
+const PanelLook& panelLook();
+float textWidth(const std::string& s, float size);                 // as wide as the overlay's font draws it
+std::string fitText(const std::string& s, float maxW, float size);  // cut with "..." to fit
+void panelHGrad(float x, float y, float w, float h, uint32_t l, uint32_t r);
+void panelVGrad(float x, float y, float w, float h, uint32_t top, uint32_t bot);
 
 struct Settings {
     float x = 0.030f, y = 0.070f, width = 0.250f;
     int accent = 0;             // Riptide
     bool showLogo = true;
-    bool snow = true;           // Christmas (and themes with snow=1): falling snow in the banner
+    bool snow = false;          // Christmas (and themes with snow=1): falling snow in the banner (0.11.1: off by default)
     float textNudge = 0.0f;
     bool experimental = true;   // allow features built on unverified natives
     bool cleanMode = false;     // clean recording: hide all Kerosene drawing and notifications
     bool showHints = true;      // footer key hints
+    bool pictures = true;       // picture previews beside the menu (0.13.0: the vehicles' own pictures)
     bool pricedown = true;      // page titles in Pricedown (Kerosene\pricedown letter images)
-    int keys[16] = {};                   // hotkeys by ui::Hotkey (room to grow); 0: automatic (see hotkey())
-    // the owner's controller (Turtle Beach) sends nothing for its back buttons, so the RB combos are the defaults.
+    std::string language = "en-US";  // locale file selected for the next plugin reload
+    bool newTags = true;        // NEW tags on what's new in this version (0.11.0)
+    int versionState = 0;       // the update check's answer (updates.cpp, not saved): 0 unknown, 1 up to date, 2 outdated
+    int keys[32] = {};             // hotkeys by ui::Hotkey; 0: automatic (see hotkey()). Room to spare: Hotkey::Count is checked against it
+    int pads[32] = {};             // their pad combos (two buttons, padCombo()); 0: none (the menu's: automatic)
+    int padWindow = 150;           // 0.13.0, ms: a combo's two buttons go down within this of each other; until then (or a
+                                   // combo) the game doesn't get them (pad_combo_window; 0: as before, no guard)
+    // Some pads (Turtle Beach) send nothing for their back buttons, so the RB combos are the defaults.
     int padMenu = 0;            // pad button that opens / closes the menu: 0 RB + d-pad left only, 1-4 paddle P1-P4 (RB + left still works)
     int padAttack = 1;          // sends the bodyguards at what you aimed at: 0 none, 1 RB + d-pad right, 2-5 paddle P1-P4
 };
 extern Settings settings;
 
 // Hotkeys, set in Menu Settings > Hotkeys or settings.ini (menu_key, clean_key, ghost_key, noclip_key, first_person_key: a key
-// name such as F6, or auto). Automatic: F7 / F8 / F9 / F11 / F5, but F4 / F12 / F6 / F11 / F5 / F10 under darner, which uses F1-F3,
-// F7, F8 and F9 itself, and F7 / F8 / F6 / F11 / F5 under larp, which uses F9 and F10.
-enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Telekinesis, AutoDrive, Count };
+// name such as F6, or auto). The automatic ones depend on the layer (ui.cpp, hotkey()); the ones most people never use have none.
+// Riptide's own (Freecam, TeleportLook, Builder, Telekinesis) sit between Kerosene's; settings.ini keeps them all by name.
+// ReloadPlugins: ViceHook's plugin reload. Its key is ViceHook's own (Insert unless changed; kept in ViceHook.ini), its pad
+// combo is ours. FavoriteRow: the menu's own key for adding the selected row to Favorites (= until you pick another; with
+// Shift, the page you're on), only while the menu is open.
+enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Telekinesis, AutoDrive,
+                              UndoTeleport, VehicleJump, RestoreCharacter, Spooner, ReloadPlugins, Search, Favorites, FavoriteRow, Count };
 int hotkey(Hotkey h);                       // the key in effect
 int autoHotkey(Hotkey h);                   // the automatic key on this emulator
 const char* hotkeyLabel(Hotkey h);          // "Open / Close Menu"
 const char* hotkeyIniKey(Hotkey h);         // "menu_key"
 std::string keyName(int vk);                // "F6", "Page Up"; "" for a key that can't be a hotkey
 int keyFromName(const std::string& name);   // keyName's inverse (case ignored; also 0x75); 0 if unknown
-bool reservedKey(int vk, std::string* who); // used by the emulator or ViceHook: who says by what
+bool reservedKey(int vk, std::string* who); // used by the emulator or ViceHook: who says by what; can't be a hotkey
+// ViceHook's own keys (0.11.0, ViceHook 0.3.3's getHookKey / setHookKey; VH_KEY_CONSOLE 0, VH_KEY_RELOAD 1): the key in
+// effect (` and Insert with an older ViceHook, which can't change them), 0 for none.
+int vhKey(int which);
+bool vhKeysChangeable();                    // this ViceHook.dll can change them (and reload on request)
+bool vhSetKey(int which, int vk);           // false: this ViceHook can't, or refused it
+bool vhReload();                            // ViceHook reloads every plugin after this frame (Kerosene too); false: can't
+bool vhReloadable();                        // this ViceHook.dll can reload plugins on request (Reset Kerosene)
 enum class Layer : uint8_t { Victory, Darner, Larp, Vodka };
 Layer layer();                              // the layer the game runs in, by its program's name
 bool underDarner();                         // the game runs in darner (not VIctory)
-const char* layerName();                    // "VIctory", "darner", "larp (CNF)", "Vodka"
 bool larpFamily();                          // larp or a fork of it (Vodka): LARP_* settings, larp's mouse handling
-// The next key pressed goes to `done` (0: Esc, cancelled), not to the menu. Runs on the UI fiber.
+bool underMiniXS();                         // the game runs in MiniXS (layer() is Larp then)
+const char* layerName();                    // "VIctory", "darner", "larp (CNF)", "MiniXS (larp)", "Vodka"
+// The next key pressed goes to `done` (0: Esc, cancelled), not to the menu. Runs on the UI fiber. Two pad buttons held
+// together go to it too, as kPadCaptured | their bits (B alone, pressed and let go, cancels).
 void captureKey(std::function<void(int)> done);
 bool capturingKey();
-void captureAnyKey(std::function<void(int)> done);  // any key or pad button (Builder Mode's controls); Esc cancels
+// A key capture's answer (0.11.0): Esc gives kCaptureClear (no key: a hotkey goes back to automatic, or to none where it
+// has no automatic key); Backspace, - or B alone gives 0 (cancelled, nothing changes). Esc never reaches the game (no
+// pause menu): every key is kept from it while a key is being picked, and Esc until it's let go.
+constexpr int kCaptureClear = 0x20000;
+// Key Bindings (keybinds.cpp, 0.11.0, from Gamen0ut's #109). captureAnyKey: as captureKey, but any key bindKeyName names
+// (every hotkey key, Space, Tab, Insert, W A S D, numpad 1 3 7 too), with the modifiers held (capturedMods()).
+// pickRow: the next Enter / A on a row (a link goes into its page as usual) gives its page and index to `done` instead
+// of running it; closing the menu cancels. runRow: runs a row from outside the menu as the menu would (action, switch,
+// list: its next option, number: its next step, link: the menu opens on its page); false for a row that can't be run.
+void captureAnyKey(std::function<void(int)> done);
+std::string bindKeyName(int vk);              // "E", "Space", "F6"; "" for a key a binding can't use
+int bindKeyFromName(const std::string& name); // bindKeyName's inverse (also 0x45); 0 if unknown
+void pickRow(std::function<void(int, int)> done);
+bool pickingRow();
+void cancelPick();
+bool runnable(const Item& it);
+bool runRow(int menu, int index);
+std::string pageName(int id);                 // a page's name for settings.ini: its image name, else its title
+// Pad combos (0.11.0): a hotkey on a pad is two buttons held together (one held, the other pressed), as the menu's
+// RB + d-pad left: every single button already does something in the game. Buttons are XInput's bits, from every pad
+// Kerosene reads (util::padState: XInput, the layer's SDL through ViceHook, and PlayStation / Switch pads from HID),
+// plus LT 0x0400 and RT 0x0800 (unused by XInput).
+constexpr int kPadCaptured = 0x10000;
+constexpr int kPadLT = 0x0400, kPadRT = 0x0800;
+int padCombo(Hotkey h);                       // the combo in effect: the one you picked; the menu's is RB + d-pad left until then; 0 none
+std::string padComboName(int combo, bool forIni = false);
+std::string padButtonName(int bit);           // 0.12.0: one button (XInput bit, kPadLT / kPadRT) in the labels of the pad in use  // "RB + Left" in the labels of the pad in use; "RB+Left" for settings.ini
+int padComboFromName(const std::string& s);  // padComboName's inverse (settings.ini names); 0 unless two known buttons
+bool reservedPad(int combo, std::string* who);  // a combo another mod uses (ViceMenu: RB + d-pad right)
+bool padComboHeld(int combo);                 // both buttons down now
+bool padComboPressed(int combo);              // ... and the second went down this frame (not while typing or picking a key)
+bool hotkeyPressed(Hotkey h);                 // its key or its pad combo went down this frame (not while typing or picking a key)
+bool captureLonePad();                        // picking a key: a single pad button was pressed and let go (hold it, press another)
+// captureRawKey (Builder controls): the next key, mouse button (finishCapture) or single pad button as its VK; Esc: 0.
+void captureRawKey(std::function<void(int)> done);
 void finishCapture(int vk);                         // a capture's key found another way (a mouse button)
 // Themes: the built-in ones (kAccentNames, by settings.accent 0..kAccentCount-1), then every
 // Kerosene\themes\*.ini file, in name order. settings.accent indexes this combined list.
@@ -323,16 +572,44 @@ int rev();  // goes up with every change
 void star(ui::Menu& m, int kind, uint64_t key, const std::string& name);  // the last row added can be a favorite
 }  // namespace favs
 
-// Search and Pinned Options (quick.cpp): the top of the main menu.
-namespace quick {
-void rows(ui::Menu& home);
-void tick();                                  // UI fiber, every frame: walks the menu, a page at a time
-bool canPin(int menu, const ui::Item& it);
-bool pinned(int menu, const ui::Item& it);
-void flipPin(int menu, const ui::Item& it);
-bool owns(int menu);                          // the results or the pins page
-void labSearch(const std::string& text);      // lab: the results page for that text
-}  // namespace quick
+// ============================================================================================
+//  Favorites and Search All (0.13.0): on the menu engine only
+// ============================================================================================
+// Favorites (favorites.cpp): up to kMax rows or pages of the menu, kept in settings.ini (favorite.N), on a page of
+// their own at the top of the Main Menu. A switch, number or list works right there; an action runs; a page opens.
+namespace favorites {
+constexpr int kMax = 50;               // rows and pages (0.13.0: 15 at first)
+constexpr int kThingMax = 200;         // things of each kind (vehicles, weapons...)
+int buildMenu();                       // the Favorites page (Main Menu links it)
+int count();
+int thingTotal();                      // things of every kind
+// A kind of thing rows can stand for (ui::Thing): its page title, its description, and the module's own code that makes
+// the row for an id again (false: not found). Modules register theirs when they build their menus.
+void addKind(const char* kind, const char* title, const char* desc, std::function<bool(ui::Menu&, const std::string&)> row);
+bool has(const ui::RowRef& r);
+bool marked(int menu, const ui::Item& it);  // the menu marks a row that's a favorite
+void toggleSelected();                 // = on a row: adds it (a link: its page), or takes it off
+void toggleCurrentPage();              // Shift+= : the page you're on, added or taken off
+bool pageIsFavorite();                 // the page shown is on Favorites (its title shows the mark)
+void open();                           // the menu on Favorites (its hotkey)
+void tick(double now);                 // UI fiber: its hotkey
+}  // namespace favorites
+// Search All (search.cpp): every row and page of the menu by name, and things by name (vehicles, peds, animations,
+// places) from the modules that offer them, typed into in place.
+namespace search {
+int buildMenu();
+// A module's things by name: rows (made as its own pages make them) for the text; `full` opens its own search page with
+// the text (the results' "More" row). Each is a choice of Look In.
+void addSource(const char* name, std::function<void(ui::Menu&, const std::string&)> rows,
+               std::function<void(const std::string&)> full = {}, bool inEverything = true);
+void open(bool typing);                // the menu on Search All; typing: the text box is live (/, its hotkey)
+void openIn(const char* source);       // 0.13.0: Search All with Look In on one kind (Weapons...), typing, a fresh query
+void beginTyping();                    // the text box live (the Main Menu's link, just before it opens the page)
+bool onPage();                         // Search All is the page shown
+void tick(double now);                 // UI fiber: its hotkey
+void invalidate();                     // the menu changed (a reload of the data files): index it again
+void labSearch(const std::string& text);  // lab: the results for that text
+}  // namespace search
 
 // ============================================================================================
 //  features on the engine (no hook types in their API)
@@ -344,15 +621,32 @@ bool isBodyguard(const engine::Handle& e);
 void spawnSquad(int n);
 bool adopt(const engine::Handle& p);  // this ped joins you like a mind-controlled person; false: full or not a ped
 void dismissAll();
-void logState();  // lab: each guard's group, relationship, distance, combat state
+void logState();
+void labTrace(bool on);  // lab bg trace on|off: what each guard does in a fight, in ViceHook.log
+  // lab: each guard's group, relationship, distance, combat state
 }  // namespace bodyguards
 namespace peds {
 std::string nameOf(uint64_t key);  // model name if it's in the lists, else "0x..."
 }  // namespace peds
+// Weapons > Aim Assist (aimassist.cpp, 0.12.1, from selebate's pull request #29): shots go to the person nearest the
+// crosshair inside a circle around it (silent aim), with target filters and a line-of-sight check.
+namespace aimassist {
+int buildMenu();   // linked from Weapons
+void tick(double now);
+void draw();
+void off();        // Turn Everything Off, Unload, Reset Kerosene: Mode back to Off
+void testSet(int mode, int part, int filter, int fov, int maxDist, int damage, bool los);  // the simulator
+uint64_t testLocked();   // the locked ped's reference (first half), 0 for none
+int testInFlight();
+}  // namespace aimassist
+// Whether these hook-side features have the camera or the player now (their whole API is in kerosene.h).
+namespace freecam { bool active(); }
+namespace noclip { bool active(); }
+namespace spooner { bool active(); }
 // Speedometer: the speed of the vehicle you're in, on screen (speedometer.cpp).
 namespace speedometer {
 void load();       // settings.ini: speedo_on, speedo_units, speedo_pos
-int buildMenu();   // linked from Vehicle Options
+int buildMenu();   // linked from Vehicle
 void tick(double now);
 void draw();
 bool enabled();

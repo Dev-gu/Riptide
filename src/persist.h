@@ -18,6 +18,7 @@ struct Reg {
 };
 void load();             // once, before the first tick
 void tick(double now);   // UI fiber, every frame
+void forget();  // every option here out of options.ini (Settings > Forget Remembered Options)
 void hold();             // stop writing (Unload Riptide turns things off; the saved options stay as they were)
 int count();             // how many options are saved
 }  // namespace persist

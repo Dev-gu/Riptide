@@ -46,6 +46,9 @@ inline BuildData b1794606036() {
     d[Flag::AllowFleeAsAmbientBoatOwner] = 144;
     d[Flag::FleeIfAmbientAndInDifferentInteriorThanTarget] = 145;
     d[Flag::IntimidatedWhenDisarmed] = 161;
+    d[Flag::CanArrest] = 13;
+    d[Flag::CanExecuteTarget] = 22;
+    d[Flag::UseSweptSphereFriendlyBlockingDetection] = 113;  // hold fire while a friend is in the way
 
     d[Float::BulletReactionChance] = 7;
     d[Float::ChanceOfLastManFleeFromCombat] = 8;

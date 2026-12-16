@@ -6,6 +6,9 @@
 // clip dictionaries it plays ("ambient@scenarios@stand@dance@techno@..." -> Dance / "Techno ..."). Individual
 // clips can't be played on their own in this build: the clip-playing native takes a script object whose layout
 // is reflection-driven (see CHANGELOG), so scenarios are the way in.
+//
+// Translations (0.10.0): animation and group names in the selected language, by xuanwoa (github.com/xuanwoa, pull
+// request #15).
 #include "kerosene.h"
 #include "persist.h"
 
@@ -66,18 +69,27 @@ void stop() {
             if (p != me) TASK::CLEAR_PED_TASKS(p, TRUE, FALSE);
 }
 
+// 0.12.1: a search matches the name and group as the menu shows them too, not only the English (in Polish, Chinese
+// and the rest the names are translated, and a search in that language found nothing).
+bool matches(const AnimEntry& a, const std::string& f) {
+    if (f.empty()) return true;
+    auto has = [&f](const std::string& s) { return util::lower(s).find(f) != std::string::npos; };
+    const char* g = kGroups[a.group];
+    return has(a.name) || has(g) || has(i18n::nameHash("animation", a.hash, a.name)) || has(i18n::name("category", g, g));
+}
+
 void addItems(ui::Menu& m, int group, const std::string& filter) {
     const std::string f = util::lower(filter);
     for (int i = 0; i < kCount; ++i) {
         const AnimEntry& a = kAnims[i];
         if (group >= 0 && a.group != group) continue;
-        if (!f.empty() && util::lower(a.name).find(f) == std::string::npos &&
-            util::lower(kGroups[a.group]).find(f) == std::string::npos)
-            continue;
+        if (!matches(a, f)) continue;
         const uint32_t h = a.hash;
-        const std::string name = a.name;
-        m.action(name, util::fmt("%s. Scenario 0x%08X.", kGroups[a.group], h), [h, name] { play(h, name); })
-            .val([h] { return std::string(h == g_last ? "Playing" : ""); });
+        const std::string name = i18n::nameHash("animation", a.hash, a.name);
+        const std::string group = i18n::name("category", kGroups[a.group], kGroups[a.group]);
+        m.action(name, util::fmt("%s. Scenario 0x%08X.", group.c_str(), h), [h, name] { play(h, name); })
+            .val([h] { return h == g_last ? i18n::tr("Playing") : std::string(); })
+            .thing("animation", util::fmt("%08X", h));
     }
 }
 
@@ -89,10 +101,42 @@ void search(int menuId) {
 }
 }  // namespace
 
+// Simulator only: how many animations a search finds.
+int testSearchCount(const char* q) {
+    const std::string f = util::lower(q);
+    int n = 0;
+    for (int i = 0; i < kCount; ++i) n += matches(kAnims[i], f) ? 1 : 0;
+    return n;
+}
+
 int buildMenu() {
     int id = ui::create("Animations", "animations");
+    // Favorites (0.13.0): = on an animation anywhere puts it on Favorites > Animations.
+    favorites::addKind("animation", "Animations", "Your favorite animations: Enter plays one.", [](ui::Menu& m, const std::string& id) {
+        const uint32_t h = uint32_t(strtoul(id.c_str(), nullptr, 16));
+        for (int i = 0; i < kCount; ++i)
+            if (kAnims[i].hash == h) {
+                const size_t before = m.items.size();
+                addItems(m, kAnims[i].group, "");  // its group's rows; keep only this one
+                for (size_t k = before; k < m.items.size(); ++k)
+                    if (m.items[k].thing && m.items[k].thing->id == id) {
+                        ui::Item keep = m.items[k];
+                        m.items.resize(before);
+                        m.items.push_back(std::move(keep));
+                        return true;
+                    }
+                m.items.resize(before);
+                return false;
+            }
+        return false;
+    });
     g_groupMenu = ui::create("Animations", "anim_group");
     g_searchMenu = ui::create("Search Animations", "anim_search");
+    // Search All (0.13.0): animations by name, played as from Search Animations.
+    search::addSource("Animations", [](ui::Menu& m, const std::string& q) { addItems(m, -1, q); }, [](const std::string& q) {
+        ui::get(g_searchMenu).filter = q;
+        ui::push(g_searchMenu);
+    });
 
     ui::get(id).rebuild = [](ui::Menu& m) {
         m.action("Stop Animation", "End the current animation (on whoever \"Play On\" points at).", [] { stop(); });
@@ -106,8 +150,9 @@ int buildMenu() {
         m.action("Random Animation", "Something different every time (people animations only).", [] {
             int tries = 0, i;
             do { i = rand() % kCount; } while (std::string(kGroups[kAnims[i].group]) == "Animals" && ++tries < 50);
-            play(kAnims[i].hash, kAnims[i].name);
-            util::notify("%s", kAnims[i].name);
+            const std::string name = i18n::nameHash("animation", kAnims[i].hash, kAnims[i].name);
+            play(kAnims[i].hash, name);
+            util::notify("%s", name.c_str());
         });
         m.link("Search All Animations", g_searchMenu, "Find an animation by name: dance, smoke, sit, lean, phone, workout...");
         for (int g = 0; g < kGroupCount; ++g) {
@@ -122,15 +167,15 @@ int buildMenu() {
     };
     ui::get(g_groupMenu).rebuild = [](ui::Menu& m) {
         if (g_group < 0 || g_group >= kGroupCount) return;
-        m.title = kGroups[g_group];
+        m.title = i18n::name("category", kGroups[g_group], kGroups[g_group]);
         m.action("Stop Animation", "End the current animation.", [] { stop(); });
-        m.action("Search in " + m.title, "Filter by name.", [] { search(ui::currentMenu()); });
+        m.action(util::fmt("Search in %s", i18n::tr(m.title).c_str()), "Filter by name.", [] { search(ui::currentMenu()); });
         if (!m.filter.empty()) m.action("Clear Search", "Show the whole group.", [] { ui::get(ui::currentMenu()).filter.clear(); ui::refresh(); });
         addItems(m, g_group, m.filter);
     };
     ui::get(g_searchMenu).rebuild = [](ui::Menu& m) {
         m.action("Search...", "Type part of a name.", [] { search(g_searchMenu); })
-            .val([] { return ui::get(g_searchMenu).filter.empty() ? std::string("(type)") : "\"" + ui::get(g_searchMenu).filter + "\""; });
+            .val([] { return ui::get(g_searchMenu).filter.empty() ? i18n::tr("(type)") : "\"" + ui::get(g_searchMenu).filter + "\""; });
         m.action("Stop Animation", "End the current animation.", [] { stop(); });
         if (ui::get(g_searchMenu).filter.empty()) return;
         addItems(m, -1, m.filter);

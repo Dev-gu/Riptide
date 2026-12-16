@@ -8,5 +8,6 @@ int buildMenu();
 void tick(double now);  // every frame, UI fiber
 void reset(bool persist);  // all four powers off (saved when persist)
 void guardFor(double secs);  // you can't be hurt or knocked down for that long (Fun's Keep Me Safe)
+bool jumpOn();
 bool fastRunOn();     // Player > Run Speed waits while Fast Running is on
 }  // namespace superhuman

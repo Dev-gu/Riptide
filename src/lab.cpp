@@ -3,18 +3,35 @@
 // Write commands to mods\Kerosene\lab.run (one per line); they run in order on the worker fiber each time
 // the file changes. Results go to ViceHook.log, prefixed "lab:". Nothing here runs unless that file exists.
 //
+// Developer builds only (0.12.0): `build.bat lab` (or build_lab.cmd) defines KEROSENE_LAB and builds it in; a plain
+// build.bat and release.bat leave it out. A plugin that takes commands from a file, captures the screen (GetDC,
+// StretchBlt, PrintWindow) and presses keys (SendInput) is what antivirus engines flag as remote-control malware, and
+// every player's game checked for lab.run every 3 s. release.bat refuses a Kerosene.asi that still imports SendInput,
+// PrintWindow or StretchBlt. Without KEROSENE_LAB, lab::tick only says once that a lab.run it finds is ignored.
+//
 //   shot NAME            save the game window as Kerosene\lab\NAME.bmp (960 px wide)
 //   key VK MS            hold a key (hex or decimal virtual-key code) for MS milliseconds
 //   wait MS              wait
 //   state                log the player ped, its model, position, camera position, visibility
+//   vpresets [T] / vpreset HASH [T] / vitems [T]   vehicle presets (vehpresets.cpp): the presets of the car's kit, apply
+//                        one (a police preset makes a police car), its kit and parts. T: myveh (driving) or $veh (vcreate)
+//   vcreate myveh        a vehicle of the model you're in
+//   tpg X Y [Z]          the menu's teleport landing (teleport.cpp): the ground under X Y, or with Z that exact spot
+//   loc ID|NAME          a Locations teleport, as from the menu (L1848, or the place's exact name)
+//   tpcheck [CAT|ID] [FIRST] [COUNT]  teleport to every place of a category (part of its name: nature, shops; all), stand
+//                        1.5 s at each and log "tpcheck:" lines (landed / water / no ground / sank, ms) and a summary.
+//                        tpcheck nature checks the 140 Nature & Landmarks places (~5 min)
 //   create MODEL         create a ped 3 m in front (name or 0x key); logs its reference as $ped
 //   vcreate MODEL        create a vehicle 6 m in front (name or 0x key, default cheetah2), kept as $veh. Targets also take myveh
+//   vplace [MODEL]       Vehicle Spawner placement, nothing made: the model's size (GET_MODEL_DIMENSIONS), the nearest road node
+//                        (GET_CLOSEST_VEHICLE_NODE_WITH_HEADING), and the clear spot a spawn would take now
 //   become MODEL         the menu's model changer (game::setPlayerModel)
 //   restore              the menu's restore (game::restoreOriginal)
 //   setmodel MODEL [b]   SET_PLAYER_MODEL with the full 64-bit key, then watch the player's model
 //   switch A:B [b3 b4 b5]  the change-player-ped native on an entity reference (or $ped)
 //   wallet [bank|stash] [add|set N]   log the story wallet (item 7C407083) as the inventory natives and the game's cash getter report it
 //                        (the Player > Cash row); with add / set, change it through wallet.cpp first and log it again
+//   wallet bank pay N | wallet bank topup N   BuckMe paid in through the game's own transaction (0.12.0, #53), as Add / Set BuckMe
 //   (The memory-scan commands walletfind/walletfind2/walletset/walletset2 and statscan froze or crashed the game and are
 //   gone; their code is kept in research\cash\lab_memscan_archive.cpp.txt.)
 //   money [N]            cash research: log GET_PED_MONEY for you and your base ped; with N, SET_PED_MONEY then read back
@@ -23,6 +40,18 @@
 //   wfit HASH MODE       give a weapon with an explicit landing mode: 0 keep (no swap), 1 swap (the game's pickup way, drops
 //                        the replaced one), 2 store, 3 swap removing the replaced one (what the menu uses)
 //   loadout              log every weapon on your body with its loadout kind and the game's carry class
+//   wcat                 every weapon of the catalog (0.13.0): accepted by IS_WEAPON_VALID, group, carry class, and the unique variants
+//   wvar MOD             one unique variant (0.13.0), as Give Weapons > Unique Variants gives it: the gun, then its part, each step logged
+//   items                the Item Spawner's list against the game (0.13.0): what the collection tracks and has found, what you have
+//   wtree                the parts of the gun in your hands (item, slot, fitted), from its inventory record (0.13.0)
+//   wpart PART [SLOT]    one part fitted on the gun in your hands, the game's way (transaction into its slot, then fitted)
+//   igive HASH [mark]    one item into your inventory, as the Item Spawner gives it (mark: also counted found in the collection)
+//   mped [strip|items|raw|keys]  the ped you control: its MetaPed component categories by name (metaped.cpp); items: each piece
+//                        with its item, definition and the key read from its record; raw (0.12.1): the entry, record and definition
+//                        bytes of every piece; keys (0.12.1): the key the game builds for each piece next to the record's; strip does what
+//                        Wardrobe > Take Off Everything does and logs what came off, what came back and the body layers
+//   looks [$ped]         Character Looks (looks.cpp): how many looks your model (or $ped's) has, and each look's id
+//   wearlook N [$ped]    look N of your model (or $ped's) on you (or $ped) through looks::wear, then the look read back
 //   vmod [add|remove ITEM]  vehicle parts research (research\paint\NOTES.md): does your car have a mod component, what is in each slot
 //                        (read through the game's own functions and through the native); add / remove calls the fit / remove natives
 //   fow HASH [R] [STEP]  Reveal Map research (N/A, research\map\NOTES.md): SET_MINIMAP_FOW_REVEAL_COORDINATE over a square
@@ -48,6 +77,8 @@
 //   mmdump               Game Minimap Blips: every known police ped (found, killed, in a vehicle, fighting, its blip) and the counts
 //   blipcheck            log every lab blip: does it exist, and how far is it from its entity (does it follow?)
 //   blipclear [clear]    REMOVE_BLIP every lab blip, by pointer as in GTA V and RDR2 (or _CLEAR_BLIP by id with "clear")
+//   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
+//   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
 namespace features { void labLimbs(int spinMode); void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
 
@@ -56,8 +87,20 @@ namespace features { void labLimbs(int spinMode); void labLaunch(int level); voi
 
 extern bool g_unloaded;  // main.cpp
 
-#ifndef _WIN32
-namespace lab { void tick(double) {} }  // the simulator has no window, input or files to watch
+#if !defined(_WIN32) || !defined(KEROSENE_LAB)
+// Release builds, plain build.bat builds and the simulator: no lab. One look for a lab.run left from a developer build,
+// on the first tick only, so whoever wrote it knows why nothing runs (the simulator has no files to look at).
+namespace lab {
+void tick(double) {
+#ifdef _WIN32
+    static bool looked = false;
+    if (looked) return;
+    looked = true;
+    if (util::fileExists(util::dataDir() + L"lab.run"))
+        util::log("lab: the command file is ignored: this build has no lab (build it with build.bat lab)");
+#endif
+}
+}  // namespace lab
 #else
 namespace lab {
 namespace {
@@ -433,7 +476,7 @@ void run(const std::vector<std::string>& lines) {
         }
         if (cmd == "search") {  // search TEXT: the Search page with the results for that text
 
-            quick::labSearch(line.size() > 7 ? line.substr(7) : std::string());
+            search::labSearch(line.size() > 7 ? line.substr(7) : std::string());
             util::log("lab: %s", ui::labRows().c_str());
             continue;
         }
@@ -447,6 +490,7 @@ void run(const std::vector<std::string>& lines) {
             util::log("lab: autodrive: %s", vautodrive::labState().c_str());
             continue;
         }
+        bool rest = false;  // the second half of the commands (one chain of them all is too deep for the compiler)
         if (cmd == "camfov") {  // camfov: the Camera page's state
             camfov::labState();
             continue;
@@ -566,16 +610,41 @@ void run(const std::vector<std::string>& lines) {
                       ENTITY::IS_ENTITY_DEAD(me) ? 0 : 1);
         } else if (cmd == "state") logState(arg(1).empty() ? "state" : arg(1).c_str());
         else if (cmd == "vcreate") {  // vcreate MODEL: a vehicle 6 m ahead, kept as $veh (name or 0x key)
-            const uint64_t key = modelArg(arg(1).empty() ? "cheetah2" : arg(1));
+            const uint64_t key = arg(1) == "myveh" ? game::modelOf(game::vehicle()) : modelArg(arg(1).empty() ? "cheetah2" : arg(1));
             const bool loaded = game::loadModel(key, 5000);
             Vehicle v;
-            const bool ok = game::createVehicle(key, game::offset(game::me(), 0.f, 6.f, 0.5f), game::heading(game::me()), &v);
+            const bool ok = game::createVehicle(key, game::offset(game::me(), 0.f, 8.f, 0.5f), game::heading(game::me()), &v);
             game::releaseModel(key);
             if (ok) g_lastVeh = v;
             util::log("lab: vcreate %016llX loaded %d -> %s %llX:%llX", (unsigned long long)key, loaded ? 1 : 0, ok ? "ok" : "FAILED",
                       (unsigned long long)v.a, (unsigned long long)v.b);
         }
+        else if (cmd == "weather") weather::applyName(arg(1));  // weather NAME: a weather type (id or menu label)
+        else if (cmd == "wstate") weather::logState(arg(1).empty() ? "state" : arg(1).c_str());
+        else if (cmd == "wnormal") weather::backToNormal();
+        else if (cmd == "wdump") weather::dumpTypes();
+        else if (cmd == "wfix") weatherfix::logState();       // Fix Game Weather: season, story, locks, holds (0.13.0)
+        else if (cmd == "wfixgo") weatherfix::letGoNow();     // Fix Game Weather: let go of a forced weather now
+        else if (cmd == "wfallen") weather::fallenLab();       // the game's fallen snow settings (found once; 0.13.0)
+        else if (cmd == "wfset") weather::fallenSetLab(arg(1), arg(2), float(atof(arg(3).c_str())));  // wfset ITEM|all FIELD VALUE
+        else if (cmd == "wground") weather::groundLab(atoi(arg(1).c_str()));  // wground 0..4: None, Light, Covered, Deep, Extreme
+        else if (cmd == "wlevel") weather::snowLevelLab(float(atof(arg(1).c_str())));  // wlevel X: only the snow level
+        else if (cmd == "date") {  // date DAY MONTH YEAR (month as the game counts it); logs the date before and after
+            util::log("lab: date was %d/%d/%d", CLOCK::GET_CLOCK_DAY_OF_MONTH(), CLOCK::GET_CLOCK_MONTH(), CLOCK::GET_CLOCK_YEAR());
+            CLOCK::SET_CLOCK_DATE(int(parseU64(arg(1))), int(parseU64(arg(2))), int(parseU64(arg(3))));
+            util::log("lab: date now %d/%d/%d", CLOCK::GET_CLOCK_DAY_OF_MONTH(), CLOCK::GET_CLOCK_MONTH(), CLOCK::GET_CLOCK_YEAR());
+        }
+        else if (cmd == "tcmod") {  // tcmod NAME [SECONDS]: a timecycle modifier by name (SET_TRANSITION_TIMECYCLE_MODIFIER takes its hash)
+            const float t = arg(2).empty() ? 1.0f : float(atof(arg(2).c_str()));
+            vh::invoke<void>(0x0B7E27F3006D85F6ull, util::joaat(util::lower(arg(1)).c_str()), t);
+            util::log("lab: timecycle modifier %s (0x%08X) over %.1f s, index now %d", arg(1).c_str(), util::joaat(util::lower(arg(1)).c_str()), t,
+                      GRAPHICS::GET_TIMECYCLE_MODIFIER_INDEX());
+        }
+        else if (cmd == "tcclear") { GRAPHICS::CLEAR_TIMECYCLE_MODIFIER(); util::log("lab: timecycle modifier cleared"); }
+        else if (cmd == "wrain") { MISC::SET_RAIN(float(atof(arg(1).c_str()))); util::log("lab: rain %s", arg(1).c_str()); }  // wrain LEVEL: -1 = the weather's
+        else if (cmd == "wsnow") weather::snowLab(float(atof(arg(1).c_str())));  // wsnow LEVEL: 0..1, -0.01 = the weather's
         else if (cmd == "pspawn") peds::spawnNamed(arg(1));  // Ped Spawner: model name or 0x key
+        else if (cmd == "vplace") util::log("lab: %s", vehicles::placementProbe(arg(1)).c_str());
         else if (cmd == "create") {
             uint64_t k = modelArg(arg(1));
             game::loadModel(k, 6000);
@@ -634,6 +703,18 @@ void run(const std::vector<std::string>& lines) {
                       weapons::giveWithFit(uint32_t(parseU64(arg(1))), int(parseU64(arg(2)))).c_str());
         } else if (cmd == "loadout") {
             util::log("lab: %s", weapons::loadoutState().c_str());
+        } else if (cmd == "wcat") {
+            util::log("lab: %s", weapons::catalogLab().c_str());
+        } else if (cmd == "wvar") {
+            util::log("lab: %s", weapons::variantLab(uint32_t(parseU64(arg(1)))).c_str());
+        } else if (cmd == "items") {
+            util::log("lab: %s", items::scanLab().c_str());
+        } else if (cmd == "wtree") {
+            util::log("lab: %s", wmods::treeLab().c_str());
+        } else if (cmd == "wpart") {
+            util::log("lab: %s", wmods::fitLab(uint32_t(parseU64(arg(1))), uint32_t(parseU64(arg(2)))).c_str());
+        } else if (cmd == "igive") {
+            util::log("lab: igive %s: %s", arg(1).c_str(), items::giveLab(uint32_t(parseU64(arg(1))), arg(2) == "mark").c_str());
         } else if (cmd == "carry") {
             util::log("lab: %s", weapons::carryState(arg(1)).c_str());
         } else if (cmd == "inv") {
@@ -842,6 +923,88 @@ void run(const std::vector<std::string>& lines) {
             }
             if (!acc.empty()) util::log("lab: wlist %s", acc.c_str());
             util::log("lab: wlist char %08X male %d: %zu items", c.characterSlot, c.male, c.items.size());
+        } else if (cmd == "mped") {
+            // mped [strip | items]: the MetaPed component categories of the ped you control, by name (issue #13), and with strip
+            // what Take Off Everything does, with its result
+            std::vector<uint32_t> cats;
+            std::string why;
+            if (!metaped::read(game::me(), &cats, &why)) { util::log("lab: mped: %s", why.c_str()); continue; }
+            util::log("lab: mped %zu components: %s", cats.size(), metaped::list(cats).c_str());
+            if (arg(1) == "items") {
+                // mped items: every piece with its item, category and the key Kerosene reads from the game's record of it
+                // (0.10.0, issue #1: checks the record layout behind Put Clothes Back and outfits on any ped)
+                std::vector<metaped::Worn> w;
+                if (!metaped::worn(game::me(), &w, &why)) { util::log("lab: mped items: %s", why.c_str()); continue; }
+                int keyed = 0;
+                for (const metaped::Worn& x : w) {
+                    keyed += x.keyAt >= 0;
+                    util::log("lab: mped item %08X %-18s def %llX key %s%016llX %08X (record +%d)", x.item, metaped::name(x.cat).c_str(),
+                              (unsigned long long)x.def, x.keyAt >= 0 ? "" : "NONE ", (unsigned long long)x.key.lo, x.key.hi, x.keyAt);
+                }
+                util::log("lab: mped items: %zu pieces, %d with a key from the game's record", w.size(), keyed);
+            }
+            if (arg(1) == "raw" || arg(1) == "keys") {
+                // mped raw: the bytes behind every piece (0.12.1): its entry (0x28), the record it points to (0x60) and the definition
+                // (0x60), in memory order, for pieces whose record holds no key that `mped items` can read.
+                // mped keys: for every piece, the key the game's own builder makes for this body from the item (default pack 0 and
+                // the pack-less form), next to the key `mped items` reads from the record; bytes in memory order, as the game stores them.
+                auto hex = [](const uint8_t* b, size_t n) { std::string o; for (size_t i = 0; i < n; ++i) o += util::fmt("%02X%s", b[i], i + 1 < n ? " " : ""); return o; };
+                if (arg(1) == "raw") {
+                    std::vector<metaped::RawPiece> raw;
+                    if (!metaped::rawPieces(game::me(), &raw, &why)) { util::log("lab: mped raw: %s", why.c_str()); continue; }
+                    util::log("lab: mped raw: %zu pieces, body gender %d", raw.size(), metaped::bodyGender(game::me()));
+                    for (size_t i = 0; i < raw.size(); ++i) {
+                        const metaped::RawPiece& r = raw[i];
+                        util::log("lab: mped raw %zu item %08X %s def %llX record %llX", i, r.item, metaped::name(r.cat).c_str(), (unsigned long long)r.def, (unsigned long long)r.rec);
+                        util::log("lab: mped raw %zu entry  %s", i, hex(r.entry, sizeof r.entry).c_str());
+                        util::log("lab: mped raw %zu record %s", i, r.haveRecord ? hex(r.record, sizeof r.record).c_str() : "unreadable");
+                        util::log("lab: mped raw %zu def    %s", i, r.haveDef ? hex(r.definition, sizeof r.definition).c_str() : "unreadable");
+                    }
+                } else {
+                    std::vector<metaped::Worn> w;
+                    if (!metaped::worn(game::me(), &w, &why)) { util::log("lab: mped keys: %s", why.c_str()); continue; }
+                    util::log("lab: mped keys: %zu pieces, body gender %d", w.size(), metaped::bodyGender(game::me()));
+                    for (const metaped::Worn& x : w) {
+                        uint8_t rec[12] = {}, bld[12] = {};
+                        memcpy(rec, &x.key.lo, 8); memcpy(rec + 8, &x.key.hi, 4);
+                        metaped::PieceKey k;
+                        std::string kwhy;
+                        const bool built = x.item && metaped::pieceKey(game::me(), x.item, &k, &kwhy, 0);
+                        if (built) { memcpy(bld, &k.lo, 8); memcpy(bld + 8, &k.hi, 4); }
+                        util::log("lab: mped key item %08X %-18s record %s | built %s (fits male %d female %d)", x.item, metaped::name(x.cat).c_str(),
+                                  x.keyAt >= 0 ? hex(rec, 12).c_str() : "NONE", built ? hex(bld, 12).c_str() : (x.item ? kwhy.c_str() : "no item (body part)"),
+                                  x.item ? metaped::itemFits(x.item, 0) : -1, x.item ? metaped::itemFits(x.item, 1) : -1);
+                    }
+                }
+            }
+            if (arg(1) == "strip") {
+                const metaped::StripResult r = metaped::strip(game::me(), arg(2) == "body");  // mped strip body: as for a story character
+                util::log("lab: mped strip: %s, body %d kept %d, asked [%s], off [%s], back [%s], left on [%s] %s", r.ok ? "ran" : "failed",
+                          r.base ? 1 : 0, r.baseKept ? 1 : 0, metaped::list(r.requested).c_str(), metaped::list(r.removed).c_str(),
+                          metaped::list(r.returned).c_str(), metaped::list(r.leftOn).c_str(), r.why.c_str());
+                if (metaped::read(game::me(), &cats, &why)) util::log("lab: mped now %zu components: %s", cats.size(), metaped::list(cats).c_str());
+            }
+        } else if (cmd == "looks" || cmd == "wearlook") {
+            // looks [$ped] / wearlook N [$ped]: Character Looks (looks.cpp, pull request #26) on you or the last ped created here
+            const bool onPed = (cmd == "looks" ? arg(1) : arg(2)) == "$ped";
+            const Ped who = onPed ? g_lastPed : game::me();
+            std::vector<uint32_t> ids;
+            std::string why;
+            if (!looks::list(who, &ids, &why)) { util::log("lab: %s: %s", cmd.c_str(), why.c_str()); continue; }
+            std::string list;
+            for (size_t i = 0; i < ids.size(); ++i) list += util::fmt("%s%zu:%08X", i ? " " : "", i, ids[i]);
+            util::log("lab: looks of %s: %zu [%s]", peds::nameOf(game::modelOf(who)).c_str(), ids.size(), list.c_str());
+            if (cmd == "wearlook") {
+                std::vector<uint32_t> before, after;
+                metaped::read(who, &before, nullptr);
+                const double t0 = util::now();
+                why.clear();
+                const looks::Result r = looks::wear(who, int(parseU64(arg(1))), &why);
+                WAIT(1500);
+                metaped::read(who, &after, nullptr);
+                util::log("lab: wearlook %s: %s%s%s after %.2f s; look %zu -> %zu components: %s", arg(1).c_str(), looks::text(r), why.empty() ? "" : ": ",
+                          why.c_str(), util::now() - t0, before.size(), after.size(), metaped::list(after).c_str());
+            }
         } else if (cmd == "vmod") {
             // vmod [add ITEM | remove ITEM]: does your vehicle have a mod component, what sits in each slot (read through
             // the game's own functions AND through the native), and with add / remove: the fit / remove natives called the way VISE
@@ -888,8 +1051,8 @@ void run(const std::vector<std::string>& lines) {
             std::string desc;
             for (int i = 2; !arg(i).empty(); ++i) {
                 const std::string a = arg(i);
-                if (a == "me" || a == "veh") {  // veh: the vehicle you're in (two cells, like me)
-                    Entity p = a == "me" ? Entity(game::me()) : Entity(game::vehicle());
+                if (a == "me" || a == "veh" || a == "$veh") {  // veh: the vehicle you're in, $veh: the last vcreate (two cells, like me)
+                    Entity p = a == "me" ? Entity(game::me()) : a == "$veh" ? Entity(g_lastVeh) : Entity(game::vehicle());
                     nativePush64(p.a);
                     nativePush64(p.b);
                 } else if (a == "$ped" || a == "$veh" || a == "$obj") {  // the lab's last spawn (two cells)
@@ -1133,7 +1296,11 @@ void run(const std::vector<std::string>& lines) {
         } else if (cmd == "fp") {
             // fp [on|off|catch]: First Person state, the camera component's view-mode fields and flags (firstperson.cpp)
             firstperson::lab(arg(1));
-        } else if (cmd == "wallet") {
+        } else {
+            rest = true;
+        }
+        if (!rest) continue;
+        if (cmd == "wallet") {
             // wallet: log the story wallet as the inventory natives report it (item 7C407083), to compare with your on-screen cash
             // wallet add N | wallet set N: change it through the game's own inventory code (wallet.cpp), then log both reads
             uint64_t g[2] = {};
@@ -1166,6 +1333,13 @@ void run(const std::vector<std::string>& lines) {
                 WAIT(0);
                 util::log("lab: wallet %s %s %lld: %s, %lld -> %lld", ai == 2 ? arg(1).c_str() : "wallet", arg(ai).c_str(), (long long)n, wallet::text(r), (long long)b, (long long)a);
                 if (player::walletRecord(g, &q)) util::log("lab: wallet after, as the inventory natives report it: %u", q);
+            }
+            // wallet bank pay N / wallet bank topup N (0.12.0, #53): BuckMe through the game's own transaction, as Add / Set BuckMe
+            if (arg(1) == "bank" && (arg(2) == "pay" || arg(2) == "topup")) {
+                int64_t b = 0, a = 0;
+                const int64_t n = int64_t(parseU64(arg(3)));
+                const wallet::Result r = arg(2) == "pay" ? wallet::creditBank(n, &b, &a) : wallet::topUpBank(n, &b, &a);
+                util::log("lab: wallet bank %s %lld: %s, bank %lld -> %lld", arg(2).c_str(), (long long)n, wallet::text(r), (long long)b, (long long)a);
             }
         } else if (cmd == "bset") {
             // bset N clear | bset N OFF VAL...: write 32-bit values into scratch buffer N from byte offset OFF
@@ -1313,7 +1487,7 @@ void run(const std::vector<std::string>& lines) {
                 const double tnow = util::now();
                 const float dts = float(std::min(0.1, std::max(0.0, tnow - prevT)));
                 if (mode == "moverate") PED::SET_PED_MOVE_RATE_OVERRIDE(e, val);
-                else if (mode == "speed") player::runBoost(e, val);
+                else if (mode == "speed") player::runBoost(e, val, dts);
                 else if (mode == "force" && !ENTITY::IS_ENTITY_IN_AIR(e) && ENTITY::GET_ENTITY_SPEED(e) < 12.f)
                     ENTITY::APPLY_FORCE_TO_ENTITY(e, arg(5).empty() ? 4 : int(parseU64(arg(5))), game::vec(0, val, 0), game::vec(0, 0, 0), 0, TRUE, TRUE, TRUE, FALSE, TRUE);
                 else if (mode == "nudge") {
@@ -1439,6 +1613,43 @@ void run(const std::vector<std::string>& lines) {
             else
                 game::teleport(e, game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str()))));
             if (!arg(4).empty()) ENTITY::SET_ENTITY_HEADING(e, float(atof(arg(4).c_str())));  // radians
+        } else if (cmd == "vpresets" || cmd == "vpreset" || cmd == "vitems" || cmd == "vkeep") {
+            // vpresets [T]: the presets of the car's kit; vpreset HASH [T]: apply one; vitems [T]: its kit and parts.
+            // T: myveh (default when driving) or $veh (the last vcreate)
+            const bool one = cmd == "vpreset" || cmd == "vkeep";
+            Entity t = entityArg(arg(one ? 2 : 1).empty() ? std::string(game::vehicle().valid() ? "myveh" : "$veh") : arg(one ? 2 : 1));
+            if (!game::exists(t)) { util::log("lab: %s: no vehicle (sit in one, or vcreate first)", cmd.c_str()); continue; }
+            std::string list;
+            if (cmd == "vitems") {
+                for (uint32_t it : vpresets::items(t)) list += util::fmt(" %08X", it);
+                util::log("lab: vitems %016llX kit %08X:%s", (unsigned long long)game::modelOf(t), vpresets::kitOf(t), list.empty() ? " (none read)" : list.c_str());
+            } else if (!one) {
+                for (uint32_t h : vpresets::possible(t)) list += util::fmt(" %08X", h);
+                util::log("lab: vpresets %016llX kit %08X:%s", (unsigned long long)game::modelOf(t), vpresets::kitOf(t), list.empty() ? " (none)" : list.c_str());
+            } else if (cmd == "vkeep") {  // vkeep HASH [T]: the preset, keeping the parts it would take off (the body)
+                const uint32_t h = uint32_t(parseU64(arg(1)));
+                util::log("lab: vkeep %08X -> %s, kit now %08X", h, vpresets::applyKeepingBody(t, h) ? "applied" : "nothing to apply", vpresets::kitOf(t));
+            } else {
+                const uint32_t h = uint32_t(parseU64(arg(1)));
+                util::log("lab: vpreset %08X -> %s, kit now %08X", h, vpresets::apply(t, h) ? "applied" : "nothing to apply", vpresets::kitOf(t));
+            }
+        } else if (cmd == "tpg") {
+            // tpg X Y [Z]: the menu's landing (teleport.cpp): the ground under X Y, or with Z that exact spot
+            teleport::Request r;
+            r.to = game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())));
+            r.mode = arg(3).empty() ? teleport::Mode::Ground : teleport::Mode::Exact;
+            r.label = "lab tpg";
+            const teleport::Result res = teleport::land(r);
+            util::log("lab: tpg %s, ground %.1f, put at %.1f%s, %d ms", res.ok ? "landed" : "NO GROUND", res.ground, res.z,
+                      res.water ? " (water)" : "", res.ms);
+        } else if (cmd == "loc") {
+            // loc ID|NAME: a Locations teleport (L1848, or the exact name with spaces)
+            std::string q = line.substr(line.find(' ') == std::string::npos ? line.size() : line.find(' ') + 1);
+            if (!locations::teleportTo(q)) util::log("lab: loc: no place \"%s\" (or a teleport is running)", q.c_str());
+        } else if (cmd == "tpcheck") {
+            // tpcheck [CATEGORY|ID] [FIRST] [COUNT]: every place of a category ("nature", "" = "all"), one by one
+            const std::string c = arg(1) == "all" ? std::string() : arg(1);
+            util::log("lab: %s", locations::check(c, int(parseU64(arg(2))), arg(3).empty() ? 100000 : int(parseU64(arg(3)))).c_str());
         } else if (cmd == "goto") {
             // goto E DIST SPEED: run straight ahead
             Entity e = entityArg(arg(1));
@@ -1841,7 +2052,7 @@ void run(const std::vector<std::string>& lines) {
 
 void tick(double now) {
     if (now < g_nextCheck) return;
-    g_nextCheck = now + 0.5;
+    g_nextCheck = now + 3.0;  // 0.11.1: a file look every 3 s, not twice a second (a disk call on the game's frame, for everyone)
     static bool init = false;
     WIN32_FILE_ATTRIBUTE_DATA fa;
     std::wstring path = util::dataDir() + L"lab.run";
@@ -1859,4 +2070,4 @@ void tick(double now) {
     jobs::post("Lab", [lines] { run(lines); });
 }
 }  // namespace lab
-#endif  // _WIN32
+#endif  // _WIN32 && KEROSENE_LAB

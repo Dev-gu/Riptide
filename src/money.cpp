@@ -142,6 +142,27 @@ void invalidate() { g_snap.at = -10; }
 void bankChange(bool absolute) {
     const int64_t amount = chosen(kBankSteps, kBankN, g_bankIdx, g_bankCustom);
     ensureBackup();
+    int64_t all[4] = {};
+    const bool raises = !absolute || (wallet::balances(all) == wallet::Result::Ok && all[1] <= amount);
+    if (raises && wallet::bankCreditSupported()) {
+        // Paid in through the game's own transaction, as a deposit (from Kerosene 0.12.0): it can be spent, withdrawn and
+        // moved to savings. Writing the number (below) only ever lowers the balance now.
+        static bool s_busy = false;
+        if (s_busy) return util::notify("The bank is still booking the last one");
+        s_busy = true;
+        if (!jobs::post("Paying into the bank", [amount, absolute] {
+                struct Done { ~Done() { s_busy = false; } } done;
+                int64_t before = 0, after = 0;
+                const wallet::Result r = absolute ? wallet::topUpBank(amount, &before, &after) : wallet::creditBank(amount, &before, &after);
+                invalidate();
+                if (r == wallet::Result::AtLimit) return util::notify("The bank is already at %s", dollars(wallet::kBuckMeCap).c_str());
+                if (r != wallet::Result::Ok) return util::notify("Bank not changed: %s", wallet::text(r));
+                util::notify("Bank %s -> %s", dollars(before).c_str(), dollars(after).c_str());
+                if (after < (absolute ? amount : before + amount)) util::notify("That's all the bank holds for now: the game's limit grows with the story");
+            }))
+            s_busy = false;
+        return;
+    }
     int64_t before = 0, after = 0;
     const wallet::Result r = absolute ? wallet::set(amount, &before, &after, wallet::Bucket::Bank)
                                       : wallet::add(amount, &before, &after, wallet::Bucket::Bank);

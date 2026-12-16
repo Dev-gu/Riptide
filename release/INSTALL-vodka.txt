@@ -33,7 +33,7 @@ INSTALL (2 minutes)
       Open the menu:   F4
       Controller:      RB + d-pad left
 
-   Every key can be changed in Menu Settings > Hotkeys. VODKA keeps F5-F10 for itself,
+   Every key can be changed in Settings > Hotkeys. VODKA keeps F5-F10 for itself,
    so Riptide won't let a hotkey be set to those.
 
 
@@ -46,6 +46,8 @@ KEYS
    Free Cam                   F3
    No Clip                    F11 or Shift + F3
    Move player to the camera  Ctrl + F3
+   Search All                 /  (with the menu open: type, Up / Down, Enter)
+   Add to Favorites           =  on any row (or hold A on a controller)
    Teleport to waypoint       End
    Teleport to where you look Home
    Builder Mode               Page Up

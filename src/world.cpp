@@ -23,6 +23,7 @@ constexpr int kClearAreaFlags = 0x0B5C0583;
 std::vector<Entity> g_frozen;
 std::vector<Ped> g_rioters;
 double g_nextFreeze = 0, g_nextRiot = 0, g_nextKeepClear = 0;
+bool g_noTrains = false;  // Traffic Density None switched the game's random trains and boats off (#52)
 
 // ---- what is around you ----
 // GTA VI's nearby lists are short (yours holds about 16 entries), so a wide area is found the way Visuals finds it:
@@ -121,7 +122,10 @@ struct Cleared {
     std::vector<Entity> pendingPeds, pendingVehs;
 };
 
-Cleared clearArea(float r, int what, int hops, bool log = false) {
+// sweep (Density None, below; 0.11.1, from akarakalp's pull request #111): what Kerosene spawned stays too, so None never
+// takes your cars; the game's own CLEAR_AREA isn't used; and when only people are swept, the drivers and passengers of
+// traffic stay (a car left without its driver would stand in the road).
+Cleared clearArea(float r, int what, int hops, bool log = false, bool sweep = false) {
     Cleared out;
     const Ped me = game::me();
     if (!game::exists(me)) return out;
@@ -137,17 +141,17 @@ Cleared clearArea(float r, int what, int hops, bool log = false) {
         util::log("world: clear %.0f m found %d peds, %d vehicles; %s", r, int(a.peds.size()), int(a.vehs.size()), census(all).c_str());
     }
 
-    if (what == 0 && ui::settings.experimental) {
+    if (what == 0 && ui::settings.experimental && !sweep) {
         MISC::CLEAR_AREA(c, r, kClearAreaFlags);
         FIRE::STOP_FIRE_IN_RANGE(c, r);
         GRAPHICS::REMOVE_DECALS_IN_RANGE(c, r);
     }
 
-    auto keptPed = [&](const Ped& p) { return yours(p, mine) || storyMission(p); };
+    auto keptPed = [&](const Ped& p) { return yours(p, mine) || storyMission(p) || (sweep && game::spawnedByKerosene(p)); };
     std::vector<Vehicle> keptVehs;
     for (Vehicle v : a.vehs) {
         if (!game::exists(v)) continue;
-        bool keep = v == mine || v == last || storyMission(v);
+        bool keep = v == mine || v == last || storyMission(v) || (sweep && (game::spawnedByKerosene(v) || !vehs));
         for (int seat = -1; seat < 3 && !keep; ++seat) {
             const Ped occ = VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, seat);
             keep = occ.valid() && game::exists(occ) && keptPed(occ);
@@ -194,14 +198,62 @@ void clearNow() {
     for (const Entity& e : c.pendingPeds) c.peds += game::exists(e) ? 0 : 1;
     for (const Entity& e : c.pendingVehs) c.vehs += game::exists(e) ? 0 : 1;
     std::string kept = c.kept ? util::fmt(", kept %d (yours or story mission)", c.kept) : std::string();
-    if (g_clearWhat == 1) util::notify("Cleared %s: %d peds%s", kClearNames[g_clearR], c.peds, kept.c_str());
-    else if (g_clearWhat == 2) util::notify("Cleared %s: %d vehicles%s", kClearNames[g_clearR], c.vehs, kept.c_str());
-    else util::notify("Cleared %s: %d peds, %d vehicles%s", kClearNames[g_clearR], c.peds, c.vehs, kept.c_str());
+    if (g_clearWhat == 1) util::notify("Cleared %s: %d peds%s", i18n::tr(kClearNames[g_clearR]).c_str(), c.peds, kept.c_str());
+    else if (g_clearWhat == 2) util::notify("Cleared %s: %d vehicles%s", i18n::tr(kClearNames[g_clearR]).c_str(), c.vehs, kept.c_str());
+    else util::notify("Cleared %s: %d peds, %d vehicles%s", i18n::tr(kClearNames[g_clearR]).c_str(), c.peds, c.vehs, kept.c_str());
     if (c.peds + c.vehs == 0 && c.kept > 0 && g_spareMission)
         util::notify("Everything here counts as a story mission's: switch off Spare Story Missions to clear it");
     util::log("world: clear %s (%s): %d peds, %d vehicles removed, %d kept, game clear %s", kClearNames[g_clearR],
               kClearWhatNames[g_clearWhat], c.peds, c.vehs, c.kept,
               g_clearWhat == 0 && ui::settings.experimental ? "on" : "off");
+    });
+}
+
+// ---- reveal map (0.10.1, Kyuhl, pull request #48) ----
+// SET_MINIMAP_FOW_REVEAL_COORDINATE(point, map) looks `map` up in the fog manager's table and does nothing for a hash
+// that isn't there, which is why every name tried up to 0.10.0 did nothing. Read from the running game (1.0.2.1), the
+// table holds a single fog map, 0x36548962 (its name isn't known). Reveals on it clear the pause map's fog (checked in
+// game, points 20-25 m apart, then the whole map). The cleared fog is kept in the save; the game's only way back,
+// RESET_MINIMAP_FOW, fogs the whole map again, explored parts included: so the row asks for a second press.
+// Every kFowStep metres over the map's extent, on the worker fiber, a few milliseconds of calls a frame (about 420,000
+// points: a time budget instead of #48's fixed 500 a frame, so it's as quick as the frame rate allows without a stutter).
+constexpr uint32_t kFogMap = 0x36548962u;
+constexpr float kFowStep = 25.f;
+// The map's extent: the 1,414 places in locations.txt span x -9832..3147, y -8000..8929; with a margin.
+constexpr float kMapX0 = -10500.f, kMapX1 = 3800.f, kMapY0 = -8700.f, kMapY1 = 9600.f;
+constexpr double kFrameBudget = 0.004, kConfirmWithin = 4.0;
+bool g_revealing = false;
+double g_revealAsked = -100;
+
+void revealMap() {
+    if (!game::nativeOk(0xA99134918CCB7BFDull)) return util::notify("Reveal Map: this game build doesn't have the native it needs");
+    if (g_revealing) return util::notify("Already revealing the map: give it a few seconds");
+    const double t = util::now();
+    if (t - g_revealAsked > kConfirmWithin) {
+        g_revealAsked = t;
+        return util::notify("Press Reveal Map again to clear the fog from the whole map. It can't be undone");
+    }
+    g_revealAsked = -100;
+    g_revealing = true;
+    util::notify("Revealing the map...");
+    jobs::post("Revealing the map", [] {
+        const double started = util::now();
+        int sent = 0, frames = 0;
+        double sliceEnd = util::now() + kFrameBudget;
+        for (float y = kMapY0; y <= kMapY1; y += kFowStep)
+            for (float x = kMapX0; x <= kMapX1; x += kFowStep) {
+                HUD::SET_MINIMAP_FOW_REVEAL_COORDINATE(game::vec(x, y, 0.f), kFogMap);
+                if ((++sent & 63) == 0 && util::now() >= sliceEnd) {  // the clock is read every 64 calls
+                    WAIT(0);
+                    ++frames;
+                    sliceEnd = util::now() + kFrameBudget;
+                }
+            }
+        MAP::_SET_MINIMAP_FOW_SHOULD_UPDATE(TRUE, kFogMap);
+        util::log("world: reveal map: %d points over %.0f x %.0f m in %.1f s (%d frames)", sent, kMapX1 - kMapX0, kMapY1 - kMapY0,
+                  util::now() - started, frames);
+        util::notify("Map revealed: open the pause map");
+        g_revealing = false;
     });
 }
 
@@ -211,21 +263,11 @@ int g_speedPreset = 0;
 const float kSpeeds[] = {1.0f, 0.5f, 0.25f, 0.1f};
 const char* const kSpeedNames[] = {"1.0x (normal)", "0.5x", "0.25x", "0.1x"};
 int g_hour = 12, g_minute = 0;
-bool g_clockFrozen = false, g_holdWeather = false;
-int g_weather = 0, g_rain = 0;
-double g_nextWeather = 0;
-// The weather names ViceMenu ships with, each applied in game on 2026-11-30.
-const char* const kWeathers[] = {"sunny", "am_clear", "highpressure", "am_mixed", "fog", "am_fog", "am_heavyrain",
-                                 "am_thunder_storm", "am_thunder_lightning_au", "am_tropical_storm", "hurricane"};
-const char* const kWeatherNames[] = {"Sunny", "Clear", "High Pressure", "Mixed", "Fog", "Heavy Fog", "Heavy Rain",
-                                     "Thunderstorm", "Lightning", "Tropical Storm", "Hurricane"};
-const float kRain[] = {0.0f, 0.25f, 0.5f, 1.0f};
-const char* const kRainNames[] = {"Off", "Light", "Medium", "Heavy"};
+bool g_clockFrozen = false;
+// Weather: weather.cpp (0.9.2).
 
 // ---- mission ----
 double g_failArmed = 0;
-
-void applyWeather() { MISC::SET_WEATHER_TYPE(util::joaat(kWeathers[g_weather]), TRUE, FALSE, TRUE, 0.0f, FALSE, FALSE); }
 
 void unfreezeAll() {
     for (Entity& e : g_frozen)
@@ -251,54 +293,72 @@ void reset() {
     stopRiot();
     g_freeze = g_riot = g_flee = g_keepClear = false;
     g_traffic = g_peds = 4;  // the density natives are per frame: not calling them hands density back to the game
+    if (g_noTrains) { VEHICLE::SET_RANDOM_TRAINS(TRUE); VEHICLE::SET_RANDOM_BOATS(TRUE); g_noTrains = false; }  // Unload too
     if (g_noCops) { g_noCops = false; PED::SET_CREATE_RANDOM_COPS(TRUE); }
     if (g_gravity != 0) { g_gravity = 0; MISC::SET_GRAVITY_LEVEL(0); }
     if (std::fabs(g_speed - 1.f) > 0.001f) { g_speed = 1.f; MISC::SET_TIME_SCALE(1.0f); }
+    weather::reset();
 }
 
-int buildWorld() {
+// 0.11.0: World holds Time & Weather (on the main menu before), and its own rows are grouped: Clear Area with its
+// settings on one page, the population on another (their remembered values stay under "world").
+int buildWorld(int timeM) {
     int id = ui::create("World", "world");
-    ui::get(id)
+    const int clearM = ui::create("Clear Area", "world_clear");
+    const int popM = ui::create("Traffic & Peds", "world_population");
+    ui::get(clearM).rememberAs = "world";
+    ui::get(popM).rememberAs = "world";
+    ui::get(clearM)
+        .action("Clear Area",
+                "Removes nearby peds and vehicles, including ones you spawned. Keeps you, your guards, passengers "
+                "and your vehicles. Set densities to None to keep it empty.",
+                [] { clearNow(); })
         .list("Clear Radius", &g_clearR, names(kClearNames), "How far around you Clear Area and Keep Area Clear reach.")
         .list("Clear What", &g_clearWhat, names(kClearWhatNames),
-              "Everything: peds, vehicles, and (with Experimental Options on) the game's own area clear for fires, "
-              "projectiles and debris. Peds: people only. Vehicles: vehicles and the people in them.")
-        .action("Clear Area",
-                "Removes the peds and vehicles around you, also the ones you spawned with Riptide. Keeps you, your "
-                "bodyguards, anyone riding with you and your current and last vehicle. The notification says how many "
-                "went. New ones keep arriving: set the densities to None to keep it empty.",
-                [] { clearNow(); })
-        .toggle("Spare Story Missions", &g_spareMission,
-                "Leaves a story mission's own characters and vehicles alone, so Clear Area can't break a mission. If "
-                "Clear Area keeps everything, switch this off (and tell us: ViceHook.log has a 'world: clear' line).")
-        .exp()
+              "Everything: peds and vehicles (with Experimental Options, fires and debris too). Peds: people only. "
+              "Vehicles: vehicles and the people in them.")
         .toggle("Keep Area Clear", &g_keepClear,
                 "Clears the area again every 1.5 s while you move (same radius and keeps as Clear Area), silently.")
-        .toggle("Freeze Traffic & Peds", &g_freeze,
-                "Freezes every ped and vehicle around you (rescanned every second, 80 m). Switching it off unfreezes them all. "
-                "Not your bodyguards or anyone in your vehicle.",
-                [] { if (!g_freeze) unfreezeAll(); })
-        .toggle("Riot Mode", &g_riot,
-                "Arms the peds around you and sets them on each other (not your bodyguards). Off: they calm down (tasks cleared).",
-                [] { if (!g_riot) stopRiot(); })
-        .toggle("Riot Includes You", &g_riotPlayer, "Rioters may target you too.")
+        .noSave()  // it keeps deleting the people and cars around you: never on by itself at a start (Remember Options)
+        .toggle("Spare Story Missions", &g_spareMission,
+                "Leaves a story mission's own characters and vehicles alone, so Clear Area can't break the mission.")
+        .exp();
+    ui::get(popM)
         .list("Traffic Density", &g_traffic, names(kDensityNames),
-              "How many new cars the game creates (moving and parked), held every frame. Cars already there stay: use "
-              "Clear Area. Above Normal the game may cap it.")
+              "How many new cars the game makes. Cars already there stay (use Clear Area). None also removes traffic "
+              "within 100 m every second, never your own.")
         .exp()
         .list("Ped Density", &g_peds, names(kDensityNames),
-              "How many new people the game creates (walking, ambient and scenario), held every frame. People already "
-              "there stay: use Clear Area. Above Normal the game may cap it.")
+              "How many new people the game makes. People already there stay (use Clear Area). None also removes "
+              "people within 100 m every second, never your own.")
         .exp()
         .toggle("Peds Flee From You", &g_flee, "Every ambient ped runs from you (held every frame).")
         .exp()
         .toggle("No Random Police", &g_noCops,
                 "No ambient police are created (patrols). Police sent after a wanted level still come.",
                 [] { PED::SET_CREATE_RANDOM_COPS(g_noCops ? FALSE : TRUE); })
-        .exp()
+        .exp();
+    ui::get(id)
+        .link("Time & Weather", timeM, "Slow motion, the time of day, every weather type of the game, rain, wind and snow.")
+        .link("Clear Area", clearM, "Remove the peds and vehicles around you, how far and which, or keep the area clear.")
+        .toggle("Freeze Traffic & Peds", &g_freeze,
+                "Freezes every ped and vehicle within 80 m (rechecked every second). Off unfreezes them. Never your "
+                "guards or passengers.",
+                [] { if (!g_freeze) unfreezeAll(); })
+        .noSave()  // Freeze Traffic and Riot Mode never start by themselves (Remember Options)
+        .toggle("Riot Mode", &g_riot,
+                "Arms the peds around you and sets them on each other (not your guards). Off: they calm down.",
+                [] { if (!g_riot) stopRiot(); })
+        .noSave()
+        .toggle("Riot Includes You", &g_riotPlayer, "Rioters may target you too.")
+        .link("Traffic & Peds", popM, "How many cars and people the game creates, peds fleeing from you, no random police.")
         .list("Gravity", &g_gravity, names(kGravity), "World gravity level. Turn Everything Off sets it back to Normal.",
               [] { MISC::SET_GRAVITY_LEVEL(g_gravity); })
-        .exp();
+        .exp()
+        .action("Reveal Map",
+                "Clears the fog from the whole pause map. Press twice: it's saved with your game and can't be "
+                "undone.",
+                [] { revealMap(); });
     return id;
 }
 
@@ -323,22 +383,22 @@ int buildTime() {
     int id = ui::create("Time & Weather", "time_weather");
     ui::get(id)
         .list("Slow Motion Preset", &g_speedPreset, names(kSpeedNames), "Game speed presets.", [] { g_speed = kSpeeds[g_speedPreset]; })
+        .noSave()  // the game speed and the clock always start as the game has them (Remember Options)
         .real("Game Speed", &g_speed, 0.1f, 1.0f, 0.05f, "%.2fx", "Fine control of game speed (MISC::SET_TIME_SCALE, held every frame).")
+        .noSave()
         .integer("Time of Day", &g_hour, 0, 23, 1, "%02d:00", "Scrub the clock: the game follows as you scroll.",
                  [] { CLOCK::SET_CLOCK_TIME(g_hour, g_minute, 0, FALSE); })
+        .noSave()
         .integer("Minute", &g_minute, 0, 55, 5, ":%02d", "Fine-tune the minute.", [] { CLOCK::SET_CLOCK_TIME(g_hour, g_minute, 0, FALSE); })
+        .noSave()
         .action("Morning 07:00", "", [] { g_hour = 7; g_minute = 0; CLOCK::SET_CLOCK_TIME(7, 0, 0, FALSE); })
         .action("Noon 12:00", "", [] { g_hour = 12; g_minute = 0; CLOCK::SET_CLOCK_TIME(12, 0, 0, FALSE); })
         .action("Sunset 19:00", "", [] { g_hour = 19; g_minute = 0; CLOCK::SET_CLOCK_TIME(19, 0, 0, FALSE); })
         .action("Midnight 00:00", "", [] { g_hour = 0; g_minute = 0; CLOCK::SET_CLOCK_TIME(0, 0, 0, FALSE); })
         .toggle("Freeze Clock", &g_clockFrozen, "Stops time from passing.", [] { CLOCK::PAUSE_CLOCK(g_clockFrozen ? TRUE : FALSE, FALSE); })
-        .list("Weather", &g_weather, names(kWeatherNames), "Changes the weather as you scroll.", [] { applyWeather(); })
-        .toggle("Keep This Weather", &g_holdWeather, "Re-applies the weather every 5 s so the game can't change it.")
-        .action("Back to Normal Weather", "Hands the weather back to the game.", [] {
-            g_holdWeather = false;
-            MISC::CLEAR_WEATHER_TYPE_PERSIST();
-        })
-        .list("Rain", &g_rain, names(kRainNames), "Rain intensity override.", [] { MISC::SET_RAIN(kRain[g_rain]); });
+        .noSave();
+    weather::addItems(id);
+    weatherfix::addItems(id);  // 0.13.0: the game's own weather, unstuck on 1.0.2.1
     return id;
 }
 
@@ -346,9 +406,8 @@ int buildMission() {
     int id = ui::create("Mission", "mission");
     ui::get(id)
         .action("Force Mission Fail (Wasted)",
-                "GTA VI has no mission-abort native, so this fails the active mission the way the game does: you get "
-                "wasted (God Mode is switched off first) and the game's fail screen offers its retry / skip options. "
-                "Press twice to confirm.",
+                "Fails the active mission the game's way: you get wasted (God Mode turns off first) and get the "
+                "retry / skip screen. Press twice.",
                 [] {
                     double t = util::now();
                     if (t > g_failArmed) {
@@ -393,7 +452,27 @@ void tick(double now) {
         clearArea(kClearR[g_clearR], g_clearWhat, std::max(2, hopsFor(kClearR[g_clearR]) / 2));  // lighter: it repeats
     }
 
-    if (g_holdWeather && now >= g_nextWeather) { g_nextWeather = now + 5.0; applyWeather(); }
+    // Density None (#52; 0.11.1, from akarakalp's pull request #111): the multipliers above only hold for the frame they're
+    // called in, and plugin scripts run on about a third of the game's frames (20 ticks a second at 60 fps), so the game
+    // kept creating traffic and people on the others. None also switches off the game's random trains and boats, shrinks
+    // the range ambient cars are made in, and every second removes the traffic or people that still appeared within 100 m
+    // (never you, your cars, bodyguards, story-mission characters or anything Kerosene spawned). One sweep for both, and
+    // none while Keep Area Clear does the same.
+    const bool noTraffic = g_traffic == 0;
+    if (noTraffic != g_noTrains) {
+        VEHICLE::SET_RANDOM_TRAINS(noTraffic ? FALSE : TRUE);
+        VEHICLE::SET_RANDOM_BOATS(noTraffic ? FALSE : TRUE);
+        g_noTrains = noTraffic;
+    }
+    if (noTraffic) VEHICLE::SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME(0.f);
+    static double s_nextSweep = 0;
+    if ((g_traffic == 0 || g_peds == 0) && !g_keepClear && now >= s_nextSweep) {
+        s_nextSweep = now + 1.0;
+        clearArea(100.f, g_traffic == 0 && g_peds == 0 ? 0 : g_traffic == 0 ? 2 : 1, 2, false, true);
+    }
+
+    weather::tick(now);
+    weatherfix::tick(now);
 
     // Freeze traffic & peds: once a second, freeze whatever is new around you.
     if (g_freeze && now >= g_nextFreeze) {
@@ -454,8 +533,6 @@ const persist::Reg kPrefs([] {
     persist::addInt("world_clear_radius", &g_clearR, 0, int(sizeof(kClearNames) / sizeof(kClearNames[0])) - 1);
     persist::addInt("world_clear_what", &g_clearWhat, 0, int(sizeof(kClearWhatNames) / sizeof(kClearWhatNames[0])) - 1);
     persist::addInt("world_gravity", &g_gravity, 0, int(sizeof(kGravity) / sizeof(kGravity[0])) - 1);
-    persist::addInt("time_weather", &g_weather, 0, int(sizeof(kWeatherNames) / sizeof(kWeatherNames[0])) - 1);
-    persist::addBool("time_keep_weather", &g_holdWeather);
 });
 
 }  // namespace world

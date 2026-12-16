@@ -31,10 +31,15 @@ const char* text(Result r) {
         case Result::Unsupported: return "not available on this game build";
         case Result::NoPlayer: return "no player character right now";
         case Result::NotReady: return "the inventory isn't ready yet";
-        case Result::NoCashItem: return "no cash item in your wallet (it may be empty at $0): get some money any normal way first";
+        case Result::NoCashItem: return "no cash item in your wallet (it's empty at $0): use Add Cash first, it works from $0";
         case Result::Invalid: return "that amount can't be applied (it has to leave at least $1)";
         case Result::AtLimit: return "already full (the wallet holds at most $20,000)";
         case Result::Faulted: return "the game code faulted; cash editing is off until you restart";
+        case Result::NoOwnWallet: return "this character has no wallet of its own";
+        case Result::Refused: return "the game didn't take the payment";
+        case Result::Unconfirmed: return "the game took the payment, but the balance didn't go up in time";
+        case Result::AccountFull: return "the account is full for now (the game's limit for it grows with the story)";
+        case Result::WouldLower: return "BuckMe only goes up from here: the game takes money out of it when you spend or transfer it";
     }
     return "?";
 }
@@ -71,6 +76,75 @@ const Sig kSigs[] = {
     {uint32_t(kCopy16Rva), {0x48, 0x85, 0xC9, 0x74, 0x08, 0xC5, 0xF8, 0x10, 0x02, 0xC5, 0xF8, 0x11}},
     {uint32_t(kNoopRva), {0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}},
     {uint32_t(kEntityFromHandleRva), {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0}},
+};
+
+// ---- Paying a character (0.10.1): its own inventory, credited by the game's own transaction call. The method (pay an
+// inventory through its transaction query; the game creates the cash item when there is none) is worldsmith's (worldsmithh
+// and the worldsmith contributors, GPL-3.0-or-later), and woxa99 (pull request #20) found these addresses in 1.0.2.1; the
+// code is Kerosene's own. Checked separately from the wallet above: off on its own if any of these bytes differ.
+constexpr uint64_t kPedEntityRva = 0x0526E340;      // entity* (const 16-byte ped reference*)
+constexpr uint64_t kInventoryCashRva = 0x00B7CA10;  // int64 (inventory*): the cash it holds, 0 without a cash item
+constexpr uint64_t kPayRva = 0x011FC930;            // void (query*, uint32* transaction, uint32 item, int64 amount, uint32 reason, const uint8* flags)
+constexpr uint64_t kNoTransactionRva = 0x0AB3CD80;  // uint32: the transaction id the game uses for "none"
+constexpr uint64_t kQueryOff = 0x198;               // inventory -> its transaction query
+constexpr uint32_t kPayReason = 0xBC9403C8u;        // the reason the game files a cash credit under
+const Sig kPaySigs[] = {
+    {uint32_t(kPedEntityRva), {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x86, 0x8F, 0x1C, 0xFB, 0x48, 0x85}},
+    {uint32_t(kInventoryCashRva), {0x48, 0x85, 0xC9, 0x74, 0x10, 0xBA, 0x83, 0x70, 0x40, 0x7C, 0x41, 0xB8}},
+    {uint32_t(kPayRva), {0x4D, 0x85, 0xC9, 0x0F, 0x8F, 0xA7, 0x7E, 0xCC, 0x01, 0x8B, 0x05, 0x41}},
+};
+using PedEntityFn = uint64_t(__fastcall*)(const Ped* ref);
+using InventoryCashFn = int64_t(__fastcall*)(uint64_t inventory);
+using PayFn = void(__fastcall*)(uint64_t query, uint32_t* transaction, uint32_t item, int64_t amount, uint32_t reason, const uint8_t* flags);
+
+// ---- BuckMe: the same transaction with the bank's slots (0.12.0, issue #53). kPayRva always fills the wallet's, so these are
+// the steps it takes itself (0x02EC47E0), with the bank's currency definition given to the slot search, so the game books the
+// money as a deposit: it can be spent, withdrawn and moved to family savings. Writing the account's number instead (what Add
+// BuckMe did up to 0.11.1) only changes what the game shows: while that and the real balance differ, the game refuses every
+// bank transaction until a reload (Kerosene-VN's notes, 2026-12-09), and since the account limit rose with the story the
+// number didn't even show (#53). From realKarasu's pull request #98, with the call details of Storm's #125 (the new
+// transaction's fourth argument, a zeroed change buffer, the slot list checked). Checked separately, like the block above.
+constexpr uint64_t kNewTransactionRva = 0x02EC2410;  // tx* (query*, uint32 reason, uint8 flags)
+constexpr uint64_t kFindSlotsRva = 0x008F8C70;       // uint8 (query*, uint32 item, int64 amount, SlotList*, definition*, null): each slot and what fits in it
+constexpr uint64_t kMakeChangeRva = 0x02EBA520;      // void (out change, uint32 item, int64 amount, slot*, uint32 slot id, uint8, uint32 reason, const uint8 id[16], uint64, uint8)
+constexpr uint64_t kAddChangeRva = 0x015A4F20;       // void (tx*, change*, uint8 flags)
+constexpr uint64_t kFreeChangeRva = 0x00BFE920;      // void (change*)
+constexpr uint64_t kCommitRva = 0x00DAABA0;          // void (query*, uint32* transaction, tx**): the game owns the tx from here
+constexpr uint64_t kFreeRva = 0x04D9C130;            // void (void*)
+constexpr uint64_t kNoItemIdRva = 0x0ABB6900;        // 16 bytes: the instance id the game uses for "a new one"
+constexpr uint64_t kTxChangesOff = 0x16C;            // tx -> uint32 how many changes it holds
+const Sig kBankPaySigs[] = {
+    {uint32_t(kNewTransactionRva), {0x48, 0x83, 0xEC, 0x28, 0x89, 0xD0, 0x48, 0x8D, 0x54, 0x24, 0x27, 0x44}},
+    {uint32_t(kFindSlotsRva), {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81}},
+    {uint32_t(kMakeChangeRva), {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x48}},
+    {uint32_t(kAddChangeRva), {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x18, 0x02, 0x00, 0x00}},
+    {uint32_t(kFreeChangeRva), {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48}},
+    {uint32_t(kCommitRva), {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xD6, 0x49, 0x8B}},
+    {uint32_t(kFreeRva), {0xE9, 0x1B, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}},
+};
+constexpr uint32_t kSlotSize = 0x38;
+// The list the slot search fills: it starts on its own four slots and moves to the game's heap when there are more.
+struct alignas(16) SlotList {
+    uint32_t capacity, count;
+    uint8_t* data;
+    uint8_t own[4 * kSlotSize];
+};
+static_assert(offsetof(SlotList, data) == 0x08 && offsetof(SlotList, own) == 0x10, "slot list layout");
+using NewTransactionFn = uint64_t(__fastcall*)(uint64_t query, uint32_t reason, uint8_t flags, uint32_t zero);  // #125: r9 is passed (0)
+using FindSlotsFn = uint8_t(__fastcall*)(uint64_t query, uint32_t item, int64_t amount, SlotList* out, void* definition, void* snapshot);
+using MakeChangeFn = void(__fastcall*)(void* change, uint32_t item, int64_t amount, const uint8_t* slot, uint32_t slotId, uint8_t, uint32_t reason,
+                                       const uint8_t* id, uint64_t, uint8_t);
+using AddChangeFn = void(__fastcall*)(uint64_t tx, void* change, uint8_t flags);
+using FreeChangeFn = void(__fastcall*)(void* change);
+using CommitFn = void(__fastcall*)(uint64_t query, uint32_t* transaction, uint64_t* tx);
+using FreeFn = void(__fastcall*)(void* p);
+using DeleteTransactionFn = void(__fastcall*)(uint64_t tx, uint32_t freeIt);
+
+// A character's own inventory, as the game files it.
+struct Purse {
+    uint64_t inventory = 0, storage = 0, query = 0;
+    uint32_t id = 0;
+    bool same(const Purse& o) const { return inventory == o.inventory || (query && query == o.query) || (id == o.id && storage == o.storage); }
 };
 
 using BalanceFn = int64_t(__fastcall*)();
@@ -224,6 +298,90 @@ bool guardedWrite64(uint64_t address, int64_t value) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+// The inventory of any ped, from its reference: the game's entity for it, that entity's handle, the inventory filed under it.
+bool guardedPurse(const Ped& who, Purse* out) {
+    *out = Purse{};
+    alignas(16) const Ped ref = who;
+    __try {
+        const uint64_t entity = reinterpret_cast<PedEntityFn>(g_base + kPedEntityRva)(&ref);
+        if (!entity) return true;  // no entity: no purse (not a fault)
+        const uint32_t handle = *reinterpret_cast<const uint32_t*>(entity + kPedHandleOff);
+        if (!handle) return true;
+        const uint64_t inv = reinterpret_cast<EntityFn>(g_base + kEntityFromHandleRva)(handle);
+        if (!inv) return true;
+        out->inventory = inv;
+        out->id = *reinterpret_cast<const uint32_t*>(inv + 0x0C);
+        out->storage = *reinterpret_cast<const uint64_t*>(inv + 0x10);
+        out->query = *reinterpret_cast<const uint64_t*>(inv + kQueryOff);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *out = Purse{};
+        return false;
+    }
+}
+bool guardedInventoryCash(uint64_t inventory, int64_t* out) {
+    __try {
+        *out = reinterpret_cast<InventoryCashFn>(g_base + kInventoryCashRva)(inventory);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+// 0 taken, 1 inventory not ready, 2 refused (no transaction made), 3 fault.
+int guardedPay(const Purse& p, int64_t amount) {
+    __try {
+        if (!reinterpret_cast<ReadyFn>(g_base + kReadyRva)(p.id, p.storage)) return 1;
+        const uint32_t none = *reinterpret_cast<const uint32_t*>(g_base + kNoTransactionRva);
+        uint32_t transaction = none;
+        const uint8_t flags = 0;
+        reinterpret_cast<PayFn>(g_base + kPayRva)(p.query, &transaction, kMoneyItem, amount, kPayReason, &flags);
+        return transaction != none ? 0 : 2;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 3;
+    }
+}
+
+// The same for BuckMe. *fits: how much of `amount` the account has room for (that's what is paid in). 4 = full.
+int guardedBankPay(const Purse& p, int64_t amount, int64_t* fits) {
+    *fits = 0;
+    __try {
+        if (!reinterpret_cast<ReadyFn>(g_base + kReadyRva)(p.id, p.storage)) return 1;
+        void* def = reinterpret_cast<CurrencyDefFn>(g_base + kCurrencyDefRva)(kBucketHash[int(Bucket::Bank)]);
+        if (!def) return 2;
+        const uint32_t none = *reinterpret_cast<const uint32_t*>(g_base + kNoTransactionRva);
+        uint32_t transaction = none;
+        uint64_t tx = reinterpret_cast<NewTransactionFn>(g_base + kNewTransactionRva)(p.query, kPayReason, 0, 0);
+        if (!tx) return 2;
+        SlotList slots;
+        slots.capacity = 4;
+        slots.count = 0;
+        slots.data = slots.own;
+        const bool found = reinterpret_cast<FindSlotsFn>(g_base + kFindSlotsRva)(p.query, kMoneyItem, amount, &slots, def, nullptr) != 0;
+        for (uint32_t k = 0; found && slots.data && k < slots.count && k < 64; ++k) {
+            const uint8_t* slot = slots.data + k * kSlotSize;
+            const uint32_t slotId = *reinterpret_cast<const uint32_t*>(slot + 0x30);
+            const int64_t part = *reinterpret_cast<const int64_t*>(slot + 0x20);
+            if (!slotId || !*reinterpret_cast<const uint64_t*>(slot) || !*reinterpret_cast<const uint64_t*>(slot + 8) || part <= 0) continue;
+            alignas(16) uint8_t change[0x200] = {};  // the change record the game fills; zeroed first, as #125 does
+            alignas(16) uint8_t id[16];
+            memcpy(id, reinterpret_cast<const void*>(g_base + kNoItemIdRva), 16);
+            reinterpret_cast<MakeChangeFn>(g_base + kMakeChangeRva)(change, kMoneyItem, part, slot, slotId, 0, kPayReason, id, 0, 1);
+            reinterpret_cast<AddChangeFn>(g_base + kAddChangeRva)(tx, change, 0);
+            reinterpret_cast<FreeChangeFn>(g_base + kFreeChangeRva)(change);
+            *fits += part;
+        }
+        if (*reinterpret_cast<const uint32_t*>(tx + kTxChangesOff))
+            reinterpret_cast<CommitFn>(g_base + kCommitRva)(p.query, &transaction, &tx);
+        else
+            (*reinterpret_cast<DeleteTransactionFn**>(tx))[3](tx, 1);
+        if (slots.data && slots.data != slots.own) reinterpret_cast<FreeFn>(g_base + kFreeRva)(slots.data);
+        if (transaction != none) return 0;
+        return found && slots.count && !*fits ? 4 : 2;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 3;
     }
 }
 
@@ -410,6 +568,445 @@ Result balances(int64_t out[4]) {
 Result add(int64_t amount, int64_t* before, int64_t* after, Bucket bucket) { return apply(bucket, false, amount, before, after); }
 Result set(int64_t value, int64_t* before, int64_t* after, Bucket bucket) { return apply(bucket, true, value, before, after); }
 
+namespace {
+int g_payState = 0;  // 0 not checked, 1 usable, -1 not usable
+// The purse of the ped you control, when it's a wallet of its own: an NPC or model you play as that resolves to no inventory, or
+// to your hidden story character's, has none (paying it would pay someone else, or nobody).
+Result ownPurse(const Ped& who, Purse* out) {
+    if (!game::exists(who) || who != game::me()) return Result::NoPlayer;
+    if (!guardedPurse(who, out)) return faulted("finding the character's inventory");
+    if (!out->inventory || !readable(out->query, 8)) return Result::NoOwnWallet;
+    const Ped story = game::basePed();
+    if (story != who && game::exists(story)) {
+        Purse theirs;
+        if (!guardedPurse(story, &theirs)) return faulted("finding the story character's inventory");
+        if (theirs.inventory && out->same(theirs)) return Result::NoOwnWallet;
+    }
+    return Result::Ok;
+}
+}  // namespace
+
+bool creditSupported(std::string* why) {
+    if (!supported(why)) return false;
+    if (!g_payState) {
+        g_payState = 1;
+        for (const Sig& s : kPaySigs) {
+            uint8_t now[12] = {};
+            if (!peek(g_base + s.rva, now, 12) || memcmp(now, s.b, 12) != 0) {
+                util::log("wallet: paying a character is off: the bytes at RVA %08X don't match", s.rva);
+                g_payState = -1;
+                break;
+            }
+        }
+    }
+    if (g_payState < 0 && why) *why = "the game's payment code isn't the expected one";
+    return g_payState > 0;
+}
+
+Result cashOf(const Ped& who, int64_t* cash) {
+    if (g_faulted) return Result::Faulted;
+    if (!creditSupported()) return Result::Unsupported;
+    Purse p;
+    const Result r = ownPurse(who, &p);
+    if (r != Result::Ok) return r;
+    int64_t v = 0;
+    if (!guardedInventoryCash(p.inventory, &v)) return faulted("the character's cash getter");
+    if (v < 0 || v > kMaxCash) return Result::Invalid;
+    if (cash) *cash = v;
+    return Result::Ok;
+}
+
+Result credit(const Ped& who, int64_t amount, int64_t* beforeOut, int64_t* afterOut) {
+    if (g_faulted) return Result::Faulted;
+    if (!creditSupported()) return Result::Unsupported;
+    if (amount < 1) return Result::Invalid;
+    Purse p;
+    Result r = ownPurse(who, &p);
+    if (r != Result::Ok) return r;
+    int64_t before = 0;
+    if (!guardedInventoryCash(p.inventory, &before)) return faulted("the character's cash getter");
+    if (before < 0 || before > kMaxCash) return Result::Invalid;
+    if (beforeOut) *beforeOut = before;
+    if (afterOut) *afterOut = before;
+    if (before >= kWalletCap) return Result::AtLimit;
+    const int64_t pay = std::min(amount, kWalletCap - before);
+    const int paid = guardedPay(p, pay);
+    if (paid == 3) return faulted("the payment call");
+    if (paid == 1) return Result::NotReady;
+    if (paid == 2) return Result::Refused;
+    // The game books it on its own time: wait up to 1.5 s for this same inventory's cash to go up.
+    for (int i = 0; i < 15; ++i) {
+        WAIT(100);
+        Purse now;
+        int64_t v = 0;
+        if (game::me() != who || !guardedPurse(who, &now) || now.inventory != p.inventory) return Result::Unconfirmed;
+        if (!guardedInventoryCash(now.inventory, &v)) return faulted("the character's cash getter");
+        if (v > before && v <= kMaxCash) {
+            if (afterOut) *afterOut = v;
+            // Your story character: the HUD's "wallet updated" message, as after a change through the wallet above.
+            int64_t cash = 0, bank = 0, stash = 0, total = 0;
+            const bool story = who == game::basePed();
+            const bool hud = story && guardedBalance(kCashRva, &cash) && guardedBalance(kBankRva, &bank) &&
+                             guardedBalance(kStashRva, &stash) && guardedBalance(kTotalRva, &total) && guardedHud(total, cash, stash, bank);
+            util::log("wallet: paid %lld to %s: %lld -> %lld after %d ms; HUD message %s", static_cast<long long>(pay),
+                      story ? "your story character" : "the character you control", static_cast<long long>(before), static_cast<long long>(v),
+                      (i + 1) * 100, hud ? "posted" : "not posted");
+            return Result::Ok;
+        }
+    }
+    util::log("wallet: paid %lld, but the cash stayed at %lld", static_cast<long long>(pay), static_cast<long long>(before));
+    return Result::Unconfirmed;
+}
+
+bool bankCreditSupported(std::string* why) {
+    if (!creditSupported(why)) return false;
+    static int s_state = 0;  // 0 not checked, 1 usable, -1 not usable
+    if (!s_state) {
+        s_state = 1;
+        for (const Sig& s : kBankPaySigs) {
+            uint8_t now[12] = {};
+            if (!peek(g_base + s.rva, now, 12) || memcmp(now, s.b, 12) != 0) {
+                util::log("wallet: paying into BuckMe is off: the bytes at RVA %08X don't match", s.rva);
+                s_state = -1;
+                break;
+            }
+        }
+    }
+    if (s_state < 0 && why) *why = "the game's payment code isn't the expected one";
+    return s_state > 0;
+}
+
+namespace {
+// Your story character's inventory: the one the game's own bank getter reads.
+Result storyPurse(Purse* out) {
+    if (g_faulted) return Result::Faulted;
+    if (!bankCreditSupported()) return Result::Unsupported;
+    if (game::transformed()) return Result::NoOwnWallet;
+    uint64_t inv = 0;
+    if (!guardedPed(&inv)) return Result::NoPlayer;
+    out->inventory = inv;
+    if (!peek(inv + 0x0C, &out->id, 4) || !peek(inv + 0x10, &out->storage, 8) || !peek(inv + kQueryOff, &out->query, 8) || !readable(out->query, 8))
+        return Result::NotReady;
+    return Result::Ok;
+}
+}  // namespace
+
+Result creditBank(int64_t amount, int64_t* beforeOut, int64_t* afterOut) {
+    if (amount < 1) return Result::Invalid;
+    Purse p;
+    const Result r = storyPurse(&p);
+    if (r != Result::Ok) return r;
+    int64_t before = 0, fits = 0;
+    if (!guardedBalance(kBankRva, &before)) return faulted("the balance getter");
+    if (beforeOut) *beforeOut = before;
+    if (afterOut) *afterOut = before;
+    if (before >= kBuckMeCap) return Result::AtLimit;
+    const int64_t pay = std::min(amount, kBuckMeCap - before);  // never past Kerosene's own cap; the game's account limit applies too
+    const int paid = guardedBankPay(p, pay, &fits);
+    util::log("wallet: BuckMe %lld: paying in %lld, the account takes %lld: %s", static_cast<long long>(before), static_cast<long long>(pay),
+              static_cast<long long>(fits), paid == 0 ? "taken" : paid == 1 ? "not ready" : paid == 2 ? "refused" : paid == 3 ? "fault" : "full");
+    if (paid == 3) return faulted("the BuckMe payment");
+    if (paid == 1) return Result::NotReady;
+    if (paid == 2) return Result::Refused;
+    if (paid == 4) return Result::AccountFull;
+    for (int i = 0; i < 30; ++i) {  // booked on the game's own time, as in credit() (up to 3 s: the bank can be slower than the wallet)
+        WAIT(100);
+        int64_t v = 0;
+        if (!guardedBalance(kBankRva, &v)) return faulted("the balance getter");
+        if (v > before) {
+            if (afterOut) *afterOut = v;
+            util::log("wallet: BuckMe %lld -> %lld after %d ms", static_cast<long long>(before), static_cast<long long>(v), (i + 1) * 100);
+            return Result::Ok;
+        }
+    }
+    util::log("wallet: BuckMe stayed at %lld", static_cast<long long>(before));
+    return Result::Unconfirmed;
+}
+
+// Set BuckMe (0.12.0): up to `target` by paying the difference in, the same deposit as Add BuckMe. Never down: the game
+// takes money out of the account only through a spend or a transfer, and writing the number by hand (#98's way down, to $1
+// before paying the rest in) is what makes the game refuse bank transactions until a reload. An account an older Kerosene
+// filled by hand is put right by loading the save again, so nothing here needs to repair it.
+Result topUpBank(int64_t target, int64_t* beforeOut, int64_t* afterOut) {
+    Purse p;
+    const Result r = storyPurse(&p);
+    if (r != Result::Ok) return r;
+    int64_t before = 0;
+    if (!guardedBalance(kBankRva, &before)) return faulted("the balance getter");
+    if (beforeOut) *beforeOut = before;
+    if (afterOut) *afterOut = before;
+    if (target < 1) return Result::Invalid;
+    target = std::min(target, kBuckMeCap);
+    if (target == before) return Result::Ok;
+    if (target < before) return Result::WouldLower;
+    return creditBank(target - before, nullptr, afterOut);
+}
+
+// ---- Items through the game's own transaction builder ----------------------------------------------------------------
+// From ReSerendipity's pull request #223 (Add All to Wardrobe), as Gamen0ut's #236 (Fill Consumables) carries it,
+// unchanged; 0.13.0's Item Spawner gives through it too. Whichever lands first, the other drops its copy.
+// A shop purchase is a transaction: research/cash/NOTES.md traced one debiting the wallet and adding a worn wardrobe
+// piece through the transaction natives. 0.12.0 already builds a transaction for BuckMe (guardedBankPay); this is that
+// builder with the items as its changes and no cash change, so pieces come in the way the game books a purchase instead
+// of through VI_GIVE_ITEM_TO_PED_ASYNC, which the game answers "status 5" and then drops (100 pieces over 50 tops and 35
+// categories, 2026-12-15: none kept, the inventory tree unchanged). One transaction holds the whole batch, committed
+// once: 25 pieces in one commit, so a bad batch costs 25, not 6,000.
+// 0 committed, 1 inventory not ready, 2 no transaction, 3 nothing to commit, 4 fault; -1/-2 not usable / no query.
+int addItems(const Ped& who, const uint32_t* items, int count, int* kept, int* refused) {
+    if (kept) *kept = 0;
+    if (refused) *refused = 0;
+    if (g_faulted) return -1;
+    if (!check()) return -1;  // the build check, the same one the cash rows run
+    Purse p;
+    if (!guardedPurse(who, &p) || !p.query) return -2;
+    __try {
+        if (!reinterpret_cast<ReadyFn>(g_base + kReadyRva)(p.id, p.storage)) return 1;
+        const uint32_t none = *reinterpret_cast<const uint32_t*>(g_base + kNoTransactionRva);
+        uint32_t transaction = none;
+        uint64_t tx = reinterpret_cast<NewTransactionFn>(g_base + kNewTransactionRva)(p.query, kPayReason, 0, 0);
+        if (!tx) return 2;
+        int added = 0, missed = 0;
+        for (int i = 0; i < count; ++i) {
+            const uint32_t item = items[i];
+            SlotList slots;
+            slots.capacity = 4;
+            slots.count = 0;
+            slots.data = slots.own;
+            const bool found =
+                reinterpret_cast<FindSlotsFn>(g_base + kFindSlotsRva)(p.query, item, 1, &slots, nullptr, nullptr) != 0;
+            alignas(16) uint8_t slotCopy[kSlotSize] = {};
+            uint32_t slotId = 0;
+            for (uint32_t k = 0; found && slots.data && k < slots.count && k < 8; ++k) {
+                const uint8_t* slot = slots.data + k * kSlotSize;
+                const uint32_t id = *reinterpret_cast<const uint32_t*>(slot + 0x30);
+                if (!id || !*reinterpret_cast<const uint64_t*>(slot) || !*reinterpret_cast<const uint64_t*>(slot + 8))
+                    continue;
+                memcpy(slotCopy, slot, kSlotSize);
+                slotId = id;
+                break;
+            }
+            if (slots.data && slots.data != slots.own) reinterpret_cast<FreeFn>(g_base + kFreeRva)(slots.data);
+            if (!slotId) {
+                ++missed;
+                continue;
+            }
+            alignas(16) uint8_t change[0x200] = {};
+            alignas(16) uint8_t id[16];
+            memcpy(id, reinterpret_cast<const void*>(g_base + kNoItemIdRva), 16);
+            reinterpret_cast<MakeChangeFn>(g_base + kMakeChangeRva)(change, item, 1, slotCopy, slotId, 0, kPayReason, id,
+                                                                   0, 1);
+            reinterpret_cast<AddChangeFn>(g_base + kAddChangeRva)(tx, change, 0);
+            reinterpret_cast<FreeChangeFn>(g_base + kFreeChangeRva)(change);
+            ++added;
+        }
+        if (*reinterpret_cast<const uint32_t*>(tx + kTxChangesOff))
+            reinterpret_cast<CommitFn>(g_base + kCommitRva)(p.query, &transaction, &tx);
+        else
+            (*reinterpret_cast<DeleteTransactionFn**>(tx))[3](tx, 1);
+        if (kept) *kept = added;
+        if (refused) *refused = missed;
+        return transaction != none ? 0 : 3;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 4;
+    }
+}
+
+// A GUID as the inventory records hold it and as the slot search writes its owners: the same four 32-bit words, each
+// 64-bit half with its two words the other way round (in game, 16 Dec: the Duke 1922 asked for as 0000000080000000
+// E7577BA440D8AFD4 was offered as 8000000000000000 40D8AFD4E7577BA4).
+static uint64_t swapWords(uint64_t v) { return (v << 32) | (v >> 32); }
+int addItemTo(const Ped& who, uint32_t item, const uint64_t parent[2], uint32_t slotType, int* offered) {
+    if (offered) *offered = 0;
+    if (g_faulted) return -1;
+    if (!check()) return -1;
+    Purse p;
+    if (!guardedPurse(who, &p) || !p.query) return -2;
+    __try {
+        if (!reinterpret_cast<ReadyFn>(g_base + kReadyRva)(p.id, p.storage)) return 1;
+        const uint32_t none = *reinterpret_cast<const uint32_t*>(g_base + kNoTransactionRva);
+        uint32_t transaction = none;
+        SlotList slots;
+        slots.capacity = 4;
+        slots.count = 0;
+        slots.data = slots.own;
+        const bool found = reinterpret_cast<FindSlotsFn>(g_base + kFindSlotsRva)(p.query, item, 1, &slots, nullptr, nullptr) != 0;
+        // Each slot entry: +0x00 the owner's GUID (16 bytes, the callback at 0x02EB8120 copies it there), +0x20 how many
+        // fit, +0x30 the slot's type.
+        // Only the owner asked for (its GUID with the words of each half swapped, as the search writes it): a part
+        // booked into another owner's slot of the same type (the gun's own, or the unfitted standard base part's) is
+        // kept but never seen on the gun (in game, 16 Dec).
+        const uint64_t want[2] = {swapWords(parent[0]), swapWords(parent[1])};
+        alignas(16) uint8_t slotCopy[kSlotSize] = {};
+        uint32_t slotId = 0;
+        int64_t slotFits = 0;
+        int seen = 0;
+        for (uint32_t k = 0; found && slots.data && k < slots.count && k < 256; ++k) {
+            const uint8_t* slot = slots.data + k * kSlotSize;
+            uint64_t owner[2];
+            memcpy(owner, slot, 16);
+            const uint32_t id = *reinterpret_cast<const uint32_t*>(slot + 0x30);
+            const int64_t fits = *reinterpret_cast<const int64_t*>(slot + 0x20);
+            ++seen;
+            const bool mine = (owner[0] == want[0] && owner[1] == want[1]) || (owner[0] == parent[0] && owner[1] == parent[1]);
+            util::log("wallet: slot %u for %08X: owner %016llX%016llX type %08X fits %lld%s", k, item, (unsigned long long)owner[0],
+                      (unsigned long long)owner[1], id, (long long)fits, mine ? " (the one asked for)" : "");
+            if (!id || (slotType && id != slotType)) continue;
+            if (slotId || !mine) continue;
+            memcpy(slotCopy, slot, kSlotSize);
+            slotId = id;
+            slotFits = fits;
+        }
+        if (slots.data && slots.data != slots.own) reinterpret_cast<FreeFn>(g_base + kFreeRva)(slots.data);
+        if (offered) *offered = seen;
+        if (!slotId) {
+            util::log("wallet: %08X: %016llX%016llX has no slot %08X for it", item, (unsigned long long)want[0],
+                      (unsigned long long)want[1], slotType);
+            return 5;
+        }
+        // Its slot is full (a part already in it): a purchase can't book a second one there; the add request can (6).
+        if (slotFits <= 0) return 6;
+        uint64_t tx = reinterpret_cast<NewTransactionFn>(g_base + kNewTransactionRva)(p.query, kPayReason, 0, 0);
+        if (!tx) return 2;
+        alignas(16) uint8_t change[0x200] = {};
+        alignas(16) uint8_t id[16];
+        memcpy(id, reinterpret_cast<const void*>(g_base + kNoItemIdRva), 16);
+        reinterpret_cast<MakeChangeFn>(g_base + kMakeChangeRva)(change, item, 1, slotCopy, slotId, 0, kPayReason, id, 0, 1);
+        reinterpret_cast<AddChangeFn>(g_base + kAddChangeRva)(tx, change, 0);
+        reinterpret_cast<FreeChangeFn>(g_base + kFreeChangeRva)(change);
+        if (*reinterpret_cast<const uint32_t*>(tx + kTxChangesOff))
+            reinterpret_cast<CommitFn>(g_base + kCommitRva)(p.query, &transaction, &tx);
+        else
+            (*reinterpret_cast<DeleteTransactionFn**>(tx))[3](tx, 1);
+        return transaction != none ? 0 : 3;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 4;
+    }
+}
+
+int slotOwners(const Ped& who, uint32_t item, uint32_t slotType, SlotOwner* out, int max) {
+    if (g_faulted || !check()) return -1;
+    Purse p;
+    if (!guardedPurse(who, &p) || !p.query) return -1;
+    int n = 0;
+    __try {
+        if (!reinterpret_cast<ReadyFn>(g_base + kReadyRva)(p.id, p.storage)) return -1;
+        SlotList slots;
+        slots.capacity = 4;
+        slots.count = 0;
+        slots.data = slots.own;
+        const bool found = reinterpret_cast<FindSlotsFn>(g_base + kFindSlotsRva)(p.query, item, 1, &slots, nullptr, nullptr) != 0;
+        for (uint32_t k = 0; found && slots.data && k < slots.count && k < 256 && n < max; ++k) {
+            const uint8_t* slot = slots.data + k * kSlotSize;
+            const uint32_t id = *reinterpret_cast<const uint32_t*>(slot + 0x30);
+            if (!id || (slotType && id != slotType)) continue;
+            uint64_t owner[2];
+            memcpy(owner, slot, 16);
+            out[n].guid[0] = swapWords(owner[0]);
+            out[n].guid[1] = swapWords(owner[1]);
+            out[n].slot = id;
+            out[n].fits = *reinterpret_cast<const int64_t*>(slot + 0x20);
+            ++n;
+        }
+        if (slots.data && slots.data != slots.own) reinterpret_cast<FreeFn>(g_base + kFreeRva)(slots.data);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return n;
+}
+
+// ---- addItemAt (0.13.0): Maxello1's add request (pull request #122, examples/stash-bag-addon), carried with credit ----
+// The build's add-item request takes a parent GUID and a slot; the engine builds and submits its own inventory
+// transaction (its usual item and destination checks). Every RVA is checked against the game's bytes first; the
+// inventory's mutex is held around it, as the engine does. Used where the slot search offers no slot of the gun's own.
+namespace {
+struct AddRequestFields {
+    uint32_t reason = 0xE4DF46D5u;  // joaat("default")
+    uint32_t reserved[6] = {};
+    uint32_t item = 0;
+    int32_t quantity = 0;
+    uint32_t parent[4] = {};
+    uint32_t slot = 0;
+    uint32_t flags = 0;
+    uint32_t options = 0;
+    uintptr_t additionalData = 0;  // at 0x40: options ends at 0x40, already 8-aligned (no padding before it)
+};
+static_assert(offsetof(AddRequestFields, quantity) == 0x20 && offsetof(AddRequestFields, parent) == 0x24 &&
+              offsetof(AddRequestFields, slot) == 0x34 && offsetof(AddRequestFields, additionalData) == 0x40, "the add request's layout");
+constexpr uint64_t kAddManager = 0x0A922BD8, kAddMutex = 0x0AAD44E0, kAddLock = 0x00004B40, kAddUnlock = 0x04D9DAB0;
+constexpr uint64_t kAddFind = 0x00B44D50, kAddConstruct = 0x05A76220, kAddFill = 0x03EA46A0, kAddValidate = 0x03EA4B70;
+constexpr uint64_t kAddThread = 0x055DB994, kAddSubmit = 0x0583D700, kAddSubmitImpl = 0x01B111B0, kAddDestroy = 0x00BFE920;
+const Sig kAddSigs[] = {
+    {uint32_t(kAddFind), {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0xB1, 0x00, 0x78}},
+    {uint32_t(kAddConstruct), {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC}},
+    {uint32_t(kAddFill), {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x8B, 0x01, 0x48, 0x8D, 0x5C}},
+    {uint32_t(kAddValidate), {0x48, 0x83, 0xEC, 0x28, 0x89, 0xCA, 0xB1, 0x01, 0xE8, 0xA3, 0x13, 0x01}},
+    {uint32_t(kAddThread), {0x45, 0x33, 0xC0, 0x33, 0xC9, 0x41, 0x8D, 0x50, 0x02, 0xE9, 0x52, 0x1B}},
+    {uint32_t(kAddSubmit), {0xE9, 0xAB, 0x3A, 0x2D, 0xFC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}},
+    {uint32_t(kAddSubmitImpl), {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x18, 0x02, 0x00, 0x00}},
+    {uint32_t(kAddDestroy), {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48}},
+    {uint32_t(kAddLock), {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28}},
+    {uint32_t(kAddUnlock), {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00}},
+};
+int g_addChecked = 0;  // 0 not yet, 1 matches, -1 doesn't
+bool addSigsOk() {
+    if (g_addChecked) return g_addChecked > 0;
+    g_addChecked = -1;
+    if (!g_base || getGameVersion() != KEROSENE_GAME_BUILD) return false;
+    for (const Sig& s : kAddSigs)
+        if (memcmp(reinterpret_cast<const void*>(g_base + s.rva), s.b, sizeof(s.b)) != 0) {
+            util::log("wallet: addItemAt off: the bytes at RVA %08X don't match", s.rva);
+            return false;
+        }
+    g_addChecked = 1;
+    return true;
+}
+int guardedAddAt(int invId, uint32_t item, const uint64_t parent[2], uint32_t slot, int quantity) {
+    __try {
+        void* const mutex = reinterpret_cast<void*>(g_base + kAddMutex);
+        reinterpret_cast<void (*)(void*)>(g_base + kAddLock)(mutex);
+        int r = 1;
+        __try {
+            void* const manager = *reinterpret_cast<void* const*>(g_base + kAddManager);
+            void* const inventory = manager ? reinterpret_cast<void* (*)(void*, int)>(g_base + kAddFind)(manager, invId) : nullptr;
+            if (!inventory) {
+                r = -1;
+            } else {
+                AddRequestFields f;
+                memcpy(f.parent, parent, 16);
+                f.item = item;
+                f.quantity = quantity;
+                f.slot = slot;
+                if (reinterpret_cast<bool (*)(uint32_t)>(g_base + kAddValidate)(f.reason)) {
+                    alignas(16) uint8_t request[0x200] = {};
+                    reinterpret_cast<void (*)(void*)>(g_base + kAddConstruct)(request);
+                    reinterpret_cast<void (*)(const AddRequestFields*, void*)>(g_base + kAddFill)(&f, request);
+                    reinterpret_cast<void (*)()>(g_base + kAddThread)();  // the layer's title thread context (idempotent)
+                    const uint32_t none = *reinterpret_cast<const uint32_t*>(g_base + kNoTransactionRva);
+                    uint32_t id = none;
+                    reinterpret_cast<void (*)(void*, uint32_t*, const void*, bool)>(g_base + kAddSubmit)(inventory, &id, request, false);
+                    reinterpret_cast<void (*)(void*)>(g_base + kAddDestroy)(request);
+                    r = id == none ? 1 : 0;
+                }
+            }
+        } __finally {
+            reinterpret_cast<void (*)(void*)>(g_base + kAddUnlock)(mutex);
+        }
+        return r;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 4;
+    }
+}
+}  // namespace
+int addItemAt(const Ped& who, uint32_t item, const uint64_t parent[2], uint32_t slot, int quantity) {
+    if (g_faulted || !check() || !addSigsOk()) return -1;
+    const int inv = INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(who);
+    if (inv == 0 || inv == -1) return -1;
+    const int r = guardedAddAt(inv, item, parent, slot, quantity);
+    util::log("wallet: addItemAt %08X x%d into slot %08X under %016llX%016llX: %s", item, quantity, slot,
+              (unsigned long long)parent[0], (unsigned long long)parent[1], r == 0 ? "queued" : r == 1 ? "refused" : r == 4 ? "fault" : "unavailable");
+    return r;
+}
+
 #else  // the simulator, and builds that aren't MSVC: nothing to call
 bool supported(std::string* why) {
     if (why) *why = "needs the MSVC build on Windows";
@@ -421,6 +1018,16 @@ Result balances(int64_t*) { return Result::Unsupported; }
 Result read(int64_t*) { return Result::Unsupported; }
 Result add(int64_t, int64_t*, int64_t*, Bucket) { return Result::Unsupported; }
 Result set(int64_t, int64_t*, int64_t*, Bucket) { return Result::Unsupported; }
+bool creditSupported(std::string* why) { return supported(why); }
+Result cashOf(const Ped&, int64_t*) { return Result::Unsupported; }
+Result credit(const Ped&, int64_t, int64_t*, int64_t*) { return Result::Unsupported; }
+bool bankCreditSupported(std::string* why) { return supported(why); }
+Result creditBank(int64_t, int64_t*, int64_t*) { return Result::Unsupported; }
+Result topUpBank(int64_t, int64_t*, int64_t*) { return Result::Unsupported; }
+int addItems(const Ped&, const uint32_t*, int, int*, int*) { return -3; }
+int addItemTo(const Ped&, uint32_t, const uint64_t*, uint32_t, int* offered) { if (offered) *offered = 0; return -3; }
+int addItemAt(const Ped&, uint32_t, const uint64_t*, uint32_t, int) { return -3; }
+int slotOwners(const Ped&, uint32_t, uint32_t, SlotOwner*, int) { return -1; }
 #endif
 
 }  // namespace wallet

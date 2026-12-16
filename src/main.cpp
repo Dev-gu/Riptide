@@ -1,132 +1,249 @@
 // Riptide - entry point. Two script fibers: the UI fiber (input, menu, per-frame features, HUD) never
-// waits; the worker fiber (jobs.cpp) runs anything that has to wait for the game.
+// waits; the worker fiber (jobs.cpp) runs anything that has to wait for the game. Only one copy of Riptide runs a
+// game (instance.cpp): any other copy's UI fiber waits in instance::waitForTurn and does nothing.
 #include "kerosene.h"
 #include "money.h"
 #include "notracker.h"
 #include "persist.h"
 #include "superhuman.h"
 
+#include <chrono>
+
 HMODULE g_module = nullptr;
 bool g_unloaded = false;
 
+// The version, where update.bat and install.bat /list read it from Kerosene.asi without loading it (older builds are
+// read by their "v<version>" string). Kept in the file by the linker's /include below.
+extern "C" {
+extern const char kerosene_version_marker[];
+const char kerosene_version_marker[] = "KEROSENE-VERSION:" KEROSENE_VERSION_STRING ":";
+}
+#ifdef _MSC_VER
+#pragma comment(linker, "/include:kerosene_version_marker")
+#endif
+
 namespace {
+// ---- Per-frame timings (0.11.1, settings.ini perf_log=1) -------------------------------------------------------------
+// What each of Kerosene's per-frame steps costs on the game's script thread, logged every 10 s (ViceHook.log, "perf:"):
+// the whole frame's average and worst, and the five steps that took the most. Off: nothing is timed (one flag read a step).
+namespace perf {
+bool g_on = false;
+struct Step { const char* name; double sum, worst; };
+Step g_steps[64];
+int g_count = 0;
+double g_frameSum = 0, g_frameWorst = 0, g_since = -1;
+int g_frames = 0;
+std::chrono::steady_clock::time_point g_frameStart;
+void addMs(const char* name, double ms) {
+    for (int i = 0; i < g_count; ++i)
+        if (g_steps[i].name == name) {
+            g_steps[i].sum += ms;
+            g_steps[i].worst = std::max(g_steps[i].worst, ms);
+            return;
+        }
+    if (g_count < 64) g_steps[g_count++] = {name, ms, ms};
+}
+void add(const char* name, std::chrono::steady_clock::time_point t0) {
+    addMs(name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+void frameStart() { if (g_on) g_frameStart = std::chrono::steady_clock::now(); }
+void frameEnd(double now) {
+    if (!g_on) return;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_frameStart).count();
+    g_frameSum += ms;
+    g_frameWorst = std::max(g_frameWorst, ms);
+    ++g_frames;
+    if (g_since < 0) g_since = now;
+    if (now - g_since < 10.0 || g_frames == 0) return;
+    Step top[5] = {};
+    for (int i = 0; i < g_count; ++i) {
+        Step s = g_steps[i];
+        for (int k = 0; k < 5; ++k)
+            if (!top[k].name || s.sum > top[k].sum) std::swap(s, top[k]);
+    }
+    std::string line;
+    for (const Step& t : top)
+        if (t.name) line += util::fmt("%s%s %.3f ms avg, %.2f worst", line.empty() ? "" : "; ", t.name, t.sum / g_frames, t.worst);
+    util::log("perf: %d frames in %.0f s (%.1f a second): Riptide %.3f ms a frame on average, %.2f ms at worst. Most: %s", g_frames,
+              now - g_since, g_frames / (now - g_since), g_frameSum / g_frames, g_frameWorst, line.c_str());
+    g_count = 0;
+    g_frameSum = g_frameWorst = 0;
+    g_frames = 0;
+    g_since = now;
+}
+}  // namespace perf
+#define PERF(name, call) \
+    do { \
+        if (!perf::g_on) { call; break; } \
+        const auto perfT0_ = std::chrono::steady_clock::now(); \
+        call; \
+        perf::add(name, perfT0_); \
+    } while (0)
+
+// The menu (0.11.0 reorganized): eleven pages on one screen, in the order they're reached for. Player holds what's about
+// you (Wardrobe, Model Changer and Animations too), Vehicle what's about the car you're in, Teleport every way to move
+// yourself, Spawner every way to make someone or something appear, World the world (Time & Weather too). Each feature
+// is in one place; Addons shows only while there's an addon.
+// The last n rows of a page moved to its top.
+void first(int menu, int n) {
+    auto& v = ui::get(menu).items;
+    std::rotate(v.begin(), v.end() - n, v.end());
+}
+
 void buildMenus() {
     const int home = ui::create("Main Menu", "main_menu");  // id 0: where the menu opens
-    const int playerM = player::buildMenu();
     const int superM = superhuman::buildMenu();
     const int hulkM = hulk::buildMenu();
     const int cameraM = camfov::buildMenu();
-    const int moneyM = money::buildMenu();
-    const int spawner = vehicles::buildSpawner();
-    const int vopts = vehicles::buildOptions();
     const int trackersM = notracker::buildMenu();
-    const int driveM = vautodrive::buildMenu();
-    const int shopM = vshop::buildMenu();
-    const int paintM = vcustom::buildMenu();
-    const int savedM = vsaved::buildMenu();
-    const int weaponsM = weapons::buildMenu();
-    const int pedM = peds::buildMenu();
     const int wardrobeM = wardrobe::buildMenu();
     const int animsM = anims::buildMenu();
-    const int npcM = npc::buildMenu();
-    const int guardsM = bodyguards::buildMenu();
-    const int creator = freecam::buildMenu();
+    const int modelChangerM = peds::buildMenu();
+    const int playerM = player::buildMenu(wardrobeM, modelChangerM, animsM);
+    const int weaponsM = weapons::buildMenu();
+    const int vehicleM = vehicles::buildOptions();
     const int locs = locations::buildMenu();
-    const int marks = bookmarks::buildMenu();
-    const int worldM = world::buildWorld();
-    const int visualsM = visuals::buildMenu();
     const int hitboxM = hitbox::buildMenu();
     const int funM = fun::buildMenu();
-    const int sandboxM = sandbox::buildMenu();
     const int spotifyM = spotify::buildMenu();
     const int objectsM = objects::buildMenu();
+    const int teleportM = bookmarks::buildMenu();
+    const int vspawner = vehicles::buildSpawner();
+    const int guardsM = bodyguards::buildMenu();
+    const int spawnerM = ui::create("Spawn & Build", "group_spawn");
     const int timeM = world::buildTime();
+    const int worldM = world::buildWorld(timeM);
+    const int npcM = npc::buildMenu();
+    const int visualsM = visuals::buildMenu();
+    const int creator = freecam::buildMenu();
+    const int spoonerM = spooner::buildMenu();
+    const int sandboxM = sandbox::buildMenu();
     const int mission = world::buildMission();
+    const int addonsM = addons::buildMenu();
     const int settingsM = settingsm::buildMenu();
     const int builderM = builder::buildMenu();
+    const int favoritesM = favorites::buildMenu();  // 0.13.0
+    const int searchM = search::buildMenu();        // 0.13.0: last, so every page it searches exists
+    (void)locs;
 
-    // Groups (Dev-gu, 2026-12-09: every page in one place, nothing linked twice).
-    const int vehGroup = ui::create("Vehicles", "group_vehicles");
-    const int spawnGroup = ui::create("Spawn & Build", "group_spawn");
-    const int travelGroup = ui::create("Teleport", "group_teleport");
-    const int worldGroup = ui::create("World", "group_world");
-    const int visGroup = ui::create("Visuals", "group_visuals");
-
+    // Riptide's pages go into Kerosene's, each in one place: the powers and the camera on Player, Vehicle Spawner on
+    // Vehicles, the toys on World, hitboxes on Visuals, everything that makes something on Spawn & Build.
     ui::get(playerM)
         .link("Superhuman", superM, "Super strength, super jump, invincibility and fast running, with every finer setting.")
         .link("Hulk Mode", hulkM, "Turn into Kyle's monster: kicks, grabbing and throwing people and cars, stomps, super stomps and super jumps.")
-        .link("Camera", cameraM, "Field of view for third and first person, and a fisheye lens.")
-        .link("Wardrobe", wardrobeM, "Saved outfits, and Jason's and Lucia's clothing, hair, tattoos and accessories.")
-        .link("Animations", animsM, "Every scenario animation in the game (dance, smoke, sit, lean, phone, workout...), on you or nearby peds.")
-        .link("Money & Bank", moneyM, "Your bank balance (BuckMe and savings) and cash on hand.");
-    ui::get(vopts).link("No Trackers", trackersM, "No tracker in any car you get into, and the car stops counting as stolen.");
-    noclip::toggleRow(ui::get(creator));  // the same No Clip rows as in Player (Shift+F10)
-    freecam::ghostRow(ui::get(creator));
-
-    ui::get(vehGroup)
-        .link("Vehicle Spawner", spawner, "Every vehicle in the game by category, with a live preview you can move, turn and flip.")
-        .link("Vehicle Options", vopts, "Repair, performance, indestructible, staying on your bike, car alarms, cars that stay yours, No Trackers.")
-        .link("Auto Drive", driveM, "Your car drives itself: to the waypoint, a saved spot or any named place, or just cruising around.")
-        .val([] { return std::string(vautodrive::active() ? "Driving" : ""); })
-        .link("Mod Shop", shopM, "Every part the game has for the car you're in: engine, body, wheels, lights, liveries. Full Upgrade does the engine side in one press.")
-        .link("Paint & Nitrous", paintM, "Any colour, live as you change it, and nitrous that never runs out.")
-        .link("Saved Vehicles", savedM, "Keep the car you're in with its paint and every part, and spawn it again any time.")
-        .val([] { return vsaved::usedText(); });
-    ui::get(spawnGroup)
-        .link("Builder Mode", builderM, "Fly a free cam and place objects, vehicles and peds; pick up and move what's already there.")
-        .link("Peds", pedM, "Spawn any ped beside you with a live preview, or become one.")
-        .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
-        .link("Bodyguards", guardsM, "Armed guards that follow you, ride with you and fight anyone who comes for you.")
-        .link("NPC Inspector", npcM, "Director mode: scan, select, marker, and command nearby peds.");
-    ui::get(travelGroup)
-        .link("Locations", locs, "1,400+ named places: search, nearest, by region or category, interiors.")
-        .link("Waypoint, Coordinates & Saved Spots", marks, "Teleport to the waypoint, to where you look, to X Y Z, or to your saved spots.")
+        .link("Camera", cameraM, "Field of view for third and first person.");
+    first(playerM, 3);
+    ui::get(vehicleM)
+        .link("Vehicle Spawner", vspawner, "Every vehicle by category, with police, coast guard, military and taxi "
+              "versions, and a live preview you can move, turn and flip.")
+        .link("Trackers in Any Car", trackersM, "No tracker in any car you get into, and the car stops counting as stolen.");
+    first(vehicleM, 1);
+    ui::get(teleportM)
         .link("Free Cam & No Clip", creator, "Fly the camera or yourself through everything; Ghost Observer; move to the camera.");
-    ui::get(worldGroup)
-        .link("World", worldM, "Freeze traffic and peds, riot mode, clear area, density.")
-        .link("Time & Weather", timeM, "Slow motion, time-of-day scrubber, weather.")
+    ui::get(worldM)
         .link("Fun", funM, "Meteor showers, meteor strikes, car and ped rain, black holes, tornadoes and shockwaves.")
-        .link("Sandbox", sandboxM, "Vehicle Gun, Telekinesis, Force Field, Gravity Inverter, Freeze / Gravity / Ragdoll / Money "
-              "guns, Zombie Mode, Ejector Seat, Dash and more (from Kerosene 0.12).")
+        .link("Sandbox", sandboxM, "24 toys for the world: Tornado, Black Hole, Vehicle Gun, Super Punch, "
+              "Telekinesis, Meteor Shower and more. By Gamen0ut (Kerosene PR #174).")
         .link("Spotify Radio", spotifyM, "Your Spotify on the WKTT radio station: on or off, song keys and volume.")
         .link("Mission", mission, "Force a mission fail.");
-    ui::get(visGroup)
-        .link("ESP & HUD", visualsM, "ESP boxes, waypoint marker, crosshair, radar, info panel, hide from capture.")
+    ui::get(visualsM)
         .link("Hitboxes", hitboxM, "The game's hit shapes on every ped, vehicle and object, skeletons and an aim inspector.");
-
-    quick::rows(ui::get(home));
-    ui::get(home)
-        .link("Player", playerM, "God mode, superhuman powers, criminal profile, wanted level, wardrobe, animations, money.")
-        .link("Vehicles", vehGroup, "Spawn any vehicle, Auto Drive, the Mod Shop, paint, nitrous, saved cars and every vehicle option.")
-        .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
-        .link("Spawn & Build", spawnGroup, "Builder Mode, peds, objects, bodyguards and the NPC inspector.")
-        .link("Teleport", travelGroup, "Locations, waypoint, where you look, saved spots, free cam and no clip.")
-        .link("World", worldGroup, "Traffic, peds, time, weather, fun and missions.")
-        .link("Visuals", visGroup, "ESP, hitboxes, radar and the info panel.")
-        .link("Menu Settings", settingsM, "Position, colours, hotkeys, clean recording mode, diagnostics.");
+    noclip::toggleRow(ui::get(creator));  // the same No Clip rows as in Player > Movement (Shift+F10)
+    freecam::ghostRow(ui::get(creator));
+    ui::get(spawnerM)
+        .link("Builder Mode", builderM, "Fly a free cam and place objects, vehicles and peds; pick up and move what's already there.")
+        .link("Spooner", spoonerM, "Place objects, vehicles and peds from a free camera: select, drag, turn, "
+              "edit and attach them. By Kyuhl (Kerosene PR #106).")
+        .link("Ped Spawner", peds::spawnerMenu(), "Any ped in front of you, with a live preview: story characters, police, gangs, "
+              "animals, by category or by name, and dressed as you like.")
+        .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
+        .link("Bodyguards", guardsM, "Armed guards that follow you, ride with you and fight anyone who comes for you.")
+        .link("Spawn by Hash", hashspawn::buildMenu(), "Spawn anything by hash or name: vehicles, peds, objects, "
+              "clothing, vehicle parts, weapons and presets. Ctrl+V pastes.",
+              [] { hashspawn::preset(hashspawn::kAuto); })
+        .markNew("1.11.0")
+        .link("Item Spawner", items::buildMenu(), "Put any item in your inventory: STAKS cards, treasures, "
+              "magazines, story items, food, tools and more. Missing Only shows what you missed.")
+        .markNew("1.11.0")
+        .link("NPC Inspector", npcM, "Director mode: scan, select and mark the peds around you, then command them, give them "
+              "weapons or dress them.");
+    ui::get(creator)
+        .toggle("Clean Recording Mode", &ui::settings.cleanMode,
+                "For recording: while the menu is closed, Riptide draws nothing on screen. Hotkey in Settings > "
+                "Hotkeys.")
+        .noSave();  // always starts off, so a fresh game never hides the menu's notifications
+    settingsm::hotkeyRow(ui::get(creator), ui::Hotkey::CleanMode, "Clean Recording Hotkey");
+    settingsm::hotkeyRow(ui::get(creator), ui::Hotkey::Ghost, "Ghost Observer Hotkey");
+    ui::get(home).rebuild = [=](ui::Menu& m) {
+        m.link("Search All", searchM, "Find anything as you type: every option and page, plus vehicles, peds, "
+               "animations and places. Use a result there or press Right to go to it. / opens it anywhere.",
+               [] { search::beginTyping(); })
+            .link("Favorites", favoritesM, "Your own shortlist of up to 50 rows and pages, plus favorite vehicles, "
+                  "peds, weapons, items, places and animations. F (or holding A) adds or removes the row you're on.")
+            .val([] { return util::fmt("%d", favorites::count() + favorites::thingTotal()); });
+        m.link("Player", playerM, "Superhuman and Hulk powers, god mode, health, wanted level, movement, clothes, becoming "
+               "anyone, animations, first person, cash, Jason and Lucia.")
+            .link("Vehicles", vehicleM, "Spawn any vehicle, Auto Drive, the Mod Shop, paint, nitrous, siren, saved cars, "
+                  "performance, vehicle jump, fuel and the speedometer.")
+            .link("Weapons", weaponsM, "Every weapon by name, custom parts, loadouts, infinite ammo, no recoil, aim assist, explosive rounds and gun modes.")
+            .link("Spawn & Build", spawnerM, "Builder Mode, Spooner, peds, objects, items, bodyguards, anything by its hash, and the NPC inspector.")
+            .link("Teleport", teleportM, "The waypoint, where you look, 1,400+ named places, saved spots, coordinates, free cam and no clip.")
+            .link("World", worldM, "Time and weather, traffic, peds, gravity, reveal the map, Fun, Sandbox and missions.")
+            .link("Visuals", visualsM, "ESP for peds and vehicles, hitboxes, waypoint marker, crosshair, minimap blips, radar and the info panel.");
+        if (addons::known() > 0)
+            m.link("Addons", addonsM, "Pages added by other plugins that use Riptide's addon API.");
+        m.link("Settings", settingsM, "Appearance, language, hotkeys, key bindings, Remember Options, experimental "
+               "options, and turning everything off.");
+    };
 }
 
 void uiMain() {
+    // One UI per copy: a host that starts this script twice gets one menu, not two that both act on every key.
+    static bool started = false;
+    if (started) {
+        util::log("UI script started a second time in this copy: the second one stops");
+        return;
+    }
+    started = true;
+    instance::waitForTurn();  // another copy of Kerosene may already run this game: then nothing below runs
     srand(GetTickCount());
     settingsm::load();
     superhuman::load();
     notracker::load();
     persist::load();  // every saved option, before the first tick applies them
+    {
+        util::Ini ini;
+        ini.load(util::dataDir() + L"settings.ini");
+        perf::g_on = ini.geti("perf_log", 0) != 0;
+        if (perf::g_on) {
+            util::log("perf: perf_log=1: Riptide's per-frame steps are timed and logged every 10 s");
+            // ViceHook 0.3.4 times its own share too (the overlay's repaints, keys and pads): one switch for both.
+            if (HMODULE vh = GetModuleHandleW(L"ViceHook.dll"))
+                if (auto on = reinterpret_cast<void (*)(BOOL)>(reinterpret_cast<void*>(GetProcAddress(vh, "setPerfLog"))))
+                    on(TRUE);
+        }
+    }
+    keybinds::load();
+    remember::load();
     speedometer::load();
     visuals::load();
     models::load();
     bookmarks::load();
     locations::load();
     buildMenus();
+    remember::snapshotDefaults();  // every module has loaded its own settings: what the rows hold now is their default
 
+    // One log line for the start (the notification says the same, so it isn't logged a second time).
     const uint32_t ver = getGameVersion();
-    util::log("v%s loaded (game %u, ViceHook %06X)", KEROSENE_VERSION_STRING, ver, getHookVersion());
+    const std::string key = ui::keyName(ui::hotkey(ui::Hotkey::Menu));
+    util::log("v%s ready (game %u, ViceHook %06X, %s): %s opens the menu", KEROSENE_VERSION_STRING, ver, getHookVersion(),
+              ui::layerName(), key.c_str());
     if (ver != KEROSENE_GAME_BUILD)
-        util::notify("Riptide v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
+        util::toast("Riptide v%s: untested game build %u (made for " KEROSENE_GAME_BUILD_STR ")", KEROSENE_VERSION_STRING, ver);
     else
-        util::notify("Riptide v%s ready: %s opens the menu (pad: %s)", KEROSENE_VERSION_STRING,
-                     ui::keyName(ui::hotkey(ui::Hotkey::Menu)).c_str(),
-                     ui::settings.padMenu >= 1 ? ui::padMenuName() : "RB + d-pad left");
+        util::toast("Riptide v%s ready: %s opens the menu (pad: %s)", KEROSENE_VERSION_STRING, key.c_str(),
+                    ui::padComboName(ui::padCombo(ui::Hotkey::Menu)).c_str());
+    wine::startup();  // Linux (0.12.1): Wine, Proton and Gamescope; nothing on Windows
 
     bool recovered = false;
     double last = util::now();
@@ -134,66 +251,98 @@ void uiMain() {
         const double now = util::now();
         const float dt = float(std::min(0.1, std::max(0.0, now - last)));
         last = now;
+        if (!instance::heartbeat(now)) {  // another copy took this game over: stand by until it's ours again
+            instance::waitForTurn();
+            last = util::now();
+            continue;
+        }
         if (!g_unloaded) {
+            perf::frameStart();
             if (!recovered && game::me().valid()) {
                 freecam::recoverAfterReload();
                 noclip::recoverAfterReload();
                 fun::recoverAfterReload();
+                spooner::recoverAfterReload();
                 sandbox::recoverAfterReload();
                 recovered = true;
             }
-            ui::tick(now, dt);  // input first: features below read this frame's keys
-            if (ui::keyPressed(ui::hotkey(ui::Hotkey::CleanMode)) && !ui::textInputActive() && !ui::capturingKey()) {
+            PERF("pads::tick", pads::tick());       // the pad reader's log lines; the game's GameInput filter (pads.cpp)
+            PERF("ui::tick", ui::tick(now, dt));  // input first: features below read this frame's keys
+            if (ui::hotkeyPressed(ui::Hotkey::CleanMode)) {
                 ui::settings.cleanMode = !ui::settings.cleanMode;
                 if (!ui::settings.cleanMode) util::notify("Clean recording mode off");
             }
-            quick::tick();
-            models::validateSome(40);
-            game::learnRotationUnits();
-            game::trackAim(now);
-            player::tick(now);
-            superhuman::tick(now);
-            hulk::tick(now);
-            camfov::tick(now);
-            persist::tick(now);
-            weapons::tick(now);
-            vehicles::tick(now);
-            vautodrive::tick(now);
-            vcustom::tick(now);
-            vshop::tick(now);
-            notracker::tick(now);
-            speedometer::tick(now);
-            visuals::tick(now);
-            peds::tick(now);
-            animals::tick(now);
-            hitbox::tick(now);
-            fun::tick(now);
-            sandbox::tick(now);
-            spotify::tick(now);
-            objects::tick(now);
-            game::transformTick(now);
-            npc::tick(now);
-            bodyguards::tick(now);
-            world::tick(now);
-            noclip::tick(now, dt);
-            freecam::tick(now, dt);
-            builder::tick(now, dt);
-            firstperson::tick(now);
-            selftest::tick(now);
-            lab::tick(now);
-            npc::drawHud();
-            freecam::drawHud();
-            noclip::drawHud();
-            visuals::draw();
-            hitbox::draw();
-            peds::draw();
-            vehicles::draw();
-            fun::draw();
-            hulk::draw();
-            camfov::draw();
-            objects::draw();
-            builder::draw();
-            speedometer::draw();
+            // Reload Plugins' pad combo (0.11.0): its key is ViceHook's own, which reloads by itself.
+            if (ui::hotkeyPressed(ui::Hotkey::ReloadPlugins)) {
+                util::log("hotkeys: Reload Plugins (pad)");
+                if (!ui::vhReload())
+                    util::notify("This ViceHook.dll can't reload on a pad combo: it needs ViceHook 0.3.3 or newer");
+            }
+            PERF("keybinds::tick", keybinds::tick(now));  // Key Bindings (0.11.0): after the menu, which had this frame's keys first
+            PERF("search::tick", search::tick(now));        // Search All and Favorites' hotkeys (0.13.0)
+            PERF("favorites::tick", favorites::tick(now));
+            PERF("bookmarks::tickHotkeys", bookmarks::tickHotkeys());
+            PERF("models::validateSome", models::validateSome(40));
+            PERF("game::learnRotationUnits", game::learnRotationUnits());
+            PERF("game::trackAim", game::trackAim(now));
+            PERF("player::tick", player::tick(now));
+            PERF("superhuman::tick", superhuman::tick(now));
+            PERF("hulk::tick", hulk::tick(now));
+            PERF("camfov::tick", camfov::tick(now));
+            PERF("persist::tick", persist::tick(now));
+            PERF("trainingMenu::tick", trainingMenu::tick(now));
+            PERF("criminal::tick", criminal::tick(now));
+            PERF("relation::tick", relation::tick(now));
+            PERF("heat::tick", heat::tick(now));
+            PERF("remember::tick", remember::tick(now));
+            PERF("updates::tick", updates::tick(now));
+            PERF("weapons::tick", weapons::tick(now));
+            PERF("aimassist::tick", aimassist::tick(now));  // Aim Assist (0.12.1, selebate's #29): after the menu read this frame's keys
+            PERF("vehicles::tick", vehicles::tick(now));
+            PERF("notracker::tick", notracker::tick(now));
+            PERF("wardrobe::tick", wardrobe::tick(now));
+            PERF("teleport::tick", teleport::tick(now));
+            PERF("speedometer::tick", speedometer::tick(now));
+            PERF("visuals::tick", visuals::tick(now));
+            PERF("peds::tick", peds::tick(now));
+            PERF("wearlook::tick", wearlook::tick(now));  // Wear Their Look: the look put back when the game dresses Jason or Lucia again (0.11.0)
+            PERF("failsafe::tick", failsafe::tick(now));  // Restore Character (Failsafe): each lead's restore point, once a session (0.12.0)
+            PERF("game::transformTick", game::transformTick(now));
+            PERF("npc::tick", npc::tick(now));
+            PERF("bodyguards::tick", bodyguards::tick(now));
+            PERF("world::tick", world::tick(now));
+            PERF("sandbox::tick", sandbox::tick(now));  // Sandbox (0.12.0, Gamen0ut's #174)
+            PERF("hitbox::tick", hitbox::tick(now));
+            PERF("fun::tick", fun::tick(now));
+            PERF("spotify::tick", spotify::tick(now));
+            PERF("objects::tick", objects::tick(now));
+            PERF("noclip::tick", noclip::tick(now, dt));
+            PERF("animals::tick", animals::tick(now));
+            PERF("freecam::tick", freecam::tick(now, dt));
+            PERF("spooner::tick", spooner::tick(now, dt));  // Spooner (0.12.0, Kyuhl's #106): after the freecam
+            PERF("builder::tick", builder::tick(now, dt));
+            PERF("firstperson::tick", firstperson::tick(now));
+            PERF("selftest::tick", selftest::tick(now));
+            PERF("lab::tick", lab::tick(now));
+            PERF("bodyshape::tick", bodyshape::tick(now));
+            PERF("addons::tick", addons::tick(now, dt));
+            PERF("npc::drawHud", npc::drawHud());
+            PERF("freecam::drawHud", freecam::drawHud());
+            PERF("noclip::drawHud", noclip::drawHud());
+            PERF("spooner::drawHud", spooner::drawHud());
+            PERF("visuals::draw", visuals::draw());
+            PERF("hitbox::draw", hitbox::draw());
+            PERF("peds::draw", peds::draw());
+            PERF("vehicles::draw", vehicles::draw());
+            PERF("fun::draw", fun::draw());
+            PERF("hulk::draw", hulk::draw());
+            PERF("camfov::draw", camfov::draw());
+            PERF("objects::draw", objects::draw());
+            PERF("builder::draw", builder::draw());
+            PERF("aimassist::draw", aimassist::draw());
+            PERF("speedometer::draw", speedometer::draw());
+            wine::frame(now, ui::takeDrew());  // Gamescope: the overlay's last picture cleared (#38)
+            perf::frameEnd(now);
             ui::draw();
         }
         WAIT(0);
@@ -201,7 +350,12 @@ void uiMain() {
 }
 }  // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+namespace perflog {
+bool on() { return perf::g_on; }
+void add(const char* name, double ms) { if (perf::g_on) perf::addMs(name, ms); }
+}  // namespace perflog
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     switch (reason) {
     case DLL_PROCESS_ATTACH:
         g_module = module;
@@ -211,10 +365,19 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         keyboardHandlerRegister(ui::onKeyboard);
         break;
     case DLL_PROCESS_DETACH:
+        pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
+        bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
+        spooner::shutdown();      // the game window's messages stop coming to this DLL (no natives)
+        ui::shutdownInput();      // the same for the text boxes' key-message guard (0.13.0)
+        weatherfix::shutdown();   // Fix Game Weather's three bytes back as the game has them (0.13.0)
+        weather::shutdown();      // the game's own snow cover look and snow level back (0.13.0)
         firstperson::shutdown();  // puts the game's camera call and view request back (no natives)
         camfov::shutdown();       // the game's FOV store back as it was (no natives)
+        wmods::shutdown();        // No Spread / No Recoil (Gamen0ut's #242): the game's values back (no natives)
+        vpreview::shutdown();     // the vehicle pictures' thread stops (no natives)
         keyboardHandlerUnregister(ui::onKeyboard);
         scriptUnregister(module);
+        instance::release();      // a copy that waits can take the game over (no natives)
         break;
     }
     return TRUE;

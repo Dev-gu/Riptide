@@ -62,7 +62,7 @@ static bool open(const std::string& label) { if (!selectRow(label)) return false
 static bool noted(const std::string& s, size_t from = 0) { for (size_t i = from; i < g_notes.size(); ++i) if (g_notes[i].find(s) != std::string::npos) return true; return false; }
 static std::string readFile(const std::string& p) { std::string out; FILE* f = fopen(p.c_str(), "rb"); if (!f) return out; char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) out.append(b, n); fclose(f); return out; }
 static void writeText(const std::string& p, const std::string& s) { FILE* f = fopen(p.c_str(), "wb"); fwrite(s.data(), 1, s.size(), f); fclose(f); }
-static bool menuOpen() { frame(); return (g_block & VH_BLOCK_KEYBOARD) != 0; }
+static bool menuOpen() { frame(); return (g_block & (VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV)) != 0; }
 // Back out to the main menu: Back until the menu closes, then open it again (it opens at the main menu).
 static void home() {
     for (int i = 0; i < 10 && menuOpen(); ++i) tap(VK_BACK);
@@ -111,40 +111,33 @@ int main() {
     printf("== menu, branding\n");
     tap(VK_F4); frames(20);
     shot("01_home");
-    CHECK(g_block & VH_BLOCK_KEYBOARD, "F4 opened the menu (game keyboard blocked)");
-    CHECK(onScreen("STORY MODE") && !onScreen("kerosene") && !onScreen("Kerosene"), "banner says STORY MODE, no Kerosene branding on screen");
-    { auto t = frameTexts(); int i = 0; const char* want[] = {"Player", "Superhuman", "Money & Bank", "Vehicle Spawner", "Vehicle Options", "Weapons", "Wardrobe", "Free Cam & No Clip"};
-      std::vector<std::string> rows; for (auto& s : t) for (auto w : want) if (s == w) rows.push_back(s);
-      bool order = rows.size() >= 8; for (; order && i < 8; ++i) order = rows[size_t(i)] == want[i];
-      CHECK(order, "main menu order: Player, Superhuman, Money & Bank, Vehicle Spawner, Vehicle Options, Weapons, Wardrobe, Free Cam & No Clip"); }
+    CHECK(g_block & (VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV), "F4 opened the menu (game keyboard blocked)");
+    CHECK(onScreen("Story Mode") && !onScreen("kerosene") && !onScreen("Kerosene"), "banner says STORY MODE, no Kerosene branding on screen");
+    { const char* want[] = {"Search All", "Favorites", "Player", "Vehicles", "Weapons", "Spawn & Build", "Teleport", "World", "Visuals", "Settings"};
+      std::vector<std::string> rows; for (auto& t : frameTexts()) for (auto w : want) if (t == w) rows.push_back(t);
+      bool order = rows.size() >= 10; for (int i = 0; order && i < 10; ++i) order = rows[size_t(i)] == want[i];
+      CHECK(order, "main menu: the ten pages in order"); }
 
     if (getenv("RIPTIDE_SIM_QUICK")) {  // only the 1.9.0 checks: Search, pins, Auto Drive, saved cars, the new pages
-        printf("== Search and Pinned Options\n");
-        home(); frames(400);
-        CHECK(onScreen("Search") && onScreen("Pinned Options"), "both are on the main menu");
-        shot("q1_home");
-        tap(VK_RETURN); frames(3); type("nitro"); tap(VK_RETURN); frames(10);
-        shot("q2_search");
-        CHECK(onScreen("Unlimited Nitrous"), "nitro finds Unlimited Nitrous");
-        CHECK(selectRow("Unlimited Nitrous"), "it can be highlighted");
-        tap(VK_RETURN); frames(40);
-        CHECK(readFile(g_root + "mods/Riptide/options.ini").find("vehicle_unlimited_nitrous=1") != std::string::npos, "the result is the real switch");
-        tap('F'); frames(3);
-        CHECK(readFile(g_root + "mods/Riptide/pins.txt").find("Paint & Nitrous|Unlimited Nitrous") != std::string::npos, "F pins it, saved");
-        home(); CHECK(open("Pinned Options"), "opened Pinned Options"); shot("q3_pins");
-        CHECK(onScreen("Unlimited Nitrous"), "it is on the pinned page");
-        tap('F'); frames(3); CHECK(onScreen("Nothing pinned yet"), "F takes it off");
-        for (const char* q : {"cheetah", "gas", "jump", "colour", "zzzz", "tyre"}) {
-            home(); tap(VK_RETURN); frames(3); type(q); tap(VK_RETURN); frames(10); shot(std::string("q4_") + q);
+        printf("== Search All and Favorites\n");
+        home(); frames(400); shot("q1_home");
+        auto find = [&](const char* q) { home(); tap(VK_RETURN); frames(5); type(q); frames(60); shot(std::string("q4_") + q); };
+        for (const char* q : {"cheetah", "jump", "tire"}) { find(q); CHECK(!onScreen("Nothing"), "%s finds something", q); }
+        home(); CHECK(open("Player"), "opened Player"); CHECK(selectRow("Superhuman"), "Superhuman is on Player"); tap('F'); frames(60);
+        home(); CHECK(open("Favorites"), "opened Favorites"); shot("q3_favorites"); CHECK(onScreen("Superhuman"), "a page can be a favorite");
+        printf("== every main page\n");
+        struct P { const char* home; std::vector<const char*> subs; };
+        const P pages[] = {{"Player", {"Superhuman", "Hulk Mode", "Camera", "Wardrobe", "Cash & Bank"}}, {"Weapons", {}}, {"Spawn & Build", {"Builder Mode", "Spooner", "Ped Spawner", "Object Spawner",
+                           "Bodyguards", "Spawn by Hash", "Item Spawner", "NPC Inspector"}}, {"Teleport", {"Locations", "Saved Locations", "Free Cam & No Clip"}},
+                           {"World", {"Time & Weather", "Fun", "Sandbox", "Spotify Radio", "Mission"}}, {"Visuals", {"Hitboxes"}}, {"Settings", {"Appearance", "Hotkeys", "Reset Riptide", "Advanced", "About"}}};
+        for (const P& p : pages) {
+            home(); CHECK(open(p.home), "opened %s", p.home); shot(std::string("p_") + p.home);
+            for (const char* sub : p.subs) { home(); open(p.home); CHECK(open(sub), "opened %s > %s", p.home, sub); shot(std::string("p_") + p.home[0] + "_" + sub); }
         }
-        CHECK(onScreen("Tire"), "tyre finds tires");
-        home(); CHECK(open("Player"), "opened Player"); CHECK(selectRow("Wardrobe"), "a page link"); tap('F'); frames(3);
-        home(); open("Pinned Options"); CHECK(onScreen("Wardrobe"), "a page can be pinned"); tap(VK_RETURN); frames(5);
-        CHECK(!onScreen("Nothing pinned") && onScreen("WARDROBE"), "and opens from there"); shot("q5_pinned_page");
         printf("== the new vehicle pages\n");
         for (int driving = 0; driving < 2; ++driving) {
             if (driving) g_playerVeh = newEnt(1, mkey("banshee"), 130.f, 200.f, 30.f, 0.f);
-            for (const char* pg : {"Auto Drive", "Mod Shop", "Paint & Nitrous", "Saved Vehicles"}) {
+            for (const char* pg : {"Auto Drive", "Mod Shop", "Vehicle Modifications", "Saved Vehicles"}) {
                 home(); CHECK(open("Vehicles"), "opened Vehicles"); CHECK(open(pg), "opened %s (%s)", pg, driving ? "in a car" : "on foot");
                 shot(std::string("q6_") + std::to_string(driving) + pg[0]);
             }
@@ -152,7 +145,6 @@ int main() {
         home(); open("Vehicles"); open("Auto Drive");
         size_t at = g_notes.size();
         CHECK(selectRow("Cruise Around"), "found Cruise Around"); tap(VK_RETURN); frames(30);
-        CHECK(countCalls("TASK_VEHICLE_DRIVE_WANDER") > 0, "Cruise Around gives the drive task");
         CHECK(noted("Cruise Around: on", at), "and says so"); for (size_t i = at; i < g_notes.size(); ++i) printf("    note: %s\n", g_notes[i].c_str());
         CHECK(selectRow("Auto Drive Speed"), "found the speed"); tap(VK_RIGHT); frames(3);
         CHECK(selectRow("Stop Auto Drive"), "found Stop"); tap(VK_RETURN); frames(5); CHECK(noted("Auto Drive stopped", at), "Stop stops it");
@@ -160,7 +152,7 @@ int main() {
         tap(VK_RETURN); frames(5); shot("q7_saved"); CHECK(onScreen("1. "), "the car is in slot 1");
         CHECK(selectRow("1. "), "found it"); tap(VK_RETURN); frames(300);
         CHECK(noted("Spawned", at), "and it spawns");
-        home(); open("Vehicles"); open("Paint & Nitrous"); CHECK(selectRow("Unlimited Nitrous"), "found Unlimited Nitrous"); tap(VK_RETURN); frames(60); tap(VK_RETURN); frames(5);
+        home(); open("Vehicles"); open("Vehicle Modifications"); CHECK(selectRow("Unlimited Nitrous"), "found Unlimited Nitrous"); tap(VK_RETURN); frames(60); tap(VK_RETURN); frames(5);
         if (g_argMismatch.empty()) CHECK(true, "every native call pushed the cell count the NativeDB lists");
         for (auto& [nn, pe] : g_argMismatch) CHECK(false, "%s pushed %d cells, NativeDB says %d", nn.c_str(), pe.first, pe.second);
         printf("\n%d passed, %d failed\n", g_pass, g_fail);

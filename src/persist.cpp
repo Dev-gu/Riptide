@@ -41,6 +41,13 @@ std::string snapshot() {
     return s;
 }
 
+std::vector<std::string> g_last;  // each option's value as last read or written
+void mark() {
+    g_saved = snapshot();
+    g_last.clear();
+    for (const Item& it : g_items) g_last.push_back(value(it));
+}
+
 void read(const Item& it, const std::string& v) {
     const std::string t = util::lower(util::trim(v));
     switch (it.kind) {
@@ -73,10 +80,14 @@ void add(const char* key, Kind k, void* p, float mn, float mx) {
 void save() {
     util::Ini ini;
     ini.load(path());  // keeps anything else written there
-    for (const Item& it : g_items) ini.set(it.key, value(it));
+    const std::string none = "\x01";
+    for (size_t i = 0; i < g_items.size(); ++i) {  // what changed since the last save, and what's kept already
+        const std::string v = value(g_items[i]);
+        if ((i < g_last.size() && g_last[i] != v) || ini.get(g_items[i].key, none) != none) ini.set(g_items[i].key, v);
+    }
     if (ini.save(path(), "# Riptide options: saved by the menu as you change them and loaded when the game starts.\n"
                          "# Safe to edit while the game is closed. 1 = on, 0 = off; lists are the row's position from 0.\n"))
-        g_saved = snapshot();
+        mark();
     else
         util::log("options: couldn't write options.ini");
 }
@@ -92,9 +103,11 @@ void load() {
     if (g_loaded) return;
     g_loaded = true;
     for (auto& r : regs()) r();
-    util::Ini ini;
+    util::Ini ini, menu;
     int n = 0;
-    if (ini.load(path())) {
+    menu.load(util::dataDir() + L"settings.ini");
+    const bool wanted = menu.geti("remember_options", 1) != 0;  // Settings > Remember Options covers these too
+    if (wanted && ini.load(path())) {
         const std::string none = "\x01";
         for (const Item& it : g_items) {
             const std::string v = ini.get(it.key, none);
@@ -103,14 +116,23 @@ void load() {
             ++n;
         }
     }
-    g_saved = snapshot();
+    mark();
     util::log("options: %d of %zu loaded from options.ini", n, g_items.size());
 }
 
 void tick(double now) {
-    if (!g_loaded || g_held || now < g_next) return;
+    if (!g_loaded || g_held || now < g_next || !remember::enabled()) return;
     g_next = now + 0.5;
     if (snapshot() != g_saved) save();
+}
+
+void forget() {  // Forget Remembered Options: what's on stays on until the game closes, only later changes are kept
+    util::Ini ini, keep;
+    ini.load(path());
+    for (const auto& kv : ini.kv)
+        if (std::none_of(g_items.begin(), g_items.end(), [&](const Item& it) { return it.key == kv.first; })) keep.set(kv.first, kv.second);
+    keep.save(path(), "# Riptide options: saved by the menu as you change them and loaded when the game starts.\n");
+    mark();
 }
 
 void hold() { g_held = true; }

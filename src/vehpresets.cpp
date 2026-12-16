@@ -1,4 +1,4 @@
-// Kerosene - vehicle presets: police, taxi and news versions, and the factory presets (0.9.2).
+// Riptide - vehicle presets: police, taxi and news versions, and the factory presets (0.9.2).
 //
 // In GTA VI a police Lowline isn't a model of its own: it's model `lowline` on its police mod kit (0x5542604E, the
 // plain one is 0xA547B790), with a lightbar, sirens, push bar, police rims and livery. The game builds it from a
@@ -21,7 +21,6 @@
 // has D4F4F125 9ECDD611 D055CA61 240DEA09, after 0x526BC3A0 9ECDD611 D055CA61 240DEA09 A47C7007). applyKeepingBody puts
 // the parts it took off back on with the game's own add routine (vmods::addPart). The tracker-free fallback never
 // picks one of these for a plain car (trackers.cpp).
-// Ported to Riptide 1.9.0 from Kerosene 0.12 (MIT, ACDevkit); the credits above are its own.
 #include "kerosene.h"
 
 #include <algorithm>
@@ -150,4 +149,56 @@ bool applyKeepingBody(const Vehicle& v, uint32_t preset) {
     return true;
 }
 
+uint32_t kitOf(const Vehicle& v) {
+    vmods::Info info;
+    return vmods::inspect(v, &info) ? vmods::kit(info) : 0;
+}
+
+uint32_t matchParts(const Vehicle& v, const std::vector<uint32_t>& candidates, const std::vector<uint32_t>& parts) {
+    for (uint32_t p : candidates) {
+        if (!apply(v, p)) continue;
+        if (sameSet(items(v), parts)) return p;
+    }
+    return 0;
+}
+
+// "name=Police Lowline;preset=0x..;presets=0x..,0x..;items=0x..,0x.." (vehicles.txt's 4th column) and back.
+std::string encode(const Setup& s) {
+    std::string out;
+    auto sep = [&] { if (!out.empty()) out += ";"; };
+    auto list = [&](const char* key, const std::vector<uint32_t>& v) {
+        if (v.empty()) return;
+        sep();
+        out += key;
+        for (size_t i = 0; i < v.size(); ++i) out += util::fmt(i ? ",0x%08X" : "0x%08X", v[i]);
+    };
+    if (!s.name.empty()) {
+        std::string n = s.name;
+        for (char& c : n) if (c == ';' || c == '|' || c == '=') c = ' ';
+        out += "name=" + util::trim(n);
+    }
+    if (s.preset) { sep(); out += util::fmt("preset=0x%08X", s.preset); }
+    list("presets=", s.presets);
+    list("items=", s.items);
+    return out;
+}
+
+Setup decode(const std::string& text) {
+    Setup s;
+    auto list = [](const std::string& val, std::vector<uint32_t>* v) {
+        for (const std::string& it : util::split(val, ','))
+            if (uint32_t h = uint32_t(strtoull(util::trim(it).c_str(), nullptr, 0))) v->push_back(h);
+    };
+    for (const std::string& part : util::split(text, ';')) {
+        const std::string p = util::trim(part);
+        const size_t eq = p.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = util::lower(util::trim(p.substr(0, eq))), val = util::trim(p.substr(eq + 1));
+        if (k == "preset") s.preset = uint32_t(strtoull(val.c_str(), nullptr, 0));
+        else if (k == "name") s.name = val;
+        else if (k == "presets") list(val, &s.presets);
+        else if (k == "items") list(val, &s.items);
+    }
+    return s;
+}
 }  // namespace vpresets

@@ -29,29 +29,15 @@ std::string clean(std::string s) {
     return s.empty() ? util::fmt("Spot %zu", g_marks.size() + 1) : s;
 }
 
-// Exactly to p (typed coordinates, a bookmark): held there, frozen, while the collision around it streams in, so you
-// stay on the floor you asked for instead of dropping through or being pushed up onto the roof.
-void teleportTo(Vector3 p, float heading, bool haveHeading) {
-    Vector3 cam;
-    if (freecam::position(&cam) && freecam::active()) {
-        util::notify("Freecam is on: use Move Player to Camera, or turn it off first");
-        return;
-    }
-    rememberSpot();
-    jobs::post("Teleporting", [p, heading, haveHeading] {
-        Entity e = game::mover();
-        ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
-        STREAMING::SET_FOCUS_POS_AND_VEL(p, game::vec(0, 0, 0));
-        for (int t = 0; t < 6000; t += 50) {
-            STREAMING::REQUEST_COLLISION_AT_COORD(p);
-            game::teleport(e, p);
-            if (haveHeading) ENTITY::SET_ENTITY_HEADING(e, heading);
-            if (t >= 200 && ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(e)) break;
-            WAIT(50);
-        }
-        STREAMING::CLEAR_FOCUS();
-        ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
-    });
+// A bookmark or typed coordinates with a height: that exact spot, held until its collision has loaded.
+void teleportTo(Vector3 p, float heading, bool haveHeading, const std::string& label) {
+    teleport::Request r;
+    r.to = p;
+    r.mode = teleport::Mode::Exact;
+    r.label = label;
+    r.heading = haveHeading;
+    r.headingRad = heading;
+    teleport::go(r);
 }
 
 void teleportToLookImpl();
@@ -88,42 +74,39 @@ bool lookSpot(Vector3* out) {
 // held there until the ground around it has streamed in (no fall through unloaded collision).
 void undoTeleport() {
     if (g_undo.empty()) return util::notify("No teleport to undo");
-    if (freecam::active()) return util::notify("Turn the freecam off first");
+    if (teleport::busy()) return util::notify("Still teleporting");
     const Spot s = g_undo.back();
+    teleport::Request r;
+    r.to = s.pos;
+    r.mode = teleport::Mode::Exact;
+    r.heading = true;
+    r.headingRad = s.heading;
+    r.remember = false;
+    r.quiet = true;
     g_undo.pop_back();
-    jobs::post("Going back", [s] {
-        Entity e = game::mover();
-        for (int t = 0; t < 3000; t += 50) {
-            STREAMING::REQUEST_COLLISION_AT_COORD(s.pos);
-            game::teleport(e, s.pos);
-            ENTITY::SET_ENTITY_HEADING(e, s.heading);
-            if (t >= 200 && ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(e)) break;
-            WAIT(50);
-        }
-        util::notify(g_undo.empty() ? "Back where you were" : "Back where you were (%zu more to undo)", g_undo.size());
-    });
+    if (!teleport::go(r)) { g_undo.push_back(s); return; }
+    util::notify(g_undo.empty() ? "Back where you were" : "Back where you were (%zu more to undo)", g_undo.size());
 }
 
-// Waypoint: go high, wait for the ground to stream in, then drop onto it (ViceMenu's tested approach).
+// Waypoint: the ground under it (teleport.cpp). The waypoint's own height, when it has one, is tried first.
 void waypoint() {
     if (!HUD::IS_WAYPOINT_ACTIVE()) return util::notify("No waypoint set");
-    if (freecam::active()) return util::notify("Turn the freecam off first");
-    rememberSpot();
-    jobs::post("Teleporting to waypoint", [] {
-        Vector3 d = MAP::_GET_WAYPOINT_COORDS();
-        Entity e = game::mover();
-        game::teleportToGround(e, d.x, d.y, d.z);  // waits for the ground; falls back to the map's height there
-        util::notify("Teleported to the waypoint");
-    });
+    teleport::Request r;
+    r.to = MAP::_GET_WAYPOINT_COORDS();
+    r.mode = teleport::Mode::Ground;
+    r.label = i18n::tr("the waypoint");
+    teleport::go(r);
 }
 
-bool parseXYZ(const std::string& s, Vector3* out) {
+// "X Y Z" (or "X Y": find the ground). Returns 3 or 2 numbers read, 0 if neither.
+int parseXYZ(const std::string& s, Vector3* out) {
     std::string t = s;
     for (char& c : t) if (c == ',' || c == ';') c = ' ';
-    float x, y, z;
-    if (sscanf(t.c_str(), "%f %f %f", &x, &y, &z) != 3) return false;
-    *out = game::vec(x, y, z);
-    return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
+    float x, y, z = 0.f;
+    const int n = sscanf(t.c_str(), "%f %f %f", &x, &y, &z);
+    if (n < 2 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
+    *out = game::vec(x, y, n == 3 ? z : 0.f);
+    return n;
 }
 }  // namespace
 
@@ -136,10 +119,21 @@ void rememberSpot() {
 
 void undo() { undoTeleport(); }
 
+// Teleport to Waypoint and Undo Last Teleport on their hotkeys (0.11.0, akarakalp's #92; no key until you pick one).
+void tickHotkeys() {
+    if (ui::textInputActive() || ui::capturingKey()) return;
+    if (ui::hotkeyPressed(ui::Hotkey::Waypoint)) waypoint();
+    else if (ui::hotkeyPressed(ui::Hotkey::UndoTeleport)) undo();
+}
+
 std::vector<locations::Place> list() {
     std::vector<locations::Place> out;
-    for (const Mark& m : g_marks) out.push_back({m.name, m.pos, -1});
+    for (const Mark& m : g_marks) out.push_back({m.name, m.pos});
     return out;
+}
+
+void forgetLastSpot() {
+    if (!g_undo.empty()) g_undo.pop_back();
 }
 
 void load() {
@@ -158,10 +152,57 @@ void load() {
     util::log("bookmarks: %zu loaded", g_marks.size());
 }
 
+// 0.11.0: Teleport, one page for every way to move yourself (was Teleport & Bookmarks plus Locations on the main menu):
+// the waypoint and Undo first, the named places, your saved spots on a page of their own, coordinates.
 int buildMenu() {
+    const int teleportM = ui::create("Teleport", "teleport");
     g_listMenu = ui::create("Saved Locations", "saved_locations");
     g_markMenu = ui::create("Bookmark", "bookmark");
 
+    ui::get(teleportM)
+        .action("Teleport to Waypoint", "Puts you on the ground at the waypoint (or on the water) once it has loaded.", [] { waypoint(); })
+        .action("Undo Last Teleport", "Go back to where you were before your last teleport. Press again to keep "
+                "going back, up to 10 jumps.",
+                [] { undoTeleport(); })
+        .val([] {
+            if (g_undo.empty()) return i18n::tr("none");
+            const float d = game::dist(game::coords(game::mover()), g_undo.back().pos);
+            return d < 1000.f ? util::fmt("%.0f m back", d) : util::fmt("%.1f km back", d / 1000.f);
+        })
+        .link("Locations", locations::menuId(), "1,400+ named places in Leonida: search, nearest, by region or category, interiors.")
+        .link("Saved Locations", g_listMenu, "Your own saved spots, by name: save where you stand or where the "
+              "freecam is, then go back to them.")
+        .val([] { return g_marks.empty() ? std::string() : util::fmt("%zu", g_marks.size()); })
+        .action("Go to Coordinates...", "Type X Y Z for an exact spot, or X Y to land on the ground there.", [] {
+            ui::textInput("Coordinates X Y Z (or X Y):", "", [](const std::string& s) {
+                Vector3 p;
+                const int n = parseXYZ(s, &p);
+                if (!n) return util::notify("Type two or three numbers, e.g. 120.5 -340 21");
+                const std::string label = n == 3 ? util::fmt("%.0f, %.0f, %.0f", p.x, p.y, p.z) : util::fmt("%.0f, %.0f", p.x, p.y);
+                if (n == 3) return teleportTo(p, 0.f, false, label);
+                teleport::Request r;
+                r.to = p;
+                r.mode = teleport::Mode::Ground;
+                r.label = label;
+                teleport::go(r);
+            });
+        })
+        .info("Current Position", "Where you are now.", [] {
+            Vector3 p = game::coords(game::mover());
+            return util::fmt("%.1f  %.1f  %.1f", p.x, p.y, p.z);
+        });
+    settingsm::hotkeyRow(ui::get(teleportM), ui::Hotkey::Waypoint, "Waypoint Hotkey");
+    settingsm::hotkeyRow(ui::get(teleportM), ui::Hotkey::UndoTeleport, "Undo Teleport Hotkey");
+    ui::get(teleportM)
+        .toggle("Teleport to Where You Look", &g_lookOn, "Its hotkey takes you to whatever the middle of the screen points at: a "
+                "floor or roof, the foot of a wall on your side, a car's roof.")
+        .action("Teleport to Where You Look Now", "The same as its hotkey.", [] {
+            const bool was = g_lookOn;
+            g_lookOn = true;
+            teleportToLook();
+            g_lookOn = was;
+        });
+    settingsm::hotkeyRow(ui::get(teleportM), ui::Hotkey::TeleportLook, "Teleport to Look Hotkey");
     ui::get(g_listMenu).rebuild = [](ui::Menu& m) {
         m.action("Save Current Location...", "Name it, and it's saved to bookmarks.txt (vehicle position when driving).", [] {
              ui::textInput("Name this location:", util::fmt("Spot %zu", g_marks.size() + 1), [](const std::string& s) {
@@ -181,37 +222,10 @@ int buildMenu() {
                     util::notify("Saved \"%s\"", g_marks.back().name.c_str());
                     ui::refresh();
                 });
-            })
-            .action("Teleport to Waypoint", "Waits for the ground to load before dropping you (on the floor nearest the "
-                    "waypoint's height when the map gives one). Hotkey: End unless changed (Menu Settings > Hotkeys).", [] { waypoint(); })
-            .toggle("Teleport to Where You Look", &g_lookOn, "Its hotkey (Home unless changed, Menu Settings > Hotkeys) takes you "
-                    "to whatever the middle of the screen points at: a floor or roof, the foot of a wall on your side, a car's roof.")
-            .action("Teleport to Where You Look Now", "The same as its hotkey.", [] {
-                const bool was = g_lookOn;
-                g_lookOn = true;
-                teleportToLook();
-                g_lookOn = was;
-            })
-            .action("Undo Last Teleport", "Go back to where you were before your last teleport (waypoint, bookmark, coordinates, "
-                    "Go to Ped, Move Player to Camera, teleport gun). Press again to keep going back, up to 10 jumps.",
-                    [] { undoTeleport(); })
-            .val([] {
-                if (g_undo.empty()) return std::string("none");
-                const float d = game::dist(game::coords(game::mover()), g_undo.back().pos);
-                return d < 1000.f ? util::fmt("%.0f m back", d) : util::fmt("%.1f km back", d / 1000.f);
-            })
-            .action("Go to Coordinates...", "Type X Y Z (spaces or commas). You land exactly there, held until the floor has loaded: "
-                    "an upper floor inside a building stays an upper floor.", [] {
-                ui::textInput("Coordinates X Y Z:", "", [](const std::string& s) {
-                    Vector3 p;
-                    if (!parseXYZ(s, &p)) return util::notify("Type three numbers, e.g. 120.5 -340 21");
-                    teleportTo(p, 0.f, false);
-                });
-            })
-            .info("Current Position", "Where you are now.", [] {
-                Vector3 p = game::coords(game::mover());
-                return util::fmt("%.1f  %.1f  %.1f", p.x, p.y, p.z);
             });
+        if (g_marks.empty())
+            m.info("No saved locations yet", "Save Current Location above keeps where you stand; Save Camera Location where the "
+                   "freecam is.");
         Vector3 here = game::coords(game::mover());
         for (size_t i = 0; i < g_marks.size(); ++i) {
             int idx = int(i);
@@ -227,7 +241,7 @@ int buildMenu() {
         m.title = g_marks[size_t(g_sel)].name;
         m.action("Teleport Here", "Go to this bookmark (your vehicle comes with you).", [] {
              const Mark& mk = g_marks[size_t(g_sel)];
-             teleportTo(mk.pos, mk.heading, true);
+             teleportTo(mk.pos, mk.heading, true, mk.name);
          })
             .action("Rename...", "Give it a new name.", [] {
                 ui::textInput("New name:", g_marks[size_t(g_sel)].name, [](const std::string& s) {
@@ -260,7 +274,7 @@ int buildMenu() {
                 return util::fmt("%.2f  %.2f  %.2f", mk.pos.x, mk.pos.y, mk.pos.z);
             });
     };
-    return g_listMenu;
+    return teleportM;
 }
 
 void toWaypoint() { waypoint(); }
@@ -272,7 +286,7 @@ void teleportToLook() {
     Vector3 to;
     if (!lookSpot(&to)) return util::notify("Nothing to teleport to there (too far, or only sky)");
     const Vector3 from = game::coords(game::mover());
-    teleportTo(to, game::heading(game::mover()), true);
+    teleportTo(to, game::heading(game::mover()), true, "");
     util::notify("Teleported %.0f m to where you looked", game::dist(from, to));
 }
 

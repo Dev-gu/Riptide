@@ -150,6 +150,7 @@ void save() {
 
 void guardFor(double secs) { features::guardFor(uint64_t(secs * 1000.0)); }
 
+bool jumpOn() { return g_s.on[mods::kJump]; }
 bool fastRunOn() { return g_s.on[mods::kFastRun]; }
 
 void tick(double) {
