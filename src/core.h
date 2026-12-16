@@ -95,6 +95,11 @@ struct Ini {
 // ============================================================================================
 //  jobs: slow work runs on a second script fiber, so the menu keeps drawing while a spawn waits
 // ============================================================================================
+// Kerosene's later files carry translation calls; Riptide shows the English text as it is.
+namespace i18n {
+inline std::string tr(const std::string& text) { return text; }
+}  // namespace i18n
+
 namespace jobs {
 bool post(const char* label, std::function<void()> fn);  // false: the queue is full (the user was told)
 bool busy();
@@ -156,6 +161,8 @@ struct Item {
     std::function<std::string()> value;  // optional right-hand text (Action/Info/Link)
     std::function<bool()> starred;       // optional: this row can be a favorite, and whether it is one
     std::function<void()> flipStar;      // F / holding A on it
+    std::function<void()> onRight;       // optional: Right on an Action row
+    std::string rightHint;               // and what it does, for the footer
     uint64_t tag = 0;                    // what the row stands for, for features that follow the highlight (a model key)
     bool adjustable() const { return type == Type::Toggle || type == Type::Int || type == Type::Float || type == Type::List; }
 };
@@ -167,6 +174,7 @@ struct Menu {
     std::vector<Item> items;
     std::function<void(Menu&)> rebuild;  // dynamic menus: run on enter and on ui::refresh()
     std::string filter;                  // search text for long lists
+    bool noSearch = false;               // Search and Pinned Options leave its rows out (they only make sense there)
 
     Menu& action(std::string label, std::string desc, std::function<void()> fn);
     Menu& toggle(std::string label, bool* v, std::string desc, std::function<void()> onChange = {});
@@ -182,6 +190,7 @@ struct Menu {
     Menu& na();                        // marks the last item unavailable (N/A badge, does nothing)
     Menu& val(std::function<std::string()> v);  // right-hand text for the last item
     Menu& tag(uint64_t t);                      // ui::Item::tag of the last item
+    Menu& right(std::function<void()> fn, std::string hint);  // Right on the last item (an Action)
     Menu& star(std::function<bool()> is, std::function<void()> flip);  // the last item can be a favorite (favs::star)
 };
 
@@ -195,6 +204,7 @@ void openAt(const std::vector<int>& path);  // open on that page, with the pages
 bool inPath(int id);                        // that page is open or behind the open one
 bool isOpen();
 void refresh();  // re-run the current menu's rebuild()
+void rebuildClosed(int id);  // fills a page in as entering it would, unless it's open (or behind the open one)
 int currentMenu();
 const Item* currentItem();
 // Lab (play-testing) only: open the menu at a path of row labels (the last one highlighted), press / adjust the
@@ -270,7 +280,7 @@ extern Settings settings;
 // Hotkeys, set in Menu Settings > Hotkeys or settings.ini (menu_key, clean_key, ghost_key, noclip_key, first_person_key: a key
 // name such as F6, or auto). Automatic: F7 / F8 / F9 / F11 / F5, but F4 / F12 / F6 / F11 / F5 / F10 under darner, which uses F1-F3,
 // F7, F8 and F9 itself, and F7 / F8 / F6 / F11 / F5 under larp, which uses F9 and F10.
-enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Telekinesis, Count };
+enum class Hotkey : uint8_t { Menu, CleanMode, Ghost, Noclip, FirstPerson, Freecam, Waypoint, TeleportLook, Builder, Telekinesis, AutoDrive, Count };
 int hotkey(Hotkey h);                       // the key in effect
 int autoHotkey(Hotkey h);                   // the automatic key on this emulator
 const char* hotkeyLabel(Hotkey h);          // "Open / Close Menu"
@@ -312,6 +322,17 @@ void toggle(int kind, uint64_t key, const std::string& name);  // and says so
 int rev();  // goes up with every change
 void star(ui::Menu& m, int kind, uint64_t key, const std::string& name);  // the last row added can be a favorite
 }  // namespace favs
+
+// Search and Pinned Options (quick.cpp): the top of the main menu.
+namespace quick {
+void rows(ui::Menu& home);
+void tick();                                  // UI fiber, every frame: walks the menu, a page at a time
+bool canPin(int menu, const ui::Item& it);
+bool pinned(int menu, const ui::Item& it);
+void flipPin(int menu, const ui::Item& it);
+bool owns(int menu);                          // the results or the pins page
+void labSearch(const std::string& text);      // lab: the results page for that text
+}  // namespace quick
 
 // ============================================================================================
 //  features on the engine (no hook types in their API)

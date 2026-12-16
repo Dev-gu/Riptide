@@ -427,12 +427,40 @@ void run(const std::vector<std::string>& lines) {
             labCamLook(eye, at, arg(4).empty() ? 55.f : float(atof(arg(4).c_str())));
             continue;
         }
+        if (cmd == "vparts") {  // vparts [fit SLOTNAME N]: your car's parts, what changed since the last look
+            vshop::labParts(arg(1), arg(2), arg(3));
+            continue;
+        }
+        if (cmd == "search") {  // search TEXT: the Search page with the results for that text
+
+            quick::labSearch(line.size() > 7 ? line.substr(7) : std::string());
+            util::log("lab: %s", ui::labRows().c_str());
+            continue;
+        }
+        if (cmd == "drive") {  // drive [go|stop]: Auto Drive's state, or start to the waypoint / stop
+            if (arg(1) == "go") vautodrive::start();
+            else if (arg(1) == "stop") vautodrive::stop();
+            else if (arg(1) == "to" || arg(1) == "road") vautodrive::labGo(float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), arg(1) == "road");
+            util::log("lab: autodrive: %s", vautodrive::labState().c_str());
+            continue;
+        }
         if (cmd == "camfov") {  // camfov: the Camera page's state
             camfov::labState();
             continue;
         }
         if (cmd == "qland") {  // qland MODE [HEIGHT]: how a super jump's landing is kept standing (sh_powers.h)
             features::labQuickLand(atoi(arg(1).c_str()), arg(2).empty() ? 4.f : float(atof(arg(2).c_str())));
+            continue;
+        }
+        if (cmd == "bikecrash") {  // bikecrash N SPEED: your bike from 18 m back straight ahead at SPEED m/s (put something there), and whether you're still on it
+            const Vehicle v = game::vehicle();
+            if (!game::exists(v)) { util::log("lab: bikecrash: not on a vehicle"); continue; }
+            const Vector3 back = game::offset(v, 0, -18.f, 0.1f), f = game::offset(v, 0, 1.f, 0), at = game::coords(v);
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v, back, FALSE, FALSE, FALSE, 0.f);
+            const float speed = float(atof(arg(2).c_str()));
+            ENTITY::SET_ENTITY_VELOCITY(v, game::vec((f.x - at.x) * speed, (f.y - at.y) * speed, 0));
+            WAIT(3000);
+            util::log("lab: bikecrash: on a bike %d", game::vehicle() == v ? 1 : 0);
             continue;
         }
         if (cmd == "sit") {  // sit TARGET: into its driver's seat at once

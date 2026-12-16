@@ -148,6 +148,8 @@ int buildMenu() {
             builder::reset();
             fun::reset();
             sandbox::reset();
+            vautodrive::reset();
+            vcustom::reset();
             hulk::reset();
             objects::reset();
             npc::reset();
@@ -175,6 +177,8 @@ int buildMenu() {
             builder::reset();
             fun::reset();
             sandbox::reset();
+            vautodrive::reset();
+            vcustom::reset();
             hulk::reset();
             objects::reset();
             npc::reset();

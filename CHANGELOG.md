@@ -1,5 +1,32 @@
 # Riptide changelog
 
+## 1.9.0 (2026-12-16)
+
+**Search and Pinned Options**
+
+- **Search** is the first row of the main menu. Type what you want and the results are the options themselves: switch them,
+  slide them or open them right there. It finds vehicles to spawn and places to go to as well.
+- **Pinned Options**: F on any option (hold A on a controller) pins it to its own page at the top of the main menu.
+
+**Vehicles**
+
+- **Auto Drive.** Your car drives itself to the destination on your map, to a saved location or to any named place, or just
+  cruises around. Four styles, from Calm (stops for traffic and signs) to Off-Road. Any driving key, or Delete, gives you the
+  wheel back.
+- **Mod Shop.** Every part the game lists for the vehicle you're in: performance, body, rims, tires, stance, wraps, lights,
+  interior, plates. Full Upgrade, Random Look, and Back to Stock, which puts every original part back.
+- **Paint & Nitrous.** Any color, matched to the game's own paints and shown as you change it. Nitrous for any car (N on a
+  keyboard, L3 on a controller while you accelerate), with Unlimited and Refill.
+- **Saved Vehicles.** Save the car you're in under a name and spawn it again with the same paint, wheels and parts. 10 slots,
+  and you can add more.
+- Bulletproof Tires.
+
+**Good to know**
+
+- Auto Drive needs a destination: on the map choose Set Destination. A marker alone isn't one.
+- Auto Drive was tested in cars. Boats, helicopters and planes are in, but not tested yet.
+- Some parts don't fit some cars. Riptide says how many went on.
+
 ## 1.8.0 (2026-12-15)
 
 **Builder Mode**

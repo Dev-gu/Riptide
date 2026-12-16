@@ -366,12 +366,20 @@ Menu& Menu::star(std::function<bool()> is, std::function<void()> flip) {
 }
 Menu& Menu::tag(uint64_t t) { if (!items.empty()) items.back().tag = t; return *this; }
 
+Menu& Menu::right(std::function<void()> fn, std::string hint) {
+    if (!items.empty()) items.back().onRight = std::move(fn), items.back().rightHint = std::move(hint);
+    return *this;
+}
+
 static void runRebuild(int id) {
     Menu& m = get(id);
     if (m.rebuild) {
         m.items.clear();
         m.rebuild(m);
     }
+}
+void rebuildClosed(int id) {
+    if (id >= 0 && id < int(g_menus.size()) && !inPath(id)) runRebuild(id);
 }
 
 void push(int id) {
@@ -443,21 +451,21 @@ const KeyName kKeyNames[] = {
     {VK_END, "End"}, {VK_PRIOR, "Page Up"}, {VK_NEXT, "Page Down"}, {VK_DELETE, "Delete"}, {VK_MULTIPLY, "Num *"},
     {VK_DIVIDE, "Num /"}, {VK_SUBTRACT, "Num -"}, {VK_ADD, "Num +"}, {VK_SCROLL, "Scroll Lock"}, {VK_PAUSE, "Pause"},
 };
-const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "No Clip", "First Person", "Free Cam", "Teleport to Waypoint", "Teleport to Where You Look", "Builder Mode", "Telekinesis: Grab / Throw"};
-const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "freecam_key", "waypoint_key", "look_teleport_key", "builder_key", "telekinesis_key"};
+const char* const kHotkeyLabels[] = {"Open / Close Menu", "Clean Recording Mode", "Ghost Observer", "No Clip", "First Person", "Free Cam", "Teleport to Waypoint", "Teleport to Where You Look", "Builder Mode", "Telekinesis: Grab / Throw", "Auto Drive"};
+const char* const kHotkeyIni[] = {"menu_key", "clean_key", "ghost_key", "noclip_key", "first_person_key", "freecam_key", "waypoint_key", "look_teleport_key", "builder_key", "telekinesis_key", "auto_drive_key"};
 // Riptide under darner: F4 opens the menu (where ChronoSense / Kerosene had it on the owner's PC) and F10 is the free
 // cam (as the Free Cam mod had it; Shift+F10 no clip, Ctrl+F10 moves you to the camera), so clean recording moves to F12.
-const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};
-const int kAutoDarner[] = {VK_F4, VK_F12, VK_F6, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};  // darner: F1-F3, F7-F9
+const int kAutoVictory[] = {VK_F7, VK_F8, VK_F9, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR, VK_NEXT, VK_DELETE};
+const int kAutoDarner[] = {VK_F4, VK_F12, VK_F6, VK_F11, VK_F5, VK_F10, VK_END, VK_HOME, VK_PRIOR, VK_NEXT, VK_DELETE};  // darner: F1-F3, F7-F9
 static_assert(sizeof(kHotkeyLabels) / sizeof(kHotkeyLabels[0]) == size_t(Hotkey::Count), "a label per hotkey");
 // larp (LarpCity) uses F5 (force on-foot), F6 (mouse), F7 (first person), F8 (car camera auto-center), F9 (performance
 // panel) and F10 (settings), so Riptide stays on F1-F4, F11, F12 and the keys above the arrows there.
-const int kAutoLarp[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12, VK_F1, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};
+const int kAutoLarp[] = {VK_F4, VK_F3, VK_F2, VK_F11, VK_F12, VK_F1, VK_END, VK_HOME, VK_PRIOR, VK_NEXT, VK_DELETE};
 // VODKA (skuza's fork of larp) keeps F5 (force on-foot), F6 (cursor lock), F7 (first person), F8 (car camera
 // auto-center), F9 (performance HUD), F10 (its settings), [ and ] (aim sensitivity) and the letters in its
 // bindings.ini (H headlights, G quick throw, X shoulder, N horn, Q E C V F R Tab, I J K L look). Read in vodka.exe's
 // stock bindings and Kerosene 0.12's notes, 2026-12-14.
-const int kAutoVodka[] = {VK_F4, VK_F1, VK_F2, VK_F11, VK_F12, VK_F3, VK_END, VK_HOME, VK_PRIOR, VK_NEXT};
+const int kAutoVodka[] = {VK_F4, VK_F1, VK_F2, VK_F11, VK_F12, VK_F3, VK_END, VK_HOME, VK_PRIOR, VK_NEXT, VK_DELETE};
 
 std::function<void(int)> g_captureDone;
 bool g_capturing = false;
@@ -1110,7 +1118,10 @@ void adjust(Item& it, int dir) {
     }
     default: break;
     }
-    if (changed && it.fn) it.fn();
+    if (changed && it.fn) {
+        const auto fn = it.fn;  // it may rebuild the page, and this row with it
+        fn();
+    }
 }
 
 void activate(Item& it) {
@@ -1124,8 +1135,12 @@ void activate(Item& it) {
     case Type::Toggle: adjust(it, +1); break;
     case Type::Link:
         if (it.badge == Badge::NA) { gateExperimental(it); break; }
-        if (it.fn) it.fn();
-        push(it.target);
+        {
+            const auto fn = it.fn;
+            const int target = it.target;
+            if (fn) fn();
+            push(target);
+        }
         break;
     case Type::Info:
         if (it.badge == Badge::NA) gateExperimental(it);
@@ -1174,9 +1189,15 @@ bool labPress() {
 }
 bool labStar() {
     const Item* it = currentItem();
-    if (!it || !it->flipStar) return false;
-    const auto flip = it->flipStar;
-    flip();
+    if (!it) return false;
+    if (it->flipStar) {
+        const auto flip = it->flipStar;
+        flip();
+    } else if (quick::canPin(currentMenu(), *it)) {
+        quick::flipPin(currentMenu(), *it);
+    } else {
+        return false;
+    }
     refresh();
     return true;
 }
@@ -1268,6 +1289,10 @@ void navigate() {
         if (it.adjustable()) {
             if (g_btn[B_LEFT].fired) adjust(it, -1);
             if (g_btn[B_RIGHT].fired) adjust(it, +1);
+        } else if (it.onRight && g_btn[B_RIGHT].pressed) {
+            const auto fn = it.onRight;
+            fn();
+            return;
         } else if (n > th::MaxVisible) {
             // Long lists: Left / Right jump a page.
             int page = th::MaxVisible - 1;
@@ -1276,8 +1301,9 @@ void navigate() {
             clampScroll(f, n);
         }
         Item& cur = items[size_t(f.sel)];
-        if (cur.flipStar) {
-            // A row that can be a favorite: F marks it. On a controller A does both: a tap selects (as it's let go),
+        const bool pin = !cur.flipStar && quick::canPin(f.menu, cur);
+        if (cur.flipStar || pin) {
+            // A row that can be a favorite or pinned: F marks it. On a controller A does both: a tap selects (as it's let go),
             // holding it marks. (X and the rest still reach the game while the menu is open; A doesn't.)
             static int heldSel = -1, heldMenu = -1;
             static double heldAt = 0;
@@ -1295,8 +1321,12 @@ void navigate() {
                 heldSel = -1;
             }
             if (flip) {
-                const auto fn = cur.flipStar;
-                fn();
+                if (pin) {
+                    quick::flipPin(f.menu, cur);
+                } else {
+                    const auto fn = cur.flipStar;
+                    fn();
+                }
                 refresh();
                 return;
             }
@@ -1599,7 +1629,7 @@ void drawMenu() {
             if (!sel && (idx & 1) && g_look.stripes && (th::RowStripe & 0xFF)) rect(x, rowY, w, th::RowH, th::RowStripe);
             float lx = x + th::PadX + (sel ? PX(4) : 0.f);
             float end = drawValue(it, right, rowY, cy, sel, lx + estW(it.label, th::TextRow));
-            if (it.starred && it.starred()) {
+            if (it.starred ? it.starred() : quick::pinned(f.menu, it)) {
                 text("\xE2\x98\x85", end, cy, th::TextRow, 0xFFD15CFF, 2);
                 end -= UX(20);
             }
@@ -1657,7 +1687,9 @@ void drawMenu() {
         h.push_back({g_usingPad ? "D-Pad" : "\xE2\x86\x91 \xE2\x86\x93", "Move"});
         if (adj || page) h.push_back({"\xE2\x86\x90 \xE2\x86\x92", page ? "Page" : "Adjust"});
         h.push_back({g_usingPad ? "A" : "Enter", "Select"});
-        if (cur && cur->flipStar) h.push_back({g_usingPad ? "Hold A" : "F", "Favorite"});
+        if (cur && cur->flipStar) h.push_back({g_usingPad ? "Hold A" : "F", !quick::owns(f.menu) ? "Favorite" : cur->starred && cur->starred() ? "Unpin" : "Pin"});
+        else if (cur && quick::canPin(f.menu, *cur)) h.push_back({g_usingPad ? "Hold A" : "F", quick::pinned(f.menu, *cur) ? "Unpin" : "Pin"});
+        if (cur && cur->onRight) h.push_back({"\xE2\x86\x92", cur->rightHint});
         h.push_back({g_usingPad ? "B" : "Bksp", "Back"});
         h.push_back({g_usingPad ? std::string(padMenuName()) : keyName(hotkey(Hotkey::Menu)), "Close"});
         hints(h, x, w, y + fh * 0.5f);

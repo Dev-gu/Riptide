@@ -92,9 +92,9 @@ void promote(const std::string& label) {
 }
 
 // label: what to show (the typed text for typed spawns, the pretty name for list entries).
-void spawn(uint64_t key, const std::string& label) {
-    if (previewFor(key)) return promote(label);
-    jobs::post(("Spawning " + label).c_str(), [key, label] {
+void spawn(uint64_t key, const std::string& label, std::function<void(const Vehicle&)> then = {}) {
+    if (!then && previewFor(key)) return promote(label);
+    jobs::post(("Spawning " + label).c_str(), [key, label, then] {
         Ped p = game::me();
         if (!p.valid()) return;
         const bool isVehicle = game::modelIsVehicle(key), valid = game::modelValid(key);
@@ -135,6 +135,7 @@ void spawn(uint64_t key, const std::string& label) {
         g_last = v;
         g_lastName = label;
         util::notify("Spawned %s", label.c_str());
+        if (then) then(v);
     });
 }
 
@@ -527,6 +528,9 @@ int buildOptions() {
         });
     return id;
 }
+
+void spawnKey(uint64_t key, const std::string& label) { spawn(key, label); }
+void spawnWith(uint64_t key, const std::string& label, std::function<void(const Vehicle&)> then) { spawn(key, label, std::move(then)); }
 
 void tick(double now) {
     tickPreview(now);

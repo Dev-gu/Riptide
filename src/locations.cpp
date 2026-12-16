@@ -92,7 +92,7 @@ void addRecent(int i) {
     if (g_recent.size() > 15) g_recent.resize(15);
 }
 
-void go(int i) {
+void goTo(int i) {
     if (i < 0 || i >= int(g_locs.size())) return;
     if (freecam::active()) return util::notify("Turn the freecam off first");
     const Loc& l = g_locs[size_t(i)];
@@ -139,7 +139,7 @@ std::string describe(const Loc& l) {
 
 void addRow(ui::Menu& m, int i, const std::string& value) {
     const Loc& l = g_locs[size_t(i)];
-    m.action(l.name, describe(l), [i] { go(i); });
+    m.action(l.name, describe(l), [i] { goTo(i); });
     if (!value.empty()) m.val([value] { return value; });
 }
 
@@ -205,6 +205,23 @@ int countIf(const std::function<bool(const Loc&)>& f) {
     return n;
 }
 }  // namespace
+
+void go(int id) { goTo(id); }
+
+std::vector<Place> find(const std::string& query, const Vector3& from, size_t max) {
+    const std::string q = util::lower(util::trim(query));
+    std::vector<std::pair<float, size_t>> hits;
+    for (size_t i = 0; i < g_locs.size(); ++i) {
+        if (!q.empty() && g_locs[i].key.find(q) == std::string::npos) continue;
+        const Vector3 t = target(g_locs[i]);
+        hits.push_back({std::hypot(t.x - from.x, t.y - from.y), i});
+    }
+    const size_t n = std::min(max, hits.size());
+    std::partial_sort(hits.begin(), hits.begin() + long(n), hits.end());
+    std::vector<Place> out;
+    for (size_t k = 0; k < n; ++k) out.push_back({g_locs[hits[k].second].name, target(g_locs[hits[k].second]), int(hits[k].second)});
+    return out;
+}
 
 void load() {
     g_locs.clear(); g_regions.clear(); g_cats.clear(); g_subs.clear();

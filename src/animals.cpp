@@ -25,11 +25,6 @@
 #include <algorithm>
 #include <cmath>
 
-// Kerosene 0.12.0 carries translation wrappers; Riptide currently presents English labels directly.
-namespace i18n {
-inline std::string tr(const char* text) { return text ? std::string(text) : std::string(); }
-}
-
 namespace animals {
 namespace {
 bool g_on = true;            // Animal Controls (settings.ini animal_controls)

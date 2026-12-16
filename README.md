@@ -14,6 +14,14 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
+## What's new in 1.9
+
+- **Search**: type what you want at the top of the menu and use the option right there. It finds cars and places too.
+- **Pinned Options**: press F on any option (hold A on a controller) to keep it at the top of the main menu.
+- **Auto Drive**: your car drives itself through traffic to your map destination, a saved spot or any named place.
+- **Mod Shop**: every part the game has for your car, with Full Upgrade, Random Look and Back to Stock.
+- **Paint & Nitrous**, and **Saved Vehicles** that come back with the same paint, wheels and parts.
+
 ## What's new in 1.8
 
 - **The whole library inside Builder Mode**: press B (L3 on a controller) while you build for every vehicle, ped, animal and
@@ -24,14 +32,6 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 - **Punches with weight**: people tumble depending on where your fist or foot meets them, one swing launches one person, and
   nobody flies unless you really swing.
 
-## What's new in 1.7
-
-- **A new look**: rounded panels, real on/off switches, sliders with a knob, and key hints that match what you're holding
-  (keyboard or controller). Six color themes, plus your own from a small text file.
-- **Super Strength hits land**: some punches and kicks that clearly connected did nothing, because the game recorded no
-  damage for them. Riptide now follows up every swing. Bumping into people or cars still throws nobody.
-- **Right names in the vehicle spawner**: normal cars no longer show up as police or taxi versions.
-
 Everything else is in the [changelog](CHANGELOG.md).
 
 ## Features
@@ -40,6 +40,9 @@ Everything else is in the [changelog](CHANGELOG.md).
 |---|---|
 | **Builder Mode** (Page Up) | Fly a free cam and build with any vehicle, ped, animal or object in the game: a see-through ghost stands where you aim, placed with a click. The Library (B) has it all with search and favorites, and Scenes saves what you built. Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
+| **Search & pins** | One search for every option, vehicle and place, usable straight from the results. Pin what you use most to the main menu. |
+| **Auto Drive** | Drives you to the map destination, a saved location or a named place, or cruises around. Calm, Fast, Aggressive or Off-Road; any driving key takes the wheel back. Tested in cars. |
+| **Mod Shop** | Every part the game lists for your vehicle, paint in any color, nitrous (N, or L3), and saved vehicles that come back as you built them. |
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
 | **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
 | **Camera** | Third person and first person field of view (40-250%), changed separately. |
@@ -56,8 +59,10 @@ Everything else is in the [changelog](CHANGELOG.md).
 
 ## Screenshots
 
-| Orbital strike | Meteor strike |
+| Mod Shop: one Random Look | Auto Drive in city traffic |
 |---|---|
+| ![Mod Shop](docs/screenshots/mod-shop.jpg) | ![Auto Drive](docs/screenshots/auto-drive.jpg) |
+| **Orbital strike** | **Meteor strike** |
 | ![Orbital strike](docs/screenshots/orbital-strike.jpg) | ![Meteor strike](docs/screenshots/meteor-strike.jpg) |
 | **Builder Mode: Move & Edit, pointing at a car** | **Carrying a motorbike to a new spot** |
 | ![Move & Edit hover](docs/screenshots/move-edit-hover.png) | ![Carrying a bike](docs/screenshots/move-edit-carry.png) |
@@ -69,8 +74,8 @@ Everything else is in the [changelog](CHANGELOG.md).
 | ![Four color themes](docs/screenshots/menu-themes.jpg) | ![Vehicle preview](docs/screenshots/vehicle-preview.jpg) |
 | **Object Spawner live preview** | **Fun: meteors, black hole, tornado, orbital strike** |
 | ![Object preview](docs/screenshots/object-preview.jpg) | ![Fun effects](docs/screenshots/fun-effects.png) |
-| **ESP and hitboxes** | |
-| ![ESP and hitboxes](docs/screenshots/menu-esp-hitboxes.jpg) | |
+| **ESP and hitboxes** | **Search** |
+| ![ESP and hitboxes](docs/screenshots/menu-esp-hitboxes.jpg) | ![Search](docs/screenshots/search.jpg) |
 
 ## Install
 
@@ -192,7 +197,8 @@ in [CHANGELOG.md](CHANGELOG.md).
 - **WorldSmith Trainer VI** (GPL-3.0): Keep Professional Profile uses the Criminal Profile natives and level
   numbers it found. No WorldSmith code is included.
 - **Kerosene 0.12** (MIT): the Sandbox by Gamen0ut, the newer ped and vehicle lists, animal controls, live outfits, and
-  Infinite Focus after woxa99 and Gamen0ut.
+  Infinite Focus after woxa99 and Gamen0ut. Also Auto Drive by akarakalp, the Mod Shop and saved vehicles after Gamen0ut,
+  and paint and nitrous by Marek-Codex, with its vehicle part lists.
 - **IMZ Map Editor** (MIT): the prop catalogue.
 - **LARP Spotify Radio** by Alex Guale Munoz and contributors (GPL-3.0): Riptide has switches for it. None of its code is included.
 - **ViceHook** (MIT), the script hook Riptide runs on, and the other projects listed in

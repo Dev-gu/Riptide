@@ -217,12 +217,76 @@ namespace vmods {
 struct Info { uint64_t entity = 0, vehicle = 0; uint32_t ecs = 0; uint64_t comp = 0, compC1E = 0; };
 bool inspect(const Entity& veh, Info* out);                       // false off build 1.0.2.1
 bool slot(const Info& info, uint32_t slotHash, uint32_t* out);    // the item fitted in a slot (0: none); false without a mod component
+uint32_t kit(const Info& info);                                   // its mod kit (fittedModKitHash), 0 if unknown
+struct Part { uint64_t def = 0; uint32_t hash = 0; };             // a fitted item: the game's item def and its hash
+bool parts(const Info& info, std::vector<Part>* out);             // the parts fitted now (false: can't be read)
+bool addPart(const Info& info, uint64_t def);                     // the game's own add, no kit check (1.0.2.1 only)
+bool slotList(const Info& info, std::vector<uint32_t>* out);      // the slots a car has: the game's own list
+bool slotParts(const Info& info, uint32_t slotHash, std::vector<uint32_t>* out);  // and the parts each accepts
+struct CatalogItem { uint32_t hash = 0, slot = 0; uint64_t def = 0; };
+bool catalog(std::vector<CatalogItem>* out);                      // every mod item of the game
+void simReset(bool on, uint32_t kit);                             // the simulator's stand-in for a car's mod component
+void simSlot(uint32_t slot, const std::vector<uint32_t>& parts);
+bool simListed(uint32_t item);
+void simCatalogItem(uint32_t hash, uint32_t slot);
+void simHooks(void (*add)(uint64_t car, uint32_t item), std::vector<uint32_t> (*fitted)(uint64_t car));
+bool findItems(const uint32_t* hashes, int n, uint64_t* out);     // item definitions by hash (0 where none)
+struct PaintItem { uint32_t item = 0, slot = 0; uint8_t r = 0, g = 0, b = 0; };
+const std::vector<PaintItem>& paints();                           // the game's paints, with their colours
+const PaintItem* nearestPaint(uint32_t slotHash, int r, int g, int b);
+bool itemColour(uint32_t item, uint8_t* r, uint8_t* g, uint8_t* b);
 }  // namespace vmods
+// Auto Drive, Paint & Nitrous, Mod Shop, Saved Vehicles and vehicle presets: ported from Kerosene 0.12 (MIT).
+namespace vautodrive {
+int buildMenu();
+void tick(double now);
+void start(); void stop(); void toggle();
+void reset();                 // Turn Everything Off / Unload: quietly
+bool active();
+std::string labState();
+void labGo(float x, float y, bool place);  // lab: drive there, or put the car on the road nearest it
+}  // namespace vautodrive
+namespace vcustom {
+int buildMenu();
+void tick(double now);
+void reset();                 // takes back the nitrous Unlimited Nitrous gave
+}  // namespace vcustom
+namespace vshop {
+int buildMenu();
+int wheelsMenu();
+void tick(double now);
+std::string slotName(uint32_t slot);
+std::string partName(uint32_t item);
+struct Kit { uint32_t kit = 0; std::string name; std::vector<uint32_t> presets; };
+const std::vector<Kit>& kitsOf(const std::string& model);
+std::vector<uint32_t> knownSlots();
+int64_t readSlot(const Vehicle& v, uint32_t slot);         // the item in a slot (0 empty, -1 unknown)
+void fit(const Vehicle& v, uint32_t slot, uint32_t item, bool anyPart);
+void beginBatch(const std::string& what);
+void endBatch();
+void forgetCar();
+int applyParts(const Vehicle& v, const std::vector<uint32_t>& want);  // worker fiber: exactly these parts; how many still differ
+void labParts(const std::string& act, const std::string& a, const std::string& b);
+}  // namespace vshop
+namespace vsaved {
+int buildMenu();
+std::string usedText();       // "3 / 10"
+}  // namespace vsaved
+namespace vpresets {
+bool supported();
+std::vector<uint32_t> possible(const Vehicle& v);
+std::vector<uint32_t> items(const Vehicle& v);
+bool apply(const Vehicle& v, uint32_t preset);
+bool bodyless(uint32_t preset);
+bool applyKeepingBody(const Vehicle& v, uint32_t preset);  // worker fiber (waits a few frames)
+}  // namespace vpresets
 namespace vehicles  {
 int buildSpawner(); int buildOptions(); void tick(double now);
 void draw();   // the spawner's live preview: its box and name
 void reset();  // preview removed (Turn Everything Off, Unload)
 bool isPreview(const Entity& e);
+void spawnKey(uint64_t key, const std::string& label);  // the spawner's way, with its options
+void spawnWith(uint64_t key, const std::string& label, std::function<void(const Vehicle&)> then);  // then: worker fiber
 void claim(const Vehicle& v);  // yours: owned by you, not stolen, unlocked, alarm off (Builder's cars)
 }
 namespace peds {
@@ -339,6 +403,9 @@ namespace locations {
 void load();
 int buildMenu();
 int menuId();
+struct Place { std::string name; Vector3 pos; int id = -1; };
+std::vector<Place> find(const std::string& query, const Vector3& from, size_t max);  // nearest first
+void go(int id);  // teleport there
 }  // namespace locations
 namespace bookmarks {
 int buildMenu();
@@ -348,6 +415,7 @@ void undo();          // Undo Last Teleport
 void toWaypoint();    // Teleport to Waypoint (its hotkey: End unless changed)
 void teleportToLook();  // Teleport to Where You Look (its hotkey, when switched on)
 bool lookTeleportOn();
+std::vector<locations::Place> list();  // your saved spots, in order
 }  // namespace bookmarks
 // Hook-side callers (game.cpp, peds.cpp) pass the hook's entity type.
 namespace bodyguards {

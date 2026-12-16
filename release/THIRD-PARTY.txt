@@ -57,6 +57,10 @@ Criminal Profile natives (GPL-3.0) - WorldSmith/WorldSmithTrainerVI (git.gtahub.
 Kerosene 0.12.0 (MIT) - https://github.com/ACDevkit/Kerosene
   World > Sandbox (src/sandbox.cpp, by Gamen0ut), the ped and vehicle lists, animal controls, live outfits
   (src/metaped.cpp) and the Focus refill (after woxa99 and Gamen0ut), changed for Riptide.
+  Vehicles: Auto Drive (src/autodrive.cpp, from akarakalp's pull request #94), the Mod Shop (src/vehshop.cpp, from
+  Gamen0ut's pull request #133), Paint & Nitrous (src/vehcustom.cpp, from Marek-Codex's pull request #23), saved vehicles
+  and presets (src/vehsaved.cpp, src/vehpresets.cpp), src/vehmods.cpp, and the part lists vehicle_parts.txt and
+  vehicle_model_parts.txt, changed for Riptide. Each file names the projects its research came from.
 
 IMZ Map Editor (MIT)
   Riptide\props.txt is its prop catalogue. Licence: IMZ-LICENSE.txt.

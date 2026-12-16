@@ -136,6 +136,12 @@ void rememberSpot() {
 
 void undo() { undoTeleport(); }
 
+std::vector<locations::Place> list() {
+    std::vector<locations::Place> out;
+    for (const Mark& m : g_marks) out.push_back({m.name, m.pos, -1});
+    return out;
+}
+
 void load() {
     g_marks.clear();
     for (const std::string& raw : util::readLines(path())) {

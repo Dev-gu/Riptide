@@ -6,10 +6,10 @@
 
 #define KEROSENE_NAME           "Riptide"
 #define KEROSENE_VERSION_MAJOR  1
-#define KEROSENE_VERSION_MINOR  8
+#define KEROSENE_VERSION_MINOR  9
 #define KEROSENE_VERSION_PATCH  0
 #define KEROSENE_VERSION_TAG    ""
-#define KEROSENE_VERSION_STRING "1.8.0"
+#define KEROSENE_VERSION_STRING "1.9.0"
 #define RIPTIDE_BASED_ON        "Kerosene 0.9.0-alpha"
 
 // The one game build every address-free native id in this plugin was checked against.

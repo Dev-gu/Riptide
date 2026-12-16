@@ -20,6 +20,10 @@ void buildMenus() {
     const int spawner = vehicles::buildSpawner();
     const int vopts = vehicles::buildOptions();
     const int trackersM = notracker::buildMenu();
+    const int driveM = vautodrive::buildMenu();
+    const int shopM = vshop::buildMenu();
+    const int paintM = vcustom::buildMenu();
+    const int savedM = vsaved::buildMenu();
     const int weaponsM = weapons::buildMenu();
     const int pedM = peds::buildMenu();
     const int wardrobeM = wardrobe::buildMenu();
@@ -61,7 +65,13 @@ void buildMenus() {
 
     ui::get(vehGroup)
         .link("Vehicle Spawner", spawner, "Every vehicle in the game by category, with a live preview you can move, turn and flip.")
-        .link("Vehicle Options", vopts, "Repair, performance, indestructible, paint, car alarms, cars that stay yours, No Trackers.");
+        .link("Vehicle Options", vopts, "Repair, performance, indestructible, staying on your bike, car alarms, cars that stay yours, No Trackers.")
+        .link("Auto Drive", driveM, "Your car drives itself: to the waypoint, a saved spot or any named place, or just cruising around.")
+        .val([] { return std::string(vautodrive::active() ? "Driving" : ""); })
+        .link("Mod Shop", shopM, "Every part the game has for the car you're in: engine, body, wheels, lights, liveries. Full Upgrade does the engine side in one press.")
+        .link("Paint & Nitrous", paintM, "Any colour, live as you change it, and nitrous that never runs out.")
+        .link("Saved Vehicles", savedM, "Keep the car you're in with its paint and every part, and spawn it again any time.")
+        .val([] { return vsaved::usedText(); });
     ui::get(spawnGroup)
         .link("Builder Mode", builderM, "Fly a free cam and place objects, vehicles and peds; pick up and move what's already there.")
         .link("Peds", pedM, "Spawn any ped beside you with a live preview, or become one.")
@@ -84,9 +94,10 @@ void buildMenus() {
         .link("ESP & HUD", visualsM, "ESP boxes, waypoint marker, crosshair, radar, info panel, hide from capture.")
         .link("Hitboxes", hitboxM, "The game's hit shapes on every ped, vehicle and object, skeletons and an aim inspector.");
 
+    quick::rows(ui::get(home));
     ui::get(home)
         .link("Player", playerM, "God mode, superhuman powers, criminal profile, wanted level, wardrobe, animations, money.")
-        .link("Vehicles", vehGroup, "Spawn any vehicle with a live preview, and every vehicle option.")
+        .link("Vehicles", vehGroup, "Spawn any vehicle, Auto Drive, the Mod Shop, paint, nitrous, saved cars and every vehicle option.")
         .link("Weapons", weaponsM, "Every weapon by name, loadouts, infinite ammo, explosive rounds and gun modes.")
         .link("Spawn & Build", spawnGroup, "Builder Mode, peds, objects, bodyguards and the NPC inspector.")
         .link("Teleport", travelGroup, "Locations, waypoint, where you look, saved spots, free cam and no clip.")
@@ -136,6 +147,7 @@ void uiMain() {
                 ui::settings.cleanMode = !ui::settings.cleanMode;
                 if (!ui::settings.cleanMode) util::notify("Clean recording mode off");
             }
+            quick::tick();
             models::validateSome(40);
             game::learnRotationUnits();
             game::trackAim(now);
@@ -146,6 +158,9 @@ void uiMain() {
             persist::tick(now);
             weapons::tick(now);
             vehicles::tick(now);
+            vautodrive::tick(now);
+            vcustom::tick(now);
+            vshop::tick(now);
             notracker::tick(now);
             speedometer::tick(now);
             visuals::tick(now);
