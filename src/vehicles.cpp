@@ -31,6 +31,8 @@ bool g_noAlarm = true;     // the alarm of a car you get into is switched off
 bool g_preview = true;
 Vehicle g_prev;
 uint64_t g_prevKey = 0, g_want = 0, g_prevFailed = 0;
+std::string g_prevSetup, g_wantSetup;            // the version the preview shows (a preset on it)
+std::map<std::string, std::string> g_versionRows;  // Versions: each row's name, and its setup
 double g_wantSince = 0, g_groundAt = 0;
 bool g_prevJob = false, g_groundOk = false;
 float g_groundZ = 0.f, g_viewHdg = 0.f;
@@ -886,9 +888,13 @@ Vehicle needVehicle() {
 
 // ---- live preview: the highlighted vehicle stands see-through in front of you ----------------------------
 bool onSpawnList() {
-    if (!g_preview || !ui::isOpen() || game::vehicle().valid()) return false;  // not while you're driving
+    if (!g_preview || !ui::isOpen()) return false;
+    const Vehicle mine = game::vehicle();
+    if (mine.valid() && ENTITY::GET_ENTITY_SPEED(mine) > 2.f) return false;  // not while you're driving
     const int cur = ui::currentMenu();
-    return cur == g_catMenu || cur == g_searchMenu;
+    if (cur == g_catMenu || cur == g_searchMenu || cur == g_versionsMenu) return true;
+    const ui::Item* it = ui::currentItem();  // Favorites, Search All, Spawn by Hash
+    return it && it->tag && ((it->thing && it->thing->kind == "vehicle") || it->key == "Spawn Vehicle");
 }
 
 float lengthOf(uint64_t key, float* bottom) {
@@ -910,7 +916,7 @@ Vector3 spot(uint64_t key, double now, float* hdg) {
     else fx /= l, fy /= l;
     g_viewHdg = std::atan2(-fx, fy);
     float bottom = 0;
-    const float d = std::max(6.f, lengthOf(key, &bottom) * 0.5f + 3.5f);
+    const float d = std::max(6.f, lengthOf(key, &bottom) * 0.5f + 3.5f) + (game::vehicle().valid() ? 3.f : 0.f);
     Vector3 p = game::vec(at.x + fx * d, at.y + fy * d, at.z);
     if (now >= g_groundAt) {
         g_groundAt = now + 0.2;
@@ -942,9 +948,9 @@ Vector3 posed(uint64_t key, double now, float* hdg) {
     return g;
 }
 
-void makePreview(uint64_t key) {
+void makePreview(uint64_t key, const std::string& setup) {
     g_prevJob = true;
-    jobs::post("Vehicle preview", [key] {
+    jobs::post("Vehicle preview", [key, setup] {
         struct Done { ~Done() { g_prevJob = false; } } done;
         if (g_want != key) return;
         if (!game::loadModel(key, 5000) || !game::modelIsVehicle(key)) {
@@ -966,12 +972,18 @@ void makePreview(uint64_t key) {
         ENTITY::SET_ENTITY_ALPHA(v, 175, FALSE);
         VEHICLE::SET_VEHICLE_DOORS_LOCKED(v, 2);
         VEHICLE::SET_VEHICLE_ENGINE_ON(v, FALSE, TRUE, TRUE);
-        if (g_want != key || game::exists(g_prev)) {
+        if (g_want != key || g_wantSetup != setup || game::exists(g_prev)) {
             game::deleteEntity(v);
             return;
         }
         g_prev = v;
         g_prevKey = key;
+        g_prevSetup = setup;
+        if (!setup.empty()) {  // a version: its own paint, livery and parts on the preview too
+            const vpresets::Setup s = vpresets::decode(setup);
+            const uint32_t preset = s.preset ? s.preset : s.presets.empty() ? 0 : s.presets.front();
+            if (preset) vpresets::apply(v, preset);
+        }
         place::notePreview(kPrevVar, g_prev, key);
     });
 }
@@ -981,7 +993,18 @@ void tickPreview(double now) {
     if (!recovered) { recovered = true; place::recoverPreview(kPrevVar); }
     uint64_t want = 0;
     const ui::Item* it = onSpawnList() ? ui::currentItem() : nullptr;
-    if (it && it->tag) want = it->tag;
+    static std::string setup;
+    if (it && it->tag) {
+        want = it->tag;
+        setup.clear();
+        if (it->thing && it->thing->kind == "vehicle") {
+            const size_t bar = it->thing->id.find('|');
+            if (bar != std::string::npos) setup = it->thing->id.substr(bar + 1);
+        } else if (ui::currentMenu() == g_versionsMenu) {
+            const auto v = g_versionRows.find(it->label);
+            if (v != g_versionRows.end()) setup = v->second;
+        }
+    }
     static uint64_t picked = 0;  // the last one highlighted in a list: what Position, Turn & Flip places
     static std::string pickedName;
     if (it && it->tag) picked = it->tag, pickedName = it->label;
@@ -989,16 +1012,17 @@ void tickPreview(double now) {
         want = picked, it = nullptr;
         if (want != g_want) g_wantName = pickedName;
     }
-    if (want != g_want) {
+    if (want != g_want || (want && setup != g_wantSetup)) {
         g_want = want;
+        g_wantSetup = setup;
         g_wantSince = now;
         if (it) g_wantName = it->label;
         if (want != g_prevFailed) g_prevFailed = 0;
     }
-    if (game::exists(g_prev) && g_prevKey != g_want) dropPreview();
+    if (game::exists(g_prev) && (g_prevKey != g_want || g_prevSetup != g_wantSetup)) dropPreview();
     if (!game::exists(g_prev)) g_prev = Vehicle{};
     if (g_want && !g_prev.valid() && !g_prevJob && g_want != g_prevFailed && now - g_wantSince > 0.25 && !jobs::busy())
-        makePreview(g_want);
+        makePreview(g_want, g_wantSetup);
     if (!game::exists(g_prev)) return;
     float hdg = 0;
     g_prevAt = posed(g_prevKey, now, &hdg);
@@ -1186,7 +1210,8 @@ int buildSpawner() {
         const uint64_t key = g_versionsKey;
         const std::string modelName = mm->name;
         m.action(util::fmt(i18n::tr("%s (as the game makes it)").c_str(), title.c_str()), "The plain vehicle: the game picks its "
-                 "paint and trim.", [key, title] { spawn(key, title); });
+                 "paint and trim.", [key, title] { spawn(key, title); }).tag(key);
+        g_versionRows.clear();
         const std::vector<vshop::Kit>& kits = vshop::kitsOf(modelName);
         int total = 0;
         for (size_t k = 0; k < kits.size(); ++k) {
@@ -1198,7 +1223,8 @@ int buildSpawner() {
                 const std::string label = kit.presets.size() == 1 ? name : util::fmt("%s %d", name.c_str(), int(p) + 1);
                 const std::string setup = vpresets::encode([&] { vpresets::Setup s; s.name = label; s.preset = kit.presets[p]; return s; }());
                 m.action(label, util::fmt(i18n::tr("Preset %d of %d on this version's kit (%08X): the game's own paint, trim, livery and "
-                         "parts for it.").c_str(), int(p) + 1, int(kit.presets.size()), kit.kit), [key, label, setup] { spawn(key, label, setup); });
+                         "parts for it.").c_str(), int(p) + 1, int(kit.presets.size()), kit.kit), [key, label, setup] { spawn(key, label, setup); }).tag(key);
+                g_versionRows[m.items.back().label] = setup;
                 ++total;
             }
         }
@@ -1262,6 +1288,7 @@ int buildSpawner() {
         m.toggle("Show Rejected Models", &g_showRejected, "Also list names the game rejected (for research: they can't spawn).", [] { ui::refresh(); })
             .info("Models Checked", "Vehicles are checked in the background against the running game.",
                   [] { return util::fmt("%d / %zu", models::checked(models::VEHICLES), models::list(models::VEHICLES).size()); });
+        m.arrange({"Search All Vehicles", "Spawn by Model Name...", "Live Preview", "Position, Turn & Flip"}, "Options");
     };
     return id;
 }

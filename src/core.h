@@ -274,6 +274,7 @@ struct Item {
     bool remember = true;                // Remember Options keeps this row's value between sessions (noSave(): it doesn't)
     bool quiet = false;                  // Remember Options sets the value back without running fn (quietRestore())
     bool rawOpts = false;                // a List's options are shown as written, not translated (keyNames(): key names)
+    bool head = false;                   // a heading between groups of rows (section()): drawn small, stepped over
     const char* newIn = nullptr;         // NEW tag (markNew()): shown while Kerosene is this version, until you've seen it
     const char* rememberAs = nullptr;    // Remember Options keeps it under this page's name (rememberUnder(): a row moved off it)
     // 0.13.0: a copy of a row that lives on another page (Favorites, Search All): where the original is. Favoriting it,
@@ -312,6 +313,9 @@ struct Menu {
                std::function<void()> onChange = {});
     Menu& link(std::string label, int target, std::string desc, std::function<void()> before = {});
     Menu& info(std::string label, std::string desc, std::function<std::string()> value = {});
+    Menu& section(const std::string& name);  // a heading: the rows after it belong together
+    // Puts the rows named (by key) first, in that order; the links follow, then every other row under `rest` ("": as they were).
+    Menu& arrange(const std::vector<std::string>& first, const std::string& rest = "");
     Menu& exp();                       // marks the last item experimental (EXP badge)
     Menu& na();                        // marks the last item unavailable (N/A badge, does nothing)
     Menu& val(std::function<std::string()> v);  // right-hand text for the last item
@@ -528,6 +532,9 @@ bool pickingRow();
 void cancelPick();
 bool runnable(const Item& it);
 bool runRow(int menu, int index);
+// The rows of the page that `key` links to move onto `into`, under a heading, and the link goes (`from`: the page the
+// link is on, when it isn't `into`). Their remembered values and their favorites still work. Not for pages built when opened.
+void absorb(int into, const std::string& key, const std::string& heading = "", int from = -1);
 std::string pageName(int id);                 // a page's name for settings.ini: its image name, else its title
 // Pad combos (0.11.0): a hotkey on a pad is two buttons held together (one held, the other pressed), as the menu's
 // RB + d-pad left: every single button already does something in the game. Buttons are XInput's bits, from every pad
@@ -697,6 +704,7 @@ int catalogRev();              // goes up when catalog() would give something el
 void scanAround();             // Scan Around Me
 bool parseKey(const std::string& typed, uint64_t* out);  // "0x..." or a model name
 bool made(const engine::Handle& e);                      // the Object Spawner made it
+bool spawnPreview(uint64_t key, const std::string& name);  // its preview stands there: made real (false: it doesn't)
 }  // namespace objects
 // Visuals: ped and vehicle ESP, waypoint marker, crosshair, radar, info panel (visuals.cpp).
 namespace visuals {

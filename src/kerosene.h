@@ -604,6 +604,8 @@ void drawHud();
 bool active();
 void off();                       // leave Spooner Mode now
 void recoverAfterReload();
+int wheel();                      // Builder Mode: the mouse wheel's notches since the last call
+void settle(const Entity& e);     // Builder Mode: upright and down onto what's under it
 void shutdown();                  // DllMain detach: the game window's messages stop coming to us (no natives)
 bool browserShown();              // 0.12.0: the object browser is open (Spooner Mode on, the menu closed)
 }  // namespace spooner

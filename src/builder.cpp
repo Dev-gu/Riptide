@@ -22,7 +22,7 @@ const char* const kModeName[kModeCount] = {"OBJECTS", "VEHICLES", "PEDS", "MOVE 
 // ---- controls -------------------------------------------------------------------------------------------------
 enum Act {
     aPlace, aDelete, aMode, aNext, aPrev, aNextShelf, aPrevShelf, aTurnL, aTurnR, aRaise, aLower, aTiltF, aTiltB,
-    aRollL, aRollR, aFlip, aReset, aCopy, aUndo, aSnap, aLibrary, aStar, aExit, aCount
+    aRollL, aRollR, aFlip, aReset, aCopy, aUndo, aSnap, aLibrary, aStar, aFreeze, aGround, aExit, aCount
 };
 struct Bind {
     const char* label;
@@ -53,6 +53,8 @@ const Bind kBinds[aCount] = {
     {"Snap to Surfaces", "snap", 'N', 0, "On: things sit on the surface you point at. Off: they float in front of the camera."},
     {"Open Library", "library", 'B', VK_GAMEPAD_LEFT_THUMBSTICK_BUTTON, "Every vehicle, ped, animal and object, your favorites and your scenes, without leaving Builder Mode."},
     {"Favorite This One", "star", 'H', 0, "Adds what you're holding to your favorites, or takes it off."},
+    {"Freeze / Unfreeze", "freeze", 'J', 0, "Holds what the crosshair is on (else the last thing you placed) exactly where it is, or lets it go again."},
+    {"Put on the Ground", "ground", 'K', 0, "Sets what the crosshair is on (else the last thing you placed) upright on what's under it."},
     {"Exit Builder Mode", "exit", 0, VK_GAMEPAD_VIEW, "Leaves Builder Mode (the Builder Mode hotkey does too)."},
 };
 int g_key[aCount], g_pad[aCount];
@@ -801,6 +803,35 @@ void copyHover() {
     flash("Copied " + name);
 }
 
+// What Freeze and Put on the Ground work on: what you point at, else the last thing you placed.
+Entity target() {
+    if (pickable(g_hover)) return g_hover;
+    return !g_undo.empty() && game::exists(g_undo.back().e) ? g_undo.back().e : Entity{};
+}
+std::vector<std::pair<Entity, bool>> g_frozen;  // set by hand this session
+void freezeTarget() {
+    if (game::exists(g_held)) return flash("Drop it first");
+    const Entity e = target();
+    if (!e.valid()) return flash("Point at something to freeze it");
+    bool now = false;
+    for (const Placed& p : g_placed) if (p.e == e) now = p.frozen;
+    auto it = std::find_if(g_frozen.begin(), g_frozen.end(), [&](const auto& x) { return x.first == e; });
+    if (it != g_frozen.end()) now = it->second;
+    else it = g_frozen.insert(g_frozen.end(), {e, now});
+    it->second = !now;
+    for (Placed& p : g_placed) if (p.e == e) p.frozen = !now;
+    ENTITY::FREEZE_ENTITY_POSITION(e, now ? FALSE : TRUE);
+    flash(now ? "Unfrozen" : "Frozen where it is");
+}
+void groundTarget() {
+    if (game::exists(g_held)) return flash("Drop it first");
+    const Entity e = target();
+    if (!e.valid()) return flash("Point at something to put it on the ground");
+    g_undo.push_back({e, false, game::coords(e), ENTITY::GET_ENTITY_ROTATION(e, 2)});
+    spooner::settle(e);
+    flash("On the ground");
+}
+
 void openLibrary() {
     if (ui::inPath(g_libM)) ui::open();  // back where you were in it
     else ui::openAt({0, g_menu, g_libM});
@@ -857,6 +888,13 @@ void input(float dt) {
     if (pressed(aUndo)) undo();
     if (pressed(aDelete)) deleteTarget();
     if (pressed(aStar)) starCurrent();
+    if (pressed(aFreeze)) freezeTarget();
+    if (pressed(aGround)) groundTarget();
+    if (const int notches = spooner::wheel()) {  // the wheel: through the shelf; Ctrl: turns it; floating or carrying: nearer, farther
+        if (ui::keyDown(VK_CONTROL)) g_turn = wrapDeg(g_turn + 15.f * float(notches));
+        else if (game::exists(g_held) || (g_mode != kEdit && !g_snap)) g_floatDist = std::clamp(g_floatDist + float(notches), 2.f, 40.f);
+        else for (int i = 0; i < std::abs(notches); ++i) stepItem(notches > 0 ? -1 : 1);
+    }
     if (pressed(aLibrary)) return openLibrary();
     if (pressed(aPlace)) {
         if (g_mode == kEdit) {
@@ -897,15 +935,16 @@ void drawPanel() {
     const float k1 = std::max(1.f, 1.f / (1080.f * ui::PY(1)));
     auto X = [k1](float px) { return ui::PX(px * k1); };
     auto Y = [k1](float px) { return ui::PY(px * k1); };
-    const float w = X(1000), x = 0.5f - w * 0.5f, h = Y(184), y = 0.965f - h;
-    ui::box(x, y, w, h, 14.f, 0x0A0D18E8);
+    const float w = X(1060), x = 0.5f - w * 0.5f, h = Y(122), y = 0.972f - h;
+    ui::box(x, y, w, h, 10.f, 0x0B0E1AFF);
+    ui::rect(x + X(10), y, w - X(20), Y(2), ui::accent());
     // Mode tabs
     const float tabW = w / kModeCount;
     for (int m = 0; m < kModeCount; ++m) {
         const bool on = m == g_mode;
         const float tx = x + tabW * float(m);
-        if (on) ui::box(tx + X(10), y + Y(9), tabW - X(20), Y(28), 9.f, (ui::accent() & 0xFFFFFF00) | 0x50);
-        ui::text(kModeName[m], tx + tabW * 0.5f, y + Y(23), 0.0150f, on ? 0xFFFFFFFF : 0x9AA4BAFF, 1);
+        if (on) ui::box(tx + X(10), y + Y(7), tabW - X(20), Y(23), 7.f, (ui::accent() & 0xFFFFFF00) | 0x50);
+        ui::text(kModeName[m], tx + tabW * 0.5f, y + Y(18.5f), 0.0135f, on ? 0xFFFFFFFF : 0x9AA4BAFF, 1);
     }
     // What's chosen
     std::string shelf, item;
@@ -917,10 +956,6 @@ void drawPanel() {
     } else if (const auto* it = current()) {
         const auto& cat = g_cat[g_mode][size_t(g_shelf[g_mode])];
         shelf = util::fmt("%s   %d / %d", util::upper(cat.name).c_str(), g_item[g_mode] + 1, int(cat.items.size()));
-        if (g_cat[g_mode].size() > 1)
-            shelf = (bindLabel(aPrevShelf).empty() ? std::string() : bindLabel(aPrevShelf) + " \xE2\x80\xB9   ") + shelf +
-                    util::fmt("   (shelf %d of %d)", g_shelf[g_mode] + 1, int(g_cat[g_mode].size())) +
-                    (bindLabel(aNextShelf).empty() ? std::string() : "   \xE2\x80\xBA " + bindLabel(aNextShelf));
         item = std::string("\xE2\x80\xB9  ") + (favs::has(g_mode, it->second) ? "\xE2\x98\x85 " : "") + it->first + "  \xE2\x80\xBA";
         if (g_want && g_want == g_failed) item += "   (the game won't make this one)";
         else if (!game::exists(g_ghost)) item += "   loading...";
@@ -928,26 +963,37 @@ void drawPanel() {
         shelf = "NOTHING ON THIS SHELF";
         item = "Press " + bindLabel(aLibrary) + " for the Library";
     }
-    ui::text(shelf, 0.5f, y + Y(55), 0.0140f, 0x9FB4D6FF, 1);
-    ui::text(item, 0.5f, y + Y(83), 0.0205f, 0xFFFFFFFF, 1);
-    ui::text(util::fmt("Turn %+.0f\xC2\xB0   Tilt %+.0f\xC2\xB0   Roll %+.0f\xC2\xB0   Height %+.1f m   %s   Placed %d", g_turn, g_tilt,
-                       g_roll, g_raise, g_snap ? "On surfaces" : "Floating", int(g_placed.size())),
-             0.5f, y + Y(111), 0.0140f, 0xC8D2E6FF, 1);
+    // One line: the shelf on the left, the model in the middle, how it stands on the right.
+    std::string pose;
+    auto add = [&pose](const std::string& t) { pose += (pose.empty() ? "" : "   ") + t; };
+    if (std::lround(g_turn)) add(util::fmt("Turn %+.0f\xC2\xB0", g_turn));
+    if (std::lround(g_tilt)) add(util::fmt("Tilt %+.0f\xC2\xB0", g_tilt));
+    if (std::lround(g_roll)) add(util::fmt("Roll %+.0f\xC2\xB0", g_roll));
+    if (std::fabs(g_raise) > 0.05f) add(util::fmt("Height %+.1f m", g_raise));
+    if (!g_snap) add(util::fmt("Floating %.0f m", g_floatDist));
+    add(util::fmt("Placed %d", int(g_placed.size())));
+    const float side = w * 0.29f, cy = y + Y(49);
+    ui::text(ui::fitText(shelf, side, 0.0130f), x + X(16), cy, 0.0130f, 0x9FB4D6FF, 0);
+    ui::text(ui::fitText(item, w * 0.38f, 0.0185f), 0.5f, cy, 0.0185f, 0xFFFFFFFF, 1);
+    ui::text(ui::fitText(pose, side, 0.0130f), x + w - X(16), cy, 0.0130f, 0xC8D2E6FF, 2);
     auto k = [](int a) { return bindLabel(a); };
     auto two = [&k](int a, int b) { return k(a).empty() || k(b).empty() ? k(a) + k(b) : k(a) + " " + k(b); };
     auto dpad = [&](int a, int b, const char* both) { return ui::usingPad() && g_pad[a] == kBinds[a].defPad && g_pad[b] == kBinds[b].defPad ? std::string(both) : two(a, b); };
-    ui::keyHints({{k(aPlace), g_mode == kEdit ? "Pick up, drop" : "Place"}, {k(aLibrary), "Library"}, {two(aPrev, aNext), "Item"},
+    const bool wheel = !ui::usingPad();
+    ui::keyHints({{k(aPlace), g_mode == kEdit ? "Pick up, drop" : "Place"}, {k(aLibrary), "Library"},
+                  {wheel ? std::string("Wheel") : two(aPrev, aNext), g_snap && g_mode != kEdit ? "Item" : wheel ? "Distance" : "Item"},
+                  {g_mode == kEdit ? std::string() : two(aPrevShelf, aNextShelf), "Category"},
                   {dpad(aTurnL, aTurnR, "D-pad \xE2\x86\x90 \xE2\x86\x92"), "Turn"}, {dpad(aRaise, aLower, "D-pad \xE2\x86\x91 \xE2\x86\x93"), "Height"},
-                  {k(aMode), "Mode"}, {k(aUndo), "Undo"}}, x, w, y + Y(138));
-    ui::keyHints({{k(aDelete), "Delete"}, {two(aTiltF, aTiltB), "Tilt"}, {two(aRollL, aRollR), "Roll"}, {k(aFlip), "Flip"},
-                  {k(aStar), "Favorite"}, {k(aCopy), "Copy"}, {k(aSnap), "Snap"}, {k(aExit), "Exit"}}, x, w, y + Y(165));
+                  {two(aTiltF, aTiltB), "Tilt"}, {two(aRollL, aRollR), "Roll"}, {k(aFlip), "Flip"}, {k(aReset), "Reset"}}, x, w, y + Y(78));
+    ui::keyHints({{k(aMode), "Mode"}, {k(aCopy), "Copy"}, {k(aFreeze), "Freeze"}, {k(aGround), "Ground"}, {k(aSnap), "Snap"},
+                  {k(aStar), "Favorite"}, {k(aUndo), "Undo"}, {k(aDelete), "Delete"}, {k(aExit), "Exit"}}, x, w, y + Y(103));
     if (g_loadTotal) {
         g_flash = util::fmt("Loading the scene: %d of %d", g_loading, g_loadTotal);
         g_flashUntil = util::now() + 0.2;
     }
     if (util::now() < g_flashUntil && !g_flash.empty()) {
         const float fw = textW(g_flash, 0.016f) + X(40), fy = y - Y(46);
-        ui::box(0.5f - fw * 0.5f, fy, fw, Y(34), 10.f, 0x0A0D18E0);
+        ui::box(0.5f - fw * 0.5f, fy, fw, Y(34), 10.f, 0x0B0E1AFF);
         ui::text(g_flash, 0.5f, fy + Y(17), 0.016f, 0xFFFFFFFF, 1);
     }
 }
@@ -1263,6 +1309,7 @@ void setActive(bool on) {
         if (!game::exists(game::me())) return;
         if (noclip::active()) noclip::off();
         g_on = true;
+        spooner::wheel();  // notches from before don't count
         freecam::builderInput(true);
         freecam::setActive(true);
         refreshCatalog(util::now(), true);
@@ -1329,6 +1376,7 @@ void tick(double now, float dt) {
         input(dt);
     } else {
         for (bool& w : g_was) w = true;  // what was pressed for the menu does nothing here
+        spooner::wheel();
     }
     g_labPress = -1;
     if (!g_on) return;

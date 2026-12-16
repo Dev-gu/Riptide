@@ -1,5 +1,19 @@
 # Riptide changelog
 
+## 1.12.0 (2026-12-16)
+
+**A simpler menu, and previews everywhere**
+
+- **Fewer pages to click through.** Health, wanted level and movement are on the Player page, performance, protection, fuel and Vehicle Jump
+  on Vehicles, ammo and gun modes on Weapons, and so on: one page with headings instead of a page for each. What's used most is on top.
+  Your saved options and favorites still work.
+- **Previews.** Vehicle versions show their own paint and livery before you spawn them. Search All, Favorites, Spawn by Hash and the Spooner's
+  object browser now preview vehicles, peds and objects too, and vehicles also preview while you sit in a parked car.
+- **Builder Mode's bar** is solid and slimmer. New keys: the mouse wheel goes through the items (Ctrl + wheel turns, and it sets the distance
+  of what you carry), J freezes or unfreezes, K puts things on the ground.
+- **Spooner** moved into Builder Mode's page and has the same bar.
+- The empty picture card beside the vehicle list is gone when there's no picture to show.
+
 ## 1.11.0 (2026-12-16)
 
 **Riptide is now on Kerosene 0.13.0**

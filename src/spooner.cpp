@@ -27,6 +27,7 @@
 // (pads::keepCameraPad), so your frozen character no longer walks on the spot. The flight eases in and out. The object
 // browser (Tab / Y): everything you can spawn without leaving Spooner Mode, drawn where the menu sits in its theme.
 #include "kerosene.h"
+#include "place.h"
 
 #include <atomic>
 #include <cctype>
@@ -762,8 +763,12 @@ void endGrab() {
     g_pagesDirty = true;
 }
 
+void dropGhost();
+extern uint64_t g_ghostWant;
 void leave() {
     endGrab();
+    dropGhost();
+    g_ghostWant = 0;
     if (g_cam.h >= 0) {
         CAM::SET_CAM_ACTIVE(g_cam.h, FALSE);
         CAM::DESTROY_CAM(g_cam.h, FALSE);
@@ -931,7 +936,69 @@ Vector3 spawnPoint() {
     at.z -= 1.f;
     return at;
 }
+// The object browser's preview: the highlighted one stands see-through where it will go.
+constexpr const char* kGhostVar = "RIPTIDE_SPOONER_GHOST";
+Entity g_ghost;
+uint64_t g_ghostWant = 0;
+uint64_t g_ghostKey = 0, g_ghostFailed = 0;
+double g_ghostSince = 0;
+bool g_ghostJob = false;
+Vector3 g_ghostHold{};      // just spawned here: no new preview until the crosshair moves on
+bool g_ghostHeld = false;
+void dropGhost() {
+    if (exists(g_ghost)) game::deleteEntity(g_ghost);
+    g_ghost = Entity{};
+    g_ghostKey = 0;
+    place::notePreview(kGhostVar, g_ghost, 0);
+}
+Vector3 ghostSpot(uint64_t key) {
+    Vector3 p = spawnPoint();
+    const Box b = dims(key);
+    if (b.real) p.z += -b.mn.z;
+    return p;
+}
+void makeGhost(uint64_t key) {
+    g_ghostJob = true;
+    const bool posted = jobs::post("Spooner preview", [key] {
+        struct Done { ~Done() { g_ghostJob = false; } } done;
+        if (g_ghostWant != key || !g_on) return;
+        if (!game::loadModel(key, 5000)) { game::releaseModel(key); g_ghostFailed = key; return; }
+        const int kind = kindOfModel(key);
+        const Vector3 at = ghostSpot(key);
+        Vehicle v;
+        Ped p;
+        Object o;
+        const bool ok = kind == kVehicle ? game::createVehicle(key, at, 0.f, &v) : kind == kPed ? game::createPed(key, at, 0.f, &p) : game::createObject(key, at, &o);
+        Entity e = kind == kVehicle ? Entity(v) : kind == kPed ? Entity(p) : Entity(o);
+        game::releaseModel(key);
+        if (!ok || !exists(e)) { g_ghostFailed = key; return; }
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
+        ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
+        ENTITY::SET_ENTITY_COLLISION(e, FALSE, FALSE, FALSE);
+        ENTITY::SET_ENTITY_INVINCIBLE(e, TRUE);
+        ENTITY::SET_ENTITY_ALPHA(e, 170, FALSE);
+        if (kind == kPed) PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(e, TRUE);
+        if (g_ghostWant != key || !g_on || exists(g_ghost)) { game::deleteEntity(e); return; }
+        g_ghost = e;
+        g_ghostKey = key;
+        place::notePreview(kGhostVar, g_ghost, key);
+    });
+    if (!posted) g_ghostJob = false;
+}
+void ghostTick(uint64_t want, double now) {
+    if (want != g_ghostWant) g_ghostWant = want, g_ghostSince = now, g_ghostHeld = false;
+    if (exists(g_ghost) && g_ghostKey != want) dropGhost();
+    if (!exists(g_ghost)) g_ghost = Entity{};
+    if (g_ghostHeld && len(sub(spawnPoint(), g_ghostHold)) > 1.5f) g_ghostHeld = false;
+    if (want && !g_ghostHeld && !g_ghost.valid() && !g_ghostJob && want != g_ghostFailed && now - g_ghostSince > 0.2 && !jobs::busy()) makeGhost(want);
+    if (!exists(g_ghost)) return;
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_ghost, ghostSpot(g_ghostKey), FALSE, FALSE, FALSE, 0.f);
+    setRotDeg(g_ghost, vec(0.f, 0.f, camYawDeg()));
+}
 void spawnModel(uint64_t key, const std::string& name) {
+    dropGhost();  // the real one takes its place
+    g_ghostHold = spawnPoint();
+    g_ghostHeld = true;
     pushRecent(key, name);
     SpawnReq q;
     q.key = key;
@@ -1555,7 +1622,7 @@ void ray() {
     Entity e;
     e.a = ent[0];
     e.b = ent[1];
-    if (!exists(e) || e == Entity(game::me())) return;
+    if (!exists(e) || e == Entity(game::me()) || e == g_ghost) return;
     const bool obj = ENTITY::IS_ENTITY_AN_OBJECT(e) != FALSE, veh = !obj && ENTITY::IS_ENTITY_A_VEHICLE(e) != FALSE;
     const bool ped = !obj && !veh && ENTITY::IS_ENTITY_A_PED(e) != FALSE;
     if (!obj && !veh && !ped) return;
@@ -1928,44 +1995,29 @@ void draw(bool menuOpen) {
         drawBrowser();
         return;
     }
-    // The bar: the keys, or the pad's buttons when the pad was used last (in the labels of the pad in use). Made again
-    // only when something on it changes.
-    static std::string s_bar;
-    static float s_barW = 0.f;
-    static uint64_t s_barKey = ~0ull;
-    const uint64_t barKey = (uint64_t(g_padUsed) << 0) | (uint64_t(g_grabbing) << 1) | (uint64_t(g_padFast) << 2) |
-                            (uint64_t(util::padFamily() & 3) << 3) | (uint64_t(g_turnIdx & 7) << 5) |
-                            (uint64_t(std::lround(g_speed * 100.f)) << 8) | (uint64_t(ui::hotkey(ui::Hotkey::Spooner) & 0xFFFF) << 32);
-    if (barKey != s_barKey) {
-        s_barKey = barKey;
-        if (g_padUsed) {
-            s_bar = util::fmt(
-                "SPOONER  %.2fx%s   Left stick fly  Right stick look  %s / %s down / up   %s select, hold drag   %s deselect   "
-                "%s / %s turn %.0f\xC2\xB0 (hold + right stick: rotate)   %s / %s %s   %s ground  %s freeze  %s level  %s copy  "
-                "%s attach  %s x2 delete   %s objects   %s fast",
-                g_speed, g_padFast ? " FAST" : "", padName(WORD(ui::kPadLT)).c_str(), padName(WORD(ui::kPadRT)).c_str(),
-                padName(kPadA).c_str(), padName(kPadB).c_str(), padName(kPadLB).c_str(), padName(kPadRB).c_str(), turnStep(),
-                padName(kPadUp).c_str(), padName(kPadDown).c_str(), g_grabbing ? "nearer / farther" : "faster / slower",
-                padName(kPadX).c_str(), padName(kPadStart).c_str(), padName(kPadR3).c_str(), padName(kPadLeft).c_str(),
-                padName(kPadRight).c_str(), padName(kPadBack).c_str(), padName(kPadY).c_str(), padName(kPadL3).c_str());
-        } else {
-            s_bar = util::fmt(
-                "SPOONER  %.2fx   LMB/%s select, hold drag   Wheel %s   %s/%s/%s+Wheel turn %.0f\xC2\xB0   %s ground  %s freeze  "
-                "%s level  %s copy  %s again  %s attach  %s delete   %s objects   %s exit",
-                g_speed, keyOf(aGrab).c_str(), g_grabbing ? "distance" : "speed", keyOf(aYaw).c_str(), keyOf(aPitch).c_str(),
-                keyOf(aRoll).c_str(), turnStep(), keyOf(aGround).c_str(), keyOf(aFreeze).c_str(), keyOf(aLevel).c_str(),
-                keyOf(aCopy).c_str(), keyOf(aAgain).c_str(), keyOf(aAttach).c_str(), keyOf(aDelete).c_str(),
-                keyOf(aBrowse).c_str(), modeKey().c_str());
-        }
-        s_barW = 0.f;
+    // The bar: the same solid panel Builder Mode has, with the keys or the pad's buttons, whichever was used last.
+    const float k1 = std::max(1.f, 1.f / (1080.f * ui::PY(1)));
+    const float w = ui::PX(1060.f * k1), x = 0.5f - w * 0.5f, h = ui::PY(90.f * k1), y = 0.972f - h;
+    auto Y = [k1](float px) { return ui::PY(px * k1); };
+    ui::box(x, y, w, h, 10.f, 0x0B0E1AFF);
+    ui::rect(x + ui::PX(10), y, w - ui::PX(20), ui::PY(2), ui::accent());
+    ui::text("SPOONER", x + ui::PX(16.f * k1), y + Y(19), 0.0135f, 0x9FB4D6FF, 0);
+    ui::text(s && exists(s->e) ? ui::fitText(s->name, w * 0.5f, 0.0165f) : i18n::tr("Nothing selected"), 0.5f, y + Y(19), 0.0165f, 0xFFFFFFFF, 1);
+    ui::text(util::fmt("Speed %.2fx   Turn %.0f\xC2\xB0", g_speed, turnStep()), x + w - ui::PX(16.f * k1), y + Y(19), 0.0130f, 0xC8D2E6FF, 2);
+    using Hints = std::vector<std::pair<std::string, std::string>>;
+    auto pad = [](int b) { return padName(WORD(b)); };
+    if (g_padUsed) {
+        ui::keyHints(Hints{{pad(kPadA), "Select, hold: drag"}, {pad(kPadB), "Deselect"}, {pad(kPadLB) + " " + pad(kPadRB), "Turn"},
+                           {pad(kPadUp) + " " + pad(kPadDown), g_grabbing ? "Distance" : "Speed"}, {pad(kPadY), "Objects"}}, x, w, y + Y(46));
+        ui::keyHints(Hints{{pad(kPadX), "Ground"}, {pad(kPadStart), "Freeze"}, {pad(kPadR3), "Level"}, {pad(kPadLeft), "Copy"},
+                           {pad(kPadRight), "Attach"}, {pad(kPadBack), "Delete (twice)"}}, x, w, y + Y(71));
+    } else {
+        ui::keyHints(Hints{{"Left Click", "Select, hold: drag"}, {"Wheel", g_grabbing ? "Distance" : "Speed"},
+                           {keyOf(aYaw) + " / " + keyOf(aPitch) + " / " + keyOf(aRoll) + " + Wheel", "Turn"}, {keyOf(aBrowse), "Objects"},
+                           {ui::hotkey(ui::Hotkey::Spooner) ? modeKey() : ui::keyName(ui::hotkey(ui::Hotkey::Menu)), ui::hotkey(ui::Hotkey::Spooner) ? "Exit" : "Menu"}}, x, w, y + Y(46));
+        ui::keyHints(Hints{{keyOf(aGround), "Ground"}, {keyOf(aFreeze), "Freeze"}, {keyOf(aLevel), "Level"}, {keyOf(aCopy), "Copy"},
+                           {keyOf(aAgain), "Again"}, {keyOf(aAttach), "Attach"}, {keyOf(aDelete), "Delete"}}, x, w, y + Y(71));
     }
-    float size = 0.0125f;
-    if (s_barW <= 0.f) s_barW = ui::textWidth(s_bar, size) + ui::PX(24);
-    const float w = std::min(0.98f, s_barW);
-    if (s_barW > 0.98f) size *= 0.98f / s_barW;  // a long bar (the pad's) gets a little smaller rather than cut
-    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(24), 0x0A0713B0);
-    ui::rect(0.5f - w * 0.5f, 0.955f, w, ui::PY(2), ui::accent());
-    ui::text(s_bar, 0.5f, 0.955f + ui::PY(13), size, 0xE9E4F5FF, 1);
 }
 
 // ============================================================================================
@@ -2166,7 +2218,7 @@ void buildControls(ui::Menu& m) {
     for (int i = 0; i < aCount; ++i) {
         if (strcmp(group, kBinds[i].group) != 0) {
             group = kBinds[i].group;
-            m.info(std::string("---- ") + i18n::tr(group) + " ----", "");  // 0.12.1: the group's name translated
+            m.section(group);  // 0.12.1: the group's name translated
         }
         m.list(kBinds[i].label, &g_bindIdx[i], g_keyOptNames, kBinds[i].desc, [i] {
             g_actWas[i] = true;  // a key held while rebinding doesn't fire it
@@ -2251,8 +2303,19 @@ void off() {
 }
 
 void shutdown() { mouse::detach(); }
+int wheel() {  // the game window's wheel, watched from the first call on
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        if (!g_hwnd) g_hwnd = gameWindow();
+        if (!mouse::attach(g_hwnd)) util::log("builder: no wheel (couldn't reach the game window's procedure)");
+    }
+    return mouse::takeWheel();
+}
+void settle(const Entity& e) { putOnGround(e); }
 
 void recoverAfterReload() {
+    place::recoverPreview(kGhostVar);
     util::Ini ini;
     if (!ini.load(util::dataDir() + kStateFile) || ini.geti("spooner_active", 0) == 0) return;
     // Kerosene was unloaded (hot reload or crash) in Spooner Mode: give the player back the normal camera.
@@ -2302,7 +2365,7 @@ int buildMenu() {
         .link("Selected", g_editM, "Exact position and rotation, freeze, collision, visibility, copy, delete.")
         .link("Attach to Vehicle", g_attachM, "Attach the selection to a vehicle and move it there.")
         .link("Spooner Objects", g_dbM, "Everything the Spooner spawned or took over.")
-        .info("---- Settings ----", "")
+        .section("Settings")
         .real("Flight Speed", &g_speed, 0.05f, 20.f, 0.05f, "%.2fx", "10 m/s times this. The wheel changes it in Spooner Mode when nothing is held.", savePrefs)
         .real("Camera FOV", &g_fov, 20.f, 110.f, 5.f, "%.0f", "The Spooner camera's field of view.", savePrefs)
         .list("Move Step", &g_moveIdx, kMoveNames, "The step of the X / Y / Z and offset rows.", savePrefs)
@@ -2403,6 +2466,15 @@ void tick(double now, float dt) {
     STREAMING::SET_FOCUS_POS_AND_VEL(g_cam.pos, vec(0, 0, 0));  // stream the world around the camera
     ray();
     if (!menuOpen) browserInput(now);
+    {
+        uint64_t want = 0;
+        if (g_br.open && !menuOpen && g_br.sel >= 0 && size_t(g_br.sel) < g_br.rows.size()) {
+            const BRow& r = g_br.rows[size_t(g_br.sel)];
+            if (r.kind == rItem) want = g_groups[r.g][size_t(r.c)].items[size_t(r.i)].key;
+            else if (r.kind == rRecent && size_t(r.i) < g_recent.size()) want = g_recent[size_t(r.i)].key;
+        }
+        ghostTick(want, now);
+    }
     mouseFrame(now);
     keys(menuOpen, now);
     updateGrab();

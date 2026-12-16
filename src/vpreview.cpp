@@ -266,10 +266,7 @@ bool fill(const std::string& id, ui::Card* c) {
     if (!m->category.empty()) c->tags.push_back(i18n::name("category", m->category, m->category));
     c->tags.push_back(m->name);
     c->aspect = 2.f;
-    if (!start()) {
-        c->note = i18n::tr(g_storeWhy);
-        return true;
-    }
+    if (!start()) return false;  // this ViceHook can't draw them: no empty card
     std::lock_guard<std::mutex> lk(g_lock);
     Entry& e = g_entries[m->name];
     switch (e.state) {
@@ -278,11 +275,8 @@ bool fill(const std::string& id, ui::Card* c) {
         g_slots[size_t(e.slot)].used = g_useClock++;
         return true;
     case State::None:
-        c->note = i18n::tr(g_storeWhy.empty() ? "The game has no picture of this one" : g_storeWhy);
-        return true;
     case State::Failed:
-        c->note = i18n::tr("The picture couldn't be read (the log says why)");
-        return true;
+        return false;  // the live preview shows it: no empty card
     case State::Unknown:
         ensureThread();
         e.state = State::Queued;

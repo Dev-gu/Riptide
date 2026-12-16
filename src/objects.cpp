@@ -257,7 +257,8 @@ bool onSpawnList() {
     if (!g_preview || !ui::isOpen()) return false;
     const int cur = ui::currentMenu();
     return cur == g_mainMenu || cur == g_foundMenu || cur == g_favMenu || cur == g_presetMenu ||
-           std::find(g_propCategoryMenus.begin(), g_propCategoryMenus.end(), cur) != g_propCategoryMenus.end();
+           std::find(g_propCategoryMenus.begin(), g_propCategoryMenus.end(), cur) != g_propCategoryMenus.end() ||
+           (ui::currentItem() && ui::currentItem()->key == "Spawn Object");  // Spawn by Hash
 }
 
 void tickPreview(double now) {
@@ -647,6 +648,11 @@ std::vector<Shelf> catalog() {
 }
 int catalogRev() { return g_scanRev; }
 void scanAround() { scan(); }
+bool spawnPreview(uint64_t key, const std::string& name) {
+    if (!game::exists(g_prev) || g_prevKey != key) return false;
+    spawn(key, name);
+    return true;
+}
 bool made(const engine::Handle& h) {
     const Entity e = toEntity(h);
     return std::find(g_spawned.begin(), g_spawned.end(), e) != g_spawned.end();

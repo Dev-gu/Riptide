@@ -503,18 +503,24 @@ void actions(ui::Menu& m) {
     switch (f.kind) {
         case Veh:
             m.action("Spawn Vehicle", "As the Vehicle Spawner spawns: its rules (Despawn Previous, Spawn Inside, No Trackers) apply.",
-                     [f, l] { remember(f); vehicles::spawnKey(f.value, l); });
+                     [f, l] { remember(f); vehicles::spawnKey(f.value, l); })
+                .tag(f.value);
             break;
         case PedK:
             m.action("Spawn Ped", "In front of you, facing you, as the Ped Spawner does. The NPC Inspector selects it.",
                      [f, l] { remember(f); peds::spawnKey(f.value, l); })
+                .tag(f.value)
                 .action("Become", "Works like Model Changer: you wear their look or become them, as Model Changer is "
                         "set. Restore Original Character brings you back.",
                         [f, l] { remember(f); peds::becomeKey(f.value, l); });
             break;
         case Obj:
             m.action("Spawn Object", "On the ground in front of you, past its own size. It stays until you delete it here.",
-                     [f, l] { remember(f); spawnObject(f.value, l); });
+                     [f, l] {
+                         remember(f);
+                         if (!objects::spawnPreview(f.value, l)) spawnObject(f.value, l);
+                     })
+                .tag(f.value);
             break;
         case Cloth:
             m.action("Wear It", "On you: Jason or Lucia through their wardrobe (it stays), anyone else on their look.",

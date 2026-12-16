@@ -12,6 +12,6 @@ rem Optional: settings carried over from older menus (set OLD to that folder; re
 if not defined OLD set "OLD=%~dp0old-settings"
 python --version >nul 2>&1
 if not errorlevel 1 python ..\..\tools\migrate.py "%RUN%\mods\Riptide" --kerosene "%OLD%\darner-mods\Kerosene" --modsdk "%OLD%\darner-mods\modsdk" --menyoo-outfits "%OLD%\game-folder\menyooStuff\Outfits" --vicex "%OLD%\darner-mods\vicex"
-cl /nologo /std:c++17 /O1 /EHsc /MT /utf-8 /W1 /wd4005 /DVICEHOOK_BUILDING /D_CRT_SECURE_NO_WARNINGS /FIsimtime.h /I. /I..\..\sdk\vicehook\inc /I..\..\src rsim.cpp ..\..\src\*.cpp /Fo%RUN%\obj\ /Fe%RUN%\mods\darner-sim.exe /link user32.lib gdi32.lib >"%RUN%\build.log" || (type "%RUN%\build.log" | findstr /i "error" & exit /b 1)
+cl /nologo /std:c++17 /O1 /EHsc /MT /utf-8 /W1 /wd4005 /DVICEHOOK_BUILDING /D_CRT_SECURE_NO_WARNINGS /FIsimtime.h /I. /I..\..\sdk\vicehook\inc /I..\..\src rsim.cpp tree.cpp ..\..\src\*.cpp /Fo%RUN%\obj\ /Fe%RUN%\mods\darner-sim.exe /link user32.lib gdi32.lib >"%RUN%\build.log" || (type "%RUN%\build.log" | findstr /i "error" & exit /b 1)
 set "RIPTIDE_SIM_ROOT=%RUN%/"
 "%RUN%\mods\darner-sim.exe"

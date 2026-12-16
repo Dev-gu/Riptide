@@ -19,7 +19,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 Riptide is now on **Kerosene 0.13.0**, with everything Kerosene added since 0.9.0:
 
 - **Customize Weapons**: parts, finishes and tints, saved weapons and loadouts, No Spread, No Recoil and Aim Assist.
-- **Item Spawner** (1,627 items), **Spooner** and **Spawn by Hash**, next to Riptide's own Builder Mode.
+- **Item Spawner** (1,627 items), **Spooner** and **Spawn by Hash**, next to Riptide's own Builder Mode, with a preview before you spawn.
 - **Your character**: Body Shape, Wear Their Look, Saved NPCs, outfits that come back exactly, Training Levels.
 - **Search All** (`/`), **Favorites** (`=`), **Key Bindings** for any row, and settings that are remembered.
 - PlayStation and Switch pads without extra tools, WASD with the menu open, and nine translations.

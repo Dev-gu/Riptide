@@ -1018,6 +1018,7 @@ int buildMenu() {
                         });
                     });
         fillCategories(m, true);
+        m.arrange({"Search All Peds", "Spawn by Model Name...", "Spawn Options", "Clothing"}, "Options");
     };
 
     ui::get(changer).rebuild = [fillCategories](ui::Menu& m) {
@@ -1111,8 +1112,11 @@ int buildMenu() {
 // ---- live preview -----------------------------------------------------------------------------------------
 namespace {
 bool onSpawnList() {
-    if (!g_spawnHere || !g_preview || !ui::isOpen()) return false;
+    if (!g_preview || !ui::isOpen()) return false;
     const int cur = ui::currentMenu();
+    const ui::Item* it = ui::currentItem();  // Favorites, Search All, Spawn by Hash
+    if (it && it->tag && cur != g_catMenu && cur != g_searchMenu && ((it->thing && it->thing->kind == "ped") || it->key == "Spawn Ped")) return true;
+    if (!g_spawnHere) return false;
     return cur == g_catMenu || cur == g_searchMenu;
 }
 
