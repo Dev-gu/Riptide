@@ -238,6 +238,9 @@ bool itemColour(uint32_t item, uint8_t* r, uint8_t* g, uint8_t* b);
 }  // namespace vmods
 // Auto Drive, Paint & Nitrous, Mod Shop, Saved Vehicles and vehicle presets: ported from Kerosene 0.12 (MIT).
 namespace vautodrive {
+void labWander();
+void labSet(int kmh, int style);
+void labLane(float x, float y, float toX, float toY, float speed);
 int buildMenu();
 void tick(double now);
 void start(); void stop(); void toggle();

@@ -19,9 +19,14 @@
 // (TASK_BOAT_MISSION), helicopters (TASK_HELI_MISSION, lands at the end) and planes (TASK_PLANE_MISSION) get the game's
 // own pilot tasks with GTA V's arguments: not yet checked in game (the menu says so).
 // UI fiber (vehicles::tick, menu actions, the hotkey).
+// Since Riptide 1.10.0 cars in the Fast and Aggressive styles are driven by Riptide's own driver (drivepilot.cpp), which sees
+// traffic and plans round it; the rest above still holds for Calm, Off-Road, bikes, boats and aircraft. In cars, Calm and
+// Off-Road get collision braking on top of the game's AI.
 // Ported to Riptide 1.9.0 from Kerosene 0.12 (MIT, ACDevkit); the credits above are its own.
 #include "kerosene.h"
 #include "persist.h"
+#include "drivesense.h"
+#include "drivepilot.h"
 
 namespace vautodrive {
 namespace {
@@ -148,9 +153,33 @@ float cruise() {
     return float(kmh) / 3.6f;
 }
 
+bool g_pilot = false;          // Riptide's driver has the wheel
+double g_noPilotUntil = 0, g_lastTick = 0;
 float arriveAt() { return air() ? kArriveAir : kArrive; }
 
+// Riptide's own driver (drivepilot.cpp) takes cars on the road in the fast styles; the game's AI has the rest.
+bool piloted() { return g_kind == Kind::Car && (g_style == 1 || g_style == 2) && dsense::self().halfW > 0.6f && util::now() > g_noPilotUntil; }
+dpilot::Manner manner() {
+    dpilot::Manner m;
+    if (g_style == 2) {
+        m.side = 9.f; m.past = 28.f; m.bend = 12.f; m.push = 7.f; m.brake = 8.f; m.gap = 0.3f; m.room = 0.45f; m.crossing = 90.f; m.oncoming = true;
+    } else {
+        m.side = 7.f; m.bend = 8.5f; m.push = 5.f; m.brake = 6.f; m.gap = 0.6f; m.room = 0.5f; m.crossing = 60.f;
+    }
+    return m;
+}
+
 void giveTask(const Ped& me, const Vehicle& v) {
+    if (piloted()) {
+        TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
+        VEHICLE::SET_VEHICLE_ENGINE_ON(v, TRUE, TRUE, FALSE);
+        if (!g_pilot) dpilot::begin(v, manner(), g_dest, g_target == Target::Wander);
+        dpilot::set(manner(), g_speedKmh / 3.6f);
+        g_pilot = true;
+        return;
+    }
+    if (g_pilot) dpilot::end();
+    g_pilot = false;
     const Style& s = style();
     const float speed = cruise();
     const Vector3 zero{};
@@ -194,9 +223,14 @@ void setTarget(const Vector3& wp, const Vector3& carAt) {
 void end(const char* why) {
     if (g_phase == Phase::Off) return;
     g_phase = Phase::Off;
+    if (g_pilot) util::log("pilot: %s", dpilot::state().c_str());
+    dpilot::end();
+    g_pilot = false;
     const Ped me = game::me();
     if (game::exists(me)) TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);  // not _IMMEDIATELY: that would pull you out of the seat
     g_car = Vehicle();
+    util::log("drive: ended: %s", dsense::summary().c_str());
+    dsense::end();
     if (why && *why) util::notify(why);
 }
 
@@ -247,9 +281,12 @@ void begin(Target t, const Vector3& to, const std::string& label) {
     g_label = label;
     if (t != Target::Wander) setTarget(to, at);
     g_car = v;
+    dsense::begin(v);
     g_phase = Phase::Driving;
     g_since = util::now();
     g_next = 0;
+    g_pilot = false;
+    g_noPilotUntil = 0;
     g_stillSince = -1;
     g_retries = 0;
     giveTask(me, v);
@@ -307,6 +344,27 @@ void tick(double now) {
     if (g_phase == Phase::Off) return;
     // Your own keys take over at once (every frame, not only on the checks below), unless the menu has them.
     if (now - g_since > kGrace && !ui::isOpen() && driveKeyDown()) return end("Auto Drive off: you're driving");
+    const float dt = float(std::clamp(now - g_lastTick, 0.0, 0.1));
+    g_lastTick = now;
+    if (game::exists(g_car)) {
+        const int hits = dsense::contacts();
+        dsense::update(now);
+        if (g_pilot && dsense::contacts() > hits) dpilot::contact();
+        if (g_pilot && g_phase == Phase::Driving && game::vehicle() == g_car) {
+            const dpilot::Step st = dpilot::update(now, dt);
+            if (st == dpilot::Step::Arrived) return arrive(game::me(), g_car, now);
+            if (st == dpilot::Step::Stuck && dpilot::putBack()) util::notify("Auto Drive: stuck, so it's back on the road");
+            else if (st == dpilot::Step::Lost || st == dpilot::Step::Stuck) {  // no road here: the game's driver for a while
+                g_noPilotUntil = now + 8;
+                util::log("autodrive: no road found, the game's driver for a while");
+                giveTask(game::me(), g_car);
+            }
+        } else if (!g_pilot && g_phase == Phase::Driving && piloted()) {
+            giveTask(game::me(), g_car);
+        } else if (!g_pilot && g_phase == Phase::Driving && g_kind == Kind::Car) {
+            dpilot::guard(g_car, dt);  // the game's AI is driving: it brakes late
+        }
+    }
     if (now < g_next) return;
     g_next = now + (g_phase == Phase::Driving || g_phase == Phase::Landing ? kCheckEvery : 0.1);
 
@@ -353,6 +411,7 @@ void tick(double now) {
         }
         if (flatDist(wp, g_wp) > kRetarget) {  // a new waypoint: go there instead
             setTarget(wp, at);
+            g_pilot = false;  // a new route
             g_retries = 0;
             g_stillSince = -1;
             giveTask(me, v);
@@ -371,7 +430,7 @@ void tick(double now) {
     // Standing still. Waiting behind another vehicle (a red light, a queue) isn't stuck: the timer only runs with nothing
     // just ahead, and then it backs up only when nothing is just behind (it backed into the car behind at red lights in
     // testing); otherwise it only gives the task again. After kMaxRetries in a row, give up. Aircraft: the task again.
-    if (speed < 0.5f) {
+    if (speed < 0.5f && !g_pilot) {
         const bool ahead = !air() && vehicleNear(game::offset(v, 0.f, 6.5f, 0.f));
         if (g_stillSince < 0 || (ahead && now - g_stillSince < kQueueMax)) {
             if (g_stillSince < 0) g_stillSince = now;
@@ -447,17 +506,46 @@ int buildMenu() {
         .action("Cruise Around", "No destination: the car drives around the city by itself, keeping to the roads, until you take "
                 "the wheel or stop it. For filming. Cars only.", [] { begin(Target::Wander, Vector3{}, ""); })
         .action("Stop Auto Drive", "Gives the wheel back to you.", [] { stop(); })
-        .integer("Auto Drive Speed", &g_speedKmh, 30, 200, 10, "%d km/h", "The speed the car keeps on the way (it slows for "
-                 "corners and near the end). Changes at once, also while driving, and is remembered.", [] { applyChange(); })
-        .list("Driving Style", &g_style, styles, "Calm keeps to the traffic rules; Fast goes round traffic and through red lights; "
-              "Aggressive drives as fast as it can, dirt tracks too; Off-Road goes the shortest way, across fields. Changes at once, also while "
-              "driving, and is remembered.", [] { applyChange(); })
+        .integer("Auto Drive Speed", &g_speedKmh, 30, 300, 10, "%d km/h", "The most it drives (it slows for corners, traffic and the end). "
+                 "190 is about 120 mph. Changes at once, also while driving, and is remembered.", [] { applyChange(); })
+        .list("Driving Style", &g_style, styles, "Calm obeys traffic and stops at lights. Fast watches the cars around you, changes lanes and brakes to "
+              "miss them, and runs red lights. Aggressive does the same with smaller gaps and oncoming lanes. Off-Road goes the shortest way. Changes at once.", [] { applyChange(); })
         .info("Vehicle Type", "What Auto Drive takes it for: Car (roads), Boat, Helicopter (lands at the end) or Plane (hands "
               "you the controls at the end, at least 250 km/h).", [] {
             const Vehicle v = game::vehicle();
             return v.valid() ? i18n::tr(kindName(kindOf(v))) : std::string("-");
         });
     return id;
+}
+
+void labWander() { begin(Target::Wander, Vector3{}, ""); }
+void labSet(int kmh, int style) {
+    g_speedKmh = std::clamp(kmh, 30, 400);
+    g_style = std::clamp(style, 0, kStyleCount - 1);
+    applyChange();
+}
+
+// Your car onto the road nearest X, Y, in the direction of its lanes; on a two-way road the one facing TOX, TOY.
+void labLane(float x, float y, float toX, float toY, float speed) {
+    const Vehicle v = game::vehicle();
+    dsense::Edge e;
+    if (!game::exists(v)) return;
+    bool found = false;
+    for (const float z : {game::coords(v).z, 3.f, 14.f})
+        if (!found) found = dsense::closestRoad(game::vec(x, y, z), &e) && std::hypot(e.a.x - x, e.a.y - y) < 60.f;
+    VEHICLE::SET_VEHICLE_FIXED(v);
+    if (!found) {  // not loaded yet: go there, then ask again
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v, game::vec(x, y, 60.f), FALSE, FALSE, FALSE, 0.f);
+        ENTITY::SET_ENTITY_VELOCITY(v, Vector3{});
+        return util::log("lab: no road there yet");
+    }
+    Vector3 a = e.a, b = e.b;
+    const bool want = (b.x - a.x) * (toX - a.x) + (b.y - a.y) * (toY - a.y) > 0;
+    if (e.ahead == 0 || (e.against > 0 && !want)) std::swap(a, b);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v, game::vec(a.x, a.y, a.z + 0.8f), FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_HEADING(v, std::atan2(-(b.x - a.x), b.y - a.y));
+    const float l = std::max(0.1f, game::dist(a, b));
+    ENTITY::SET_ENTITY_VELOCITY(v, game::vec((b.x - a.x) / l * speed, (b.y - a.y) / l * speed, 0));
 }
 
 void labGo(float x, float y, bool place) {
@@ -476,12 +564,12 @@ void labGo(float x, float y, bool place) {
 std::string labState() {
     const Vehicle v = game::vehicle();
     static const char* const phases[] = {"off", "driving", "reversing", "stopping", "landing"};
-    return util::fmt("%s, %s, speed %.1f m/s, %.0f m to go, retries %d, style %d at %d km/h", phases[int(g_phase)], kindName(g_kind),
+    return util::fmt("%s, %s, speed %.1f m/s, %.0f m to go, retries %d, style %d at %d km/h", phases[int(g_phase)], g_pilot ? dpilot::state().c_str() : kindName(g_kind),
                      v.valid() ? ENTITY::GET_ENTITY_SPEED(v) : 0.f, v.valid() ? flatDist(game::coords(v), g_dest) : 0.f, g_retries, g_style, g_speedKmh);
 }
 
 const persist::Reg kPrefs([] {
-    persist::addInt("auto_drive_speed", &g_speedKmh, 30, 200);
+    persist::addInt("auto_drive_speed", &g_speedKmh, 30, 300);
     persist::addInt("auto_drive_style", &g_style, 0, kStyleCount - 1);
 });
 

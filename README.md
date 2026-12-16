@@ -14,11 +14,16 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
+## What's new in 1.10
+
+- **Auto Drive, rewritten**: it sees the cars around you, changes lanes to pass and brakes when there's no way round, up to
+  about 120 mph on the highway. Styles from Calm (obeys traffic) to Aggressive, and it gets itself out when it's stuck.
+
 ## What's new in 1.9
 
 - **Search**: type what you want at the top of the menu and use the option right there. It finds cars and places too.
 - **Pinned Options**: press F on any option (hold A on a controller) to keep it at the top of the main menu.
-- **Auto Drive**: your car drives itself through traffic to your map destination, a saved spot or any named place.
+- **Auto Drive**: your car drives itself to your map destination, a saved spot or any named place.
 - **Mod Shop**: every part the game has for your car, with Full Upgrade, Random Look and Back to Stock.
 - **Paint & Nitrous**, and **Saved Vehicles** that come back with the same paint, wheels and parts.
 
@@ -41,7 +46,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 | **Builder Mode** (Page Up) | Fly a free cam and build with any vehicle, ped, animal or object in the game: a see-through ghost stands where you aim, placed with a click. The Library (B) has it all with search and favorites, and Scenes saves what you built. Move & Edit mode picks up anything already there and carries it. Turn, tilt, roll, flip, raise, copy, undo, delete. Game controls are blocked while you build; every key and controller button can be rebound. |
 | **Spawners with live previews** | Vehicles, peds and objects stand see-through where they will appear, with their hitbox. Move them left, right, out and up, turn and flip them before you spawn. Spawned cars stay yours (owned, unlocked, not stolen). |
 | **Search & pins** | One search for every option, vehicle and place, usable straight from the results. Pin what you use most to the main menu. |
-| **Auto Drive** | Drives you to the map destination, a saved location or a named place, or cruises around. Calm, Fast, Aggressive or Off-Road; any driving key takes the wheel back. Tested in cars. |
+| **Auto Drive** | Drives you to the map destination, a saved location or a named place, or cruises around. Calm obeys traffic; Fast and Aggressive see the cars around you and dodge them; Off-Road goes the shortest way. Any driving key takes the wheel back. Tested in cars. |
 | **Mod Shop** | Every part the game lists for your vehicle, paint in any color, nitrous (N, or L3), and saved vehicles that come back as you built them. |
 | **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
 | **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |

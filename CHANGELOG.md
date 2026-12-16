@@ -1,5 +1,25 @@
 # Riptide changelog
 
+## 1.10.0 (2026-12-16)
+
+**Auto Drive, rewritten**
+
+- **It sees traffic now.** In the Fast and Aggressive styles Riptide drives the car itself instead of leaving it to the game's
+  driver. It sees every vehicle up to about 300 m ahead, people and obstacles too, plans a few seconds ahead 20 times a second, changes lanes to
+  pass and brakes when there's no way round.
+- **Fast on highways.** Set to 190 km/h (about 120 mph), it averaged about 135 km/h (85 mph) through highway traffic in the
+  last test trips. 1.9.0 averaged 87 km/h (54 mph) on the same road.
+- **Styles.** Calm obeys traffic and stops at lights. Fast passes and runs red lights. Aggressive leaves smaller gaps and uses
+  oncoming lanes. Off-Road goes the shortest way. Calm and Off-Road still use the game's driver, now with collision braking.
+- **Gets itself out.** Stuck, it backs up and goes round. Boxed in for about 45 seconds, it puts the car back on the road nearby and
+  says so.
+- The speed setting goes up to 300 km/h.
+
+**Good to know**
+
+- It isn't perfect: traffic can still drive into you, and it can wait a while in city queues.
+- Motorcycles, boats, helicopters and planes still use the game's driver.
+
 ## 1.9.0 (2026-12-16)
 
 **Search and Pinned Options**

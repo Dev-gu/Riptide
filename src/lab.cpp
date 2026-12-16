@@ -437,9 +437,12 @@ void run(const std::vector<std::string>& lines) {
             util::log("lab: %s", ui::labRows().c_str());
             continue;
         }
-        if (cmd == "drive") {  // drive [go|stop]: Auto Drive's state, or start to the waypoint / stop
+        if (cmd == "drive") {  // drive [go|stop|wander]: Auto Drive's state, or start to the waypoint / cruise / stop; set KMH STYLE; lane X Y TOX TOY [SPEED]
             if (arg(1) == "go") vautodrive::start();
             else if (arg(1) == "stop") vautodrive::stop();
+            else if (arg(1) == "wander") vautodrive::labWander();
+            else if (arg(1) == "set") vautodrive::labSet(atoi(arg(2).c_str()), atoi(arg(3).c_str()));
+            else if (arg(1) == "lane") vautodrive::labLane(float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), float(atof(arg(4).c_str())), float(atof(arg(5).c_str())), float(atof(arg(6).c_str())));
             else if (arg(1) == "to" || arg(1) == "road") vautodrive::labGo(float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), arg(1) == "road");
             util::log("lab: autodrive: %s", vautodrive::labState().c_str());
             continue;
