@@ -21,6 +21,8 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 - **Favorites**: press F on any vehicle, ped, animal or object in a list (hold A on a controller) to keep it at hand, in the
   spawners and in Builder Mode.
 - **Scenes**: save everything you've built under a name, and load it again any time, where it was or where you are.
+- **Punches with weight**: people tumble depending on where your fist or foot meets them, one swing launches one person, and
+  nobody flies unless you really swing.
 
 ## What's new in 1.7
 
