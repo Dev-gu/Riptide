@@ -1,9 +1,9 @@
-<p align="center"><img src="docs/riptide-logo.png" alt="Riptide" width="640"></p>
+<p align="center"><img src="docs/portwatch/banner.jpg" alt="Riptide: the neon logo over three supercars on Ocean Beach" width="900"></p>
 
 <p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b><br>
 Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
 
-<p align="center"><img src="docs/screenshots/menu-esp-hitboxes.jpg" alt="Riptide's main menu with ESP and hitboxes in game" width="820"></p>
+<p align="center"><img src="docs/screenshots/menu-beach.jpg" alt="Riptide's main menu in game, on Ocean Beach" width="820"></p>
 
 Riptide is one menu for everything: spawning, building, superpowers, teleports, money, outfits, ESP and hitboxes,
 world effects and a free-cam map builder. Open it with one key (or RB + d-pad left), change what you like while you play,
@@ -56,8 +56,10 @@ Everything else is in the [changelog](CHANGELOG.md).
 
 ## Screenshots
 
-| Builder Mode: Move & Edit, pointing at a car | Carrying a motorbike to a new spot |
+| Orbital strike | Meteor strike |
 |---|---|
+| ![Orbital strike](docs/screenshots/orbital-strike.jpg) | ![Meteor strike](docs/screenshots/meteor-strike.jpg) |
+| **Builder Mode: Move & Edit, pointing at a car** | **Carrying a motorbike to a new spot** |
 | ![Move & Edit hover](docs/screenshots/move-edit-hover.png) | ![Carrying a bike](docs/screenshots/move-edit-carry.png) |
 | **Builder Mode's Library, with favorites** | **Placing a car** |
 | ![Builder Mode's Library](docs/screenshots/builder-library.jpg) | ![Builder Mode](docs/screenshots/builder-mode.jpg) |
@@ -67,6 +69,8 @@ Everything else is in the [changelog](CHANGELOG.md).
 | ![Four color themes](docs/screenshots/menu-themes.jpg) | ![Vehicle preview](docs/screenshots/vehicle-preview.jpg) |
 | **Object Spawner live preview** | **Fun: meteors, black hole, tornado, orbital strike** |
 | ![Object preview](docs/screenshots/object-preview.jpg) | ![Fun effects](docs/screenshots/fun-effects.png) |
+| **ESP and hitboxes** | |
+| ![ESP and hitboxes](docs/screenshots/menu-esp-hitboxes.jpg) | |
 
 ## Install
 
