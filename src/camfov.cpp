@@ -206,6 +206,15 @@ const persist::Reg kPrefs([] {
 });
 }  // namespace
 
+// After a hot reload the copy before this one puts the game's code back a moment after this one starts: up to 10 seconds
+// for that, before a changed store counts as another mod's.
+bool reloading(double now) {
+    static const double until = now + 10.0;
+    const uint64_t base = reinterpret_cast<uint64_t>(getGameBase());
+    uint8_t op = 0;
+    return now < until && base && peek(base + kStoreRva, &op, 1) && op == 0xE9;
+}
+
 void tick(double) {
     static double last = util::now();
     const double now = util::now();
@@ -220,6 +229,7 @@ void tick(double) {
         return;
     }
     if (g_state < 0) return;
+    if (g_state == 0 && reloading(now)) return;
     if (!g_patched && !patch()) {
         util::notify("Camera FOV can't run: %s", g_why.c_str());
         return;

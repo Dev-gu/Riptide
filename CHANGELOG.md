@@ -1,5 +1,10 @@
 # Riptide changelog
 
+## 1.12.2 (2026-12-16)
+
+- Vehicle Spawner is at the top of the Vehicles page; it was at the bottom.
+- Camera FOV no longer locks itself off when Riptide is reloaded while the game runs.
+
 ## 1.12.1 (2026-12-16)
 
 **The submenus are back**

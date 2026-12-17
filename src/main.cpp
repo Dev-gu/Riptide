@@ -137,7 +137,7 @@ void buildMenus() {
         .link("Vehicle Spawner", vspawner, "Every vehicle by category, with police, coast guard, military and taxi "
               "versions, and a live preview you can move, turn and flip.")
         .link("Trackers in Any Car", trackersM, "No tracker in any car you get into, and the car stops counting as stolen.");
-    first(vehicleM, 1);
+    first(vehicleM, 2);
     ui::get(teleportM)
         .link("Free Cam & No Clip", creator, "Fly the camera or yourself through everything; Ghost Observer; move to the camera.");
     ui::get(worldM)

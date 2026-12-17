@@ -12,7 +12,7 @@
 #define KEROSENE_VERSION_MINOR  11
 #define KEROSENE_VERSION_PATCH  0
 #define KEROSENE_VERSION_TAG    ""
-#define KEROSENE_VERSION_STRING "1.12.1"
+#define KEROSENE_VERSION_STRING "1.12.2"
 #define RIPTIDE_BASED_ON        "Kerosene 0.13.0-alpha"
 
 // The one game build every address-free native id in this plugin was checked against.
