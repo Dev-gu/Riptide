@@ -1,5 +1,12 @@
 # Riptide changelog
 
+## 1.13.0 (2026-12-17)
+
+- Install Update (Settings > Advanced): downloads the newest Riptide for your launcher (VODKA, LARP or darner) from
+  GitHub, checks it against GitHub's SHA-256, and installs it. Your settings stay, and the old Riptide.asi is kept in
+  Riptide\backup. Restart the game after. It only runs when you press it.
+- The "new version is out" message now points to Install Update.
+
 ## 1.12.2 (2026-12-16)
 
 - Vehicle Spawner is at the top of the Vehicles page; it was at the bottom.

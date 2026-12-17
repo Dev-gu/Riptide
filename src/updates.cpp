@@ -16,6 +16,7 @@
 // gives it back with FreeLibraryAndExitThread. Every network step has a timeout (4 s to connect, 6 s for the answer),
 // so it ends within about half a minute at worst; the game never waits for it.
 #include "kerosene.h"
+#include "selfupdate.h"
 
 #include <atomic>
 #include <cctype>
@@ -234,7 +235,7 @@ void finish() {
               c > 0 ? "an update is out" : c == 0 ? "up to date" : "this build is newer");
     if (g_state == State::Outdated && !g_told) {
         g_told = true;
-        util::notify(i18n::tr("Riptide %s is out (you have v%s): github.com/Dev-gu/Riptide/releases").c_str(),
+        util::notify(i18n::tr("Riptide %s is out (you have v%s): Settings > Advanced > Install Update").c_str(),
                      latestText().c_str(), KEROSENE_VERSION_STRING);
     }
 }
@@ -273,6 +274,61 @@ void tick(double now) {
         finish();
     }
     ui::settings.versionState = g_enabled ? int(g_state) : 0;
+#if defined(_WIN32) && defined(_MSC_VER)
+    static selfupdate::Phase shown = selfupdate::Phase::Idle;  // tell the player once when an install ends
+    const selfupdate::Phase p = selfupdate::phase();
+    if (p != shown) {
+        if (shown == selfupdate::Phase::Working) util::notify("Install Update: %s", selfupdate::message().c_str());
+        shown = p;
+    }
+#endif
+}
+
+namespace {
+void logLine(const char* line) { util::log("%s", line); }
+}  // namespace
+
+void install() {
+#if defined(_WIN32) && defined(_MSC_VER)
+    const char* flavor = nullptr;
+    switch (ui::layer()) {
+        case ui::Layer::Vodka: flavor = "vodka"; break;
+        case ui::Layer::Darner: flavor = "darner"; break;
+        case ui::Layer::Larp: flavor = "larp"; break;
+        default: break;
+    }
+    if (!flavor) return util::notify("Install Update: there's no Riptide zip for %s; update by hand", ui::layerName());
+    if (selfupdate::phase() == selfupdate::Phase::Installed)
+        return util::notify("Install Update: %s", selfupdate::message().c_str());
+    if (selfupdate::phase() == selfupdate::Phase::Working) return util::notify("Install Update: already working");
+    HMODULE self = nullptr;
+    wchar_t path[MAX_PATH] = {};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&install), &self) ||
+        !GetModuleFileNameW(self, path, MAX_PATH) || GetLastError() == ERROR_INSUFFICIENT_BUFFER)
+        return util::notify("Install Update: couldn't find Riptide's folder");
+    std::wstring dir = path;
+    dir.erase(dir.find_last_of(L'\\') + 1);
+    selfupdate::Job job;
+    job.modsDir = dir;
+    job.flavor = flavor;
+    job.current = KEROSENE_VERSION_STRING;
+    job.log = logLine;
+    if (!selfupdate::start(job)) return util::notify("Install Update: couldn't start");
+    util::notify("Install Update: getting the newest Riptide from GitHub...");
+#else
+    util::notify("Install Update: not in the simulator");
+#endif
+}
+
+std::string installStatus() {
+#if defined(_WIN32) && defined(_MSC_VER)
+    const selfupdate::Phase p = selfupdate::phase();
+    if (p == selfupdate::Phase::Working) return selfupdate::message();
+    if (p == selfupdate::Phase::Installed) return i18n::tr("restart the game");
+    if (p == selfupdate::Phase::Failed) return i18n::tr("didn't work (see the message)");
+#endif
+    return g_state == State::Outdated ? latestText() + " " + i18n::tr("is out") : std::string();
 }
 
 void checkNow() {

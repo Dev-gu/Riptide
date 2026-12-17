@@ -74,3 +74,4 @@ tools/pricedown_preview.png
 /riptide-*.png
 # a menu dump the simulator writes when run from tests/sim (docs/menu.json is the one kept)
 tests/sim/menu.json
+tests/selfupdate/out/

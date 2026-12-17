@@ -476,6 +476,10 @@ int buildMenu() {
             util::notify("Checking for updates...");
         })
         .val([] { return updates::status(); })
+        .action("Install Update", "Downloads the newest Riptide for your launcher from GitHub, checks it, and installs it. "
+                "Your settings stay; the old version is kept in Riptide\\backup. Restart the game after.", [] { updates::install(); })
+        .val([] { return updates::installStatus(); })
+        .markNew("1.13.0")
         .link("Addon Settings", addons::settingsMenu(), "Switch addons on and off, rescan for new ones, their limits.")
         .link("Diagnostics", diag, "What this game build supports, checked live.")
         .action("Reload Data Files", "Re-read vehicles.txt, peds.txt, bookmarks.txt and locations.txt from the Riptide folder.", [] {

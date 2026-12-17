@@ -142,7 +142,9 @@ folder, World > Spotify Radio turns it on and off. Riptide doesn't include it.
 
 ### Updating and uninstalling
 
-Copy the new files over the old ones. Your settings, outfits and saved spots live in the `Riptide` folder and are not
+From 1.13.0 on, Riptide tells you when a new version is out, and **Settings > Advanced > Install Update** installs it:
+it downloads your launcher's zip from this repo's latest release, checks it against GitHub's SHA-256, and copies it in
+(the old `Riptide.asi` goes to `Riptide\backup`). Restart the game after. By hand: copy the new files over the old ones. Your settings, outfits and saved spots live in the `Riptide` folder and are not
 in the zip, so they're kept. To uninstall, delete `Riptide.asi` and the `Riptide` folder (and `ViceHook.dll` if no
 other mod uses it).
 

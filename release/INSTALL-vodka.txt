@@ -61,7 +61,11 @@ KEYS
 UPDATING
 --------
 
-Copy the new "mods" folder over the old one and replace the files. Your settings, saved outfits and saved
+From 1.13.0 on, Riptide can update itself: when a new version is out it says so when the game starts.
+Open Settings > Advanced > Install Update, then restart the game. It downloads the zip for your launcher from
+GitHub, checks it, keeps your settings, and puts the old Riptide.asi in Riptide\backup.
+
+By hand: copy the new "mods" folder over the old one and replace the files. Your settings, saved outfits and saved
 spots are not in the zip, so they are kept. Don't delete the Riptide folder first.
 
 

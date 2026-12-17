@@ -733,6 +733,8 @@ std::string latestText();     // "v0.12.0-alpha", or "" before an answer
 std::string status();         // the row's value: "v0.10.2-alpha (up to date)", "checking...", "couldn't check"
 bool newer(const std::string& a, const std::string& b);  // version a after b (tests)
 bool valid(const std::string& tag);
+void install();               // Settings > Advanced > Install Update (selfupdate.cpp, 1.13.0)
+std::string installStatus();  // that row's value
 }  // namespace updates
 namespace remember {
 bool& enabled();          // Settings > Remember Options
