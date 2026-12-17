@@ -133,7 +133,7 @@ static uint32_t g_originalChar = 0;  // its persistent-character hash, to get it
 static bool g_borrowedNpc = false;   // you control an NPC that was already in the world (Play as Nearest NPC)
 static bool g_away = false;          // Kerosene moved you off your story character and you aren't back yet (any game run)
 static std::vector<std::pair<uint32_t, uint64_t>> g_storyModels;  // models seen on Jason and Lucia while you were them
-static std::vector<uint64_t> g_becameModels;  // models Kerosene put you in (latest last): never learned as a lead's body
+static std::vector<uint64_t> g_becameModels;  // models Riptide put you in (latest last): never learned as a lead's body
 static int g_swappedFrom = -1;       // the lead Match Body swapped you away from (1 Jason, 0 Lucia), -1 none (0.12.0, state.ini)
 
 static std::string storyModelKey(uint32_t hash) { return util::fmt("story_model.%08X", hash); }
@@ -182,6 +182,13 @@ static int leadOf(const Ped& p) {
     const uint32_t c = charOf(p);
     return c == kJason ? 1 : c == kLucia ? 0 : -1;
 }
+// The leads' own bodies, known for sure (player_story000_00 / _01, in game): never taken for a model you became. Spawning
+// "Lucia (Player Model)" with Change Model put Lucia's own body on the became list, and from then on Kerosene never
+// learned it as hers (logged every 2 s) and took her own body for "not theirs" (0.13.1).
+constexpr uint64_t kLuciaBody = 0x6B13B6B43F959856ull, kJasonBody = 0xFBF1DAE41545B75Dull;
+static bool ownBody(uint32_t hash, uint64_t model) {
+    return (hash == kLucia && model == kLuciaBody) || (hash == kJason && model == kJasonBody);
+}
 static bool becameModel(uint64_t model) {
     return std::find(g_becameModels.begin(), g_becameModels.end(), model) != g_becameModels.end();
 }
@@ -198,8 +205,12 @@ static void noteStoryModel(uint32_t hash, uint64_t model) {
     int n = 0;
     for (const auto& m : g_storyModels) n += m.first == hash;
     if (n >= 6) return;  // a lead has very few bodies; more is something else
-    if (becameModel(model)) {  // a body Kerosene gave you, kept by the game for the lead (a save made as a model)
-        util::log("story model: 0x%016llX on 0x%08X is a model you became, not theirs: not learned", (unsigned long long)model, hash);
+    if (becameModel(model) && !ownBody(hash, model)) {  // a body Kerosene gave you, kept by the game for the lead (a save made as a model)
+        static std::vector<std::pair<uint32_t, uint64_t>> said;  // once per body: this is asked every 2 s
+        if (std::find(said.begin(), said.end(), std::make_pair(hash, model)) == said.end()) {
+            said.emplace_back(hash, model);
+            util::log("story model: 0x%016llX on 0x%08X is a model you became, not theirs: not learned", (unsigned long long)model, hash);
+        }
         return;
     }
     g_storyModels.emplace_back(hash, model);
@@ -209,6 +220,7 @@ static void noteStoryModel(uint32_t hash, uint64_t model) {
 // Is `model` the body of story character `hash`? 1 yes, 0 no, -1 not known (nothing learned for it yet).
 static int storyModelMatch(uint32_t hash, uint64_t model) {
     if (!model) return -1;
+    if (ownBody(hash, model)) return 1;
     bool any = false;
     for (const auto& m : g_storyModels) {
         if (m.first != hash) continue;
@@ -713,6 +725,11 @@ bool switchLead(bool toJason, std::string* why) {
     vh::invoke<uint64_t>(kChangePlayerPed, player(), target, FALSE, FALSE, FALSE);
     bool moved = false;
     for (int i = 0; i < 40 && !(moved = me() == target); ++i) WAIT(50);
+    if (!moved) {  // 0.13.1 (#177): as Restore does, once more with a fresh switch before giving up
+        util::log("lead switch to %s: control didn't move with the swap's switch: trying a fresh one", name.c_str());
+        vh::invoke<uint64_t>(kChangePlayerPed, player(), target, TRUE, FALSE, FALSE);
+        for (int i = 0; i < 40 && !(moved = me() == target); ++i) WAIT(50);
+    }
     if (!moved) return fail(util::fmt(i18n::tr("the game didn't switch to %s").c_str(), i18n::tr(name).c_str()));
     WAIT(150);  // a few frames after the switch, then trade places
     if (exists(from)) teleport(from, offset(from, -3.0f, 0.f, 0.f));  // the one you left: a step to your other side
@@ -727,6 +744,25 @@ bool switchLead(bool toJason, std::string* why) {
         util::notify(i18n::tr("%s wasn't out in the world, so Riptide brought them in for the swap. If this part of the story "
                               "is the other one's, swap back before starting a mission or saving").c_str(), i18n::tr(name).c_str());
     return true;
+}
+
+// 0.13.1 (#177): whose own body `key` is: 1 Jason's, 0 Lucia's, -1 neither. Their known bodies (and what the game keeps
+// for them), or the body the game has each lead in now when that isn't a model Riptide put anyone in. Picking one in the
+// Model Changer used to make a copy of it, which the game still took for the lead you were: "Become Jason" as Lucia left
+// you Lucia to the game, the story and the menu, with no way to Jason but Swap Character.
+int leadOfModel(uint64_t key) {
+    if (!key) return -1;
+    loadOriginal();
+    for (int l : {1, 0})  // their own bodies first: one lead can't have learned the other's
+        if (ownBody(l ? kJason : kLucia, key)) return l;
+    for (int l : {1, 0})
+        if (storyModelMatch(l ? kJason : kLucia, key) == 1) return l;
+    if (becameModel(key)) return -1;
+    for (int l : {1, 0}) {
+        const Ped p = storyPedNow(l ? kJason : kLucia);
+        if (exists(p) && modelOf(p) == key) return l;
+    }
+    return -1;
 }
 
 // The swap Kerosene made by itself (0.12.0). Before this build nothing remembered it: Match Body swapped Jason to Lucia
@@ -1136,7 +1172,7 @@ bool restorable() {
     loadOriginal();
     if (transformed() || awayCheck() == 2) return true;
     // Nothing remembered (state.ini deleted, or from an older build), and you aren't Jason or Lucia in a body Kerosene
-    // knows as theirs: still worth a try, but only on what's known, never on a guess. The ped is in a model Kerosene put
+    // knows as theirs: still worth a try, but only on what's known, never on a guess. The ped is in a model Riptide put
     // you in, or the leads' own bodies are known and this isn't one of them. (Without either, "not a lead" can be a
     // story ped the records don't name, and moving control off it would be the wrong thing.)
     const Ped m = me();
@@ -1270,6 +1306,11 @@ bool spawnedByKerosene(const Entity& e) {
 bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out) {
     std::string why;
     if (!vspawn::vehicle(key, pos, heading, out, &why)) {
+        // 0.13.1: one the game is still making isn't asked for again (it would land too: a second one later).
+        if (vspawn::lastTimedOut()) {
+            util::log("create vehicle 0x%016llX: %s; not asked for again", (unsigned long long)key, why.c_str());
+            return false;
+        }
         util::log("create vehicle 0x%016llX: %s; trying ViceHook's spawnVehicle", (unsigned long long)key, why.c_str());
         if (!spawnVehicle(key, pos, heading, out) || !out->valid()) return false;
     }
@@ -1284,6 +1325,11 @@ bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out) {
 bool createObject(uint64_t key, Vector3 pos, Object* out) {
     std::string why;
     if (!vspawn::object(key, pos, out, &why)) {
+        // 0.13.1: one the game is still making isn't asked for again (it would land too: a second one later).
+        if (vspawn::lastTimedOut()) {
+            util::log("create object 0x%016llX: %s; not asked for again", (unsigned long long)key, why.c_str());
+            return false;
+        }
         util::log("create object 0x%016llX: %s; trying ViceHook's spawnObject", (unsigned long long)key, why.c_str());
         if (!spawnObject(key, pos, out) || !out->valid()) return false;
     }
@@ -1301,6 +1347,11 @@ bool createPed(uint64_t key, Vector3 pos, float heading, Ped* out) {
     std::string why;
     // The game's async create leaves new peds invisible until a script shows them.
     if (!vspawn::ped(key, pos, heading, out, &why)) {
+        // 0.13.1: one the game is still making isn't asked for again (it would land too: a second one later).
+        if (vspawn::lastTimedOut()) {
+            util::log("create ped 0x%016llX: %s; not asked for again", (unsigned long long)key, why.c_str());
+            return false;
+        }
         util::log("create ped 0x%016llX: %s; trying ViceHook's spawnPed", (unsigned long long)key, why.c_str());
         if (!spawnPed(key, pos, heading, out) || !out->valid()) return false;
     }

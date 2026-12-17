@@ -52,7 +52,7 @@ struct Request {
     std::function<void(const Vehicle&)> then;    // run on the new vehicle after its version (Saved Vehicles, 0.11.1)
 };
 
-// Versions (0.9.2): the preset Kerosene put on each car it made or changed, so capturing it keeps it.
+// Versions (0.9.2): the preset Riptide put on each car it made or changed, so capturing it keeps it.
 struct Version { Vehicle v; uint32_t preset; };
 std::vector<Version> g_versions;
 std::map<uint64_t, int> g_presetTurn;  // model key ^ row name -> the next of the row's presets
@@ -613,7 +613,7 @@ void spawnNow(uint64_t key, const std::string& label0, const std::string& setup,
     }
     Vehicle v;
     bool ok = game::createVehicle(key, spot.pos, spot.heading, &v);
-    if (!ok) {
+    if (!ok && !vspawn::lastTimedOut()) {  // 0.13.1: never again while the game is still making the first
         util::log("spawn \"%s\": first attempt failed, retrying once", label.c_str());
         WAIT(250);
         game::loadModel(key, 2000);
@@ -803,7 +803,7 @@ void captureCurrent() {
     // livery), so the key alone gave the plain car back. Its kit's presets and its parts are saved with it, under a
     // name you give it; spawned again, the preset that gives those parts is applied.
     vpresets::Setup s;
-    s.preset = presetOf(v);              // a preset Kerosene put on it, if it did
+    s.preset = presetOf(v);              // a preset Riptide put on it, if it did
     s.presets = vpresets::possible(v);   // else the one of its kit's presets that gives its parts, found when spawned
     s.items = vpresets::items(v);
     util::log("capture %s: kit 0x%08X, %zu parts, %zu presets, preset 0x%08X", name.c_str(), vpresets::kitOf(v), s.items.size(),

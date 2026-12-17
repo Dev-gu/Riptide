@@ -1,5 +1,21 @@
 # Riptide changelog
 
+## 1.14.0 (2026-12-17)
+
+**Kerosene 0.13.1 merged in.**
+
+- Jason and Lucia stay themselves after a restart: the game's autosaves wait while you're a model, an animal or an NPC
+  (Hold Saves While a Model), and a load that comes out faceless or invisible repairs itself (Repair Automatically).
+  Both are under Restore Character (Failsafe), on by default.
+- Wear Their Look holds, also when you switch looks, and a look can be changed in the Wardrobe, with clothes included.
+  Wearing Now lists everything your character has on and keeps up.
+- Become Jason / Lucia is the real character swap, and Restore Original Character puts back every piece.
+- Vehicles, animals and model changes work in every part of the story; no stray people or animals after a slow spawn.
+- Controllers and keys work in the game's pause menu, map and photo mode again; stuck keys are named.
+- Fix Game Weather no longer lags.
+- Known by name: vodka-rdna, larp-more-better and SHADDER (with keys that stay off theirs).
+- Not play-tested in game for this release.
+
 ## 1.13.0 (2026-12-17)
 
 - Install Update (Settings > Advanced): downloads the newest Riptide for your launcher (VODKA, LARP or darner) from
