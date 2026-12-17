@@ -1,5 +1,14 @@
 # Riptide changelog
 
+## 1.12.1 (2026-12-16)
+
+**The submenus are back**
+
+- The menu is laid out as in 1.11 again: Health & Abilities, Wanted Level, Movement, Performance, Ammo, Radar and the others have their own
+  pages, without the headings from 1.12.0. The Spooner is back under Spawn & Build.
+- Everything else from 1.12.0 stays: previews everywhere you spawn, and Builder Mode's solid, slimmer bar with the wheel, J and K keys.
+- Your saved options carry over.
+
 ## 1.12.0 (2026-12-16)
 
 **A simpler menu, and previews everywhere**

@@ -1018,7 +1018,6 @@ int buildMenu() {
                         });
                     });
         fillCategories(m, true);
-        m.arrange({"Search All Peds", "Spawn by Model Name...", "Spawn Options", "Clothing"}, "Options");
     };
 
     ui::get(changer).rebuild = [fillCategories](ui::Menu& m) {

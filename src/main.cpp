@@ -152,6 +152,8 @@ void buildMenus() {
     freecam::ghostRow(ui::get(creator));
     ui::get(spawnerM)
         .link("Builder Mode", builderM, "Fly a free cam and place objects, vehicles and peds; pick up and move what's already there.")
+        .link("Spooner", spoonerM, "Place objects, vehicles and peds from a free camera: select, drag, turn, "
+              "edit and attach them. By Kyuhl (Kerosene PR #106).")
         .link("Ped Spawner", peds::spawnerMenu(), "Any ped in front of you, with a live preview: story characters, police, gangs, "
               "animals, by category or by name, and dressed as you like.")
         .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
@@ -172,34 +174,6 @@ void buildMenus() {
         .noSave();  // always starts off, so a fresh game never hides the menu's notifications
     settingsm::hotkeyRow(ui::get(creator), ui::Hotkey::CleanMode, "Clean Recording Hotkey");
     settingsm::hotkeyRow(ui::get(creator), ui::Hotkey::Ghost, "Ghost Observer Hotkey");
-    // Fewer pages to click through: a page of a few rows sits on its parent, under a heading, with what's used most on top.
-    ui::get(builderM)
-        .link("Spooner", spoonerM, "The second editor: drag things with the mouse, type exact positions, change opacity, and attach "
-              "props to a car. By Kyuhl (Kerosene PR #106).")
-        .arrange({"Start Builder Mode", "Library", "Scenes", "Spooner"});
-    ui::absorb(playerM, "Health & Abilities", "Health & Abilities");
-    ui::absorb(playerM, "Wanted Level");
-    ui::absorb(playerM, "Movement");
-    ui::absorb(cameraM, "First Person", "", playerM);
-    ui::get(playerM).arrange({"God Mode", "Heal & Restore Vitals", "Superhuman", "Hulk Mode", "Wardrobe", "Model Changer", "Animations",
-                              "Cash & Bank", "Jason & Lucia", "Camera"});
-    for (const char* page : {"Performance", "Protection & Repair", "Fuel & Keys", "Vehicle Jump"}) ui::absorb(vehicleM, page);
-    ui::get(vehicleM).arrange({"Vehicle Spawner", "Instant Repair", "Flip Upright", "Saved Vehicles", "Auto Drive", "Mod Shop",
-                               "Vehicle Modifications", "Wheels & Tires", "Speedometer", "Trackers in Any Car", "Delete Current Vehicle"});
-    for (const char* page : {"Ammo", "Bullets & Gun Modes"}) ui::absorb(weaponsM, page);
-    for (const char* page : {"Traffic & Peds", "Clear Area", "Mission"}) ui::absorb(worldM, page);
-    ui::get(worldM).arrange({"Time & Weather", "Fun", "Sandbox", "Spotify Radio"});
-    for (const char* page : {"Waypoint Marker", "Radar"}) ui::absorb(visualsM, page);
-    ui::get(visualsM).arrange({"Ped ESP", "Vehicle ESP", "Hitboxes", "Crosshair", "Info Panel"});
-    {   // Sandbox: the toys first, their settings pages after them
-        std::vector<ui::Item>& toys = ui::get(sandboxM).items;
-        const auto mid = std::stable_partition(toys.begin(), toys.end(), [](const ui::Item& it) { return it.type != ui::Type::Link; });
-        const auto n = mid - toys.begin();
-        ui::get(sandboxM).section("Settings for each toy");
-        std::rotate(toys.begin() + n, toys.end() - 1, toys.end());
-    }
-    ui::get(teleportM).arrange({"Teleport to Waypoint", "Undo Last Teleport", "Locations", "Saved Locations", "Free Cam & No Clip",
-                                "Go to Coordinates...", "Teleport to Where You Look Now", "Teleport to Where You Look", "Current Position"});
     ui::get(home).rebuild = [=](ui::Menu& m) {
         m.link("Search All", searchM, "Find anything as you type: every option and page, plus vehicles, peds, "
                "animations and places. Use a result there or press Right to go to it. / opens it anywhere.",
@@ -212,7 +186,7 @@ void buildMenus() {
             .link("Vehicles", vehicleM, "Spawn any vehicle, Auto Drive, the Mod Shop, paint, nitrous, siren, saved cars, "
                   "performance, vehicle jump, fuel and the speedometer.")
             .link("Weapons", weaponsM, "Every weapon by name, custom parts, loadouts, infinite ammo, no recoil, aim assist, explosive rounds and gun modes.")
-            .link("Spawn & Build", spawnerM, "Builder Mode, peds, objects, items, bodyguards, anything by its hash, and the NPC inspector.")
+            .link("Spawn & Build", spawnerM, "Builder Mode, Spooner, peds, objects, items, bodyguards, anything by its hash, and the NPC inspector.")
             .link("Teleport", teleportM, "The waypoint, where you look, 1,400+ named places, saved spots, coordinates, free cam and no clip.")
             .link("World", worldM, "Time and weather, traffic, peds, gravity, reveal the map, Fun, Sandbox and missions.")
             .link("Visuals", visualsM, "ESP for peds and vehicles, hitboxes, waypoint marker, crosshair, minimap blips, radar and the info panel.");

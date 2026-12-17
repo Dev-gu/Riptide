@@ -21,9 +21,7 @@
 
 #include <deque>
 #include <fstream>
-#include <algorithm>
 #include <map>
-#include <set>
 #include <unordered_set>
 
 namespace ui {
@@ -387,16 +385,6 @@ static void refreshThemeLists(const std::vector<std::string>& names) {
             if (it.i == &settings.accent) it.opts = names;
 }
 int currentMenu() { return g_nav.empty() ? -1 : g_nav.back().menu; }
-// Never resting on a heading: on to the next row that way (back, when there is none), with the heading over it in view.
-void skipHeads(Frame& f, const std::vector<Item>& items, int dir) {
-    const int n = int(items.size());
-    for (int tries = 0; tries < 2 && f.sel >= 0 && f.sel < n && items[size_t(f.sel)].head; ++tries, dir = -dir) {
-        int i = f.sel;
-        while (i >= 0 && i < n && items[size_t(i)].head) i += dir;
-        if (i >= 0 && i < n) { f.sel = i; clampScroll(f, n); }
-    }
-    if (f.sel > 0 && f.top == f.sel && items[size_t(f.sel - 1)].head) --f.top;
-}
 const Item* currentItem() {
     if (!g_open || g_nav.empty()) return nullptr;
     const Frame& f = g_nav.back();
@@ -450,49 +438,6 @@ Menu& Menu::link(std::string l, int target, std::string d, std::function<void()>
 Menu& Menu::info(std::string l, std::string d, std::function<std::string()> v) {
     addItem(*this, Type::Info, std::move(l), std::move(d)).value = std::move(v);
     return *this;
-}
-Menu& Menu::section(const std::string& name) {
-    Item& it = addItem(*this, Type::Info, name, "");
-    it.key.clear();
-    it.head = true;
-    return *this;
-}
-Menu& Menu::arrange(const std::vector<std::string>& first, const std::string& rest) {
-    size_t at = 0;
-    for (const std::string& k : first)
-        for (size_t i = at; i < items.size(); ++i)
-            if (items[i].key == k) {
-                std::rotate(items.begin() + ptrdiff_t(at), items.begin() + ptrdiff_t(i), items.begin() + ptrdiff_t(i) + 1);
-                ++at;
-                break;
-            }
-    if (rest.empty()) return *this;
-    const auto mid = std::stable_partition(items.begin() + ptrdiff_t(at), items.end(), [](const Item& it) { return it.type == Type::Link; });
-    const size_t m = size_t(mid - items.begin());
-    if (m == items.size()) return *this;
-    section(rest);
-    std::rotate(items.begin() + ptrdiff_t(m), items.end() - 1, items.end());
-    return *this;
-}
-namespace { std::set<std::string> g_absorbed; }  // keys of links whose rows moved up onto the page they were on
-void absorb(int into, const std::string& key, const std::string& heading, int from) {
-    static std::deque<std::string> names;  // Item::rememberAs points into it
-    std::vector<Item>& links = get(from < 0 ? into : from).items;
-    const auto li = std::find_if(links.begin(), links.end(), [&](const Item& it) { return it.type == Type::Link && it.key == key; });
-    if (li == links.end() || get(li->target).rebuild) return util::log("menu: %s stays a page of its own", key.c_str());
-    const int child = li->target;
-    links.erase(li);
-    Menu& c = get(child);
-    names.push_back(c.rememberAs.empty() ? pageName(child) : c.rememberAs);
-    Menu& m = get(into);
-    m.section(heading.empty() ? key : heading);
-    for (Item& it : c.items) {
-        if (!it.rememberAs) it.rememberAs = names.back().c_str();
-        if (!c.remember) it.remember = false;
-        m.items.push_back(std::move(it));
-    }
-    c.items.clear();
-    g_absorbed.insert(key);
 }
 Menu& Menu::exp() { if (!items.empty()) items.back().badge = Badge::Exp; return *this; }
 Menu& Menu::na() { if (!items.empty()) items.back().badge = Badge::NA; return *this; }
@@ -2868,7 +2813,6 @@ void navigate() {
             else if (g_btn[B_DOWN].pressed) { f.sel = 0; g_snap = true; }
         }
         clampScroll(f, n);
-        skipHeads(f, items, g_btn[B_UP].fired ? -1 : 1);
         Item& it = items[size_t(f.sel)];
         // A row with a second action (Menu::right): one press of Right runs it, held Right doesn't repeat it, and Right
         // doesn't page that row's list.
@@ -2894,7 +2838,6 @@ void navigate() {
             if (g_btn[B_LEFT].fired) { f.sel = std::max(0, f.sel - page); g_snap = true; }
             if (!it.onRight && g_btn[B_RIGHT].fired) { f.sel = std::min(n - 1, f.sel + page); g_snap = true; }
             clampScroll(f, n);
-            skipHeads(f, items, g_btn[B_LEFT].fired ? -1 : 1);
         }
         if (g_btn[B_SELECT].pressed && g_pick && items[size_t(f.sel)].type != Type::Link) {
             pickDone(f.menu, f.sel);  // Key Bindings: this row is the one to bind, not to run
@@ -3130,7 +3073,6 @@ int findRef(const RowRef& r, int* index, bool* live, bool* setupOut) {
             if (!setup) buildOnce(page);  // rows that depend only on the game's state: built afresh
             const std::vector<Item>& items = get(page).items;
             const int li = linkByKey(items, k);
-            if (li < 0 && g_absorbed.count(k)) continue;  // its rows are on this page now
             if (li < 0) return -1;
             const Item& link = items[size_t(li)];
             if (link.fn) setup = true;
@@ -3159,7 +3101,6 @@ bool goToRef(const RowRef& r, bool run) {
             Frame& f = g_nav.back();
             std::vector<Item>& items = get(f.menu).items;
             const int li = linkByKey(items, k);
-            if (li < 0 && g_absorbed.count(k)) continue;  // its rows are on this page now
             if (li < 0) return false;
             f.sel = li;
             clampScroll(f, int(items.size()));
@@ -3814,10 +3755,7 @@ void drawMenu() {
         }
     }
     {
-        int heads = 0, above = 0;  // headings don't count as rows
-        for (int i = 0; i < n; ++i)
-            if (m.items[size_t(i)].head) ++heads, above += i < f.sel;
-        const std::string count = util::fmt("%d / %d", n > 0 ? f.sel + 1 - above : 0, n - heads);
+        const std::string count = util::fmt("%d / %d", n > 0 ? f.sel + 1 : 0, n);
         const float cw = estW(count, th::TextSmall) + UX(14), ch = UY(20);
         rbox(x + w - th::PadX - cw, tcy - ch * 0.5f, cw, ch, 10.f, WithA(th::TextDim, 0x1E));
         text(count, x + w - th::PadX - cw * 0.5f, tcy, th::TextSmall, th::TextDim, 1);
@@ -3897,13 +3835,6 @@ void drawMenu() {
             bool sel = idx == f.sel;
             float rowY = y + float(i) * th::RowH, cy = rowY + th::RowH * 0.5f;
             if (!sel && (idx & 1) && g_look.stripes && (th::RowStripe & 0xFF)) rect(x, rowY, w, th::RowH, th::RowStripe);
-            if (it.head) {  // a heading: small, in the accent, a thin line after it
-                const std::string h = i18n::heading(it.label);
-                const float hx = x + th::PadX, lineX = hx + estW(h, th::TextSmall) + PX(12);
-                text(h, hx, cy + PY(2), th::TextSmall, acc2, 0);
-                if (lineX < right) rect(lineX, cy + PY(1), right - lineX, PY(1), WithA(th::TextDim, 0x40));
-                continue;
-            }
             float lx = x + th::PadX + (sel ? PX(4) : 0.f);
             if (favorites::marked(f.menu, it)) {  // 0.13.0: a favorite (a small diamond in the accent, left of the name)
                 const float dx = x + PX(sel ? 9.f : 5.f), d = PY(2.f);

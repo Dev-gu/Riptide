@@ -1288,7 +1288,6 @@ int buildSpawner() {
         m.toggle("Show Rejected Models", &g_showRejected, "Also list names the game rejected (for research: they can't spawn).", [] { ui::refresh(); })
             .info("Models Checked", "Vehicles are checked in the background against the running game.",
                   [] { return util::fmt("%d / %zu", models::checked(models::VEHICLES), models::list(models::VEHICLES).size()); });
-        m.arrange({"Search All Vehicles", "Spawn by Model Name...", "Live Preview", "Position, Turn & Flip"}, "Options");
     };
     return id;
 }

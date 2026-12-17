@@ -129,9 +129,9 @@ int main() {
         home(); CHECK(open("Favorites"), "opened Favorites"); shot("q3_favorites"); CHECK(onScreen("Superhuman"), "a page can be a favorite");
         printf("== every main page\n");
         struct P { const char* home; std::vector<const char*> subs; };
-        const P pages[] = {{"Player", {"Superhuman", "Hulk Mode", "Camera", "Wardrobe", "Cash & Bank"}}, {"Weapons", {}}, {"Spawn & Build", {"Builder Mode", "Ped Spawner", "Object Spawner",
+        const P pages[] = {{"Player", {"Superhuman", "Hulk Mode", "Camera", "Wardrobe", "Cash & Bank"}}, {"Weapons", {}}, {"Spawn & Build", {"Builder Mode", "Spooner", "Ped Spawner", "Object Spawner",
                            "Bodyguards", "Spawn by Hash", "Item Spawner", "NPC Inspector"}}, {"Teleport", {"Locations", "Saved Locations", "Free Cam & No Clip"}},
-                           {"World", {"Time & Weather", "Fun", "Sandbox", "Spotify Radio"}}, {"Visuals", {"Hitboxes"}}, {"Settings", {"Appearance", "Hotkeys", "Reset Riptide", "Advanced", "About"}}};
+                           {"World", {"Time & Weather", "Fun", "Sandbox", "Spotify Radio", "Mission"}}, {"Visuals", {"Hitboxes"}}, {"Settings", {"Appearance", "Hotkeys", "Reset Riptide", "Advanced", "About"}}};
         for (const P& p : pages) {
             home(); CHECK(open(p.home), "opened %s", p.home); shot(std::string("p_") + p.home);
             for (const char* sub : p.subs) { home(); open(p.home); CHECK(open(sub), "opened %s > %s", p.home, sub); shot(std::string("p_") + p.home[0] + "_" + sub); }
@@ -399,7 +399,7 @@ int main() {
 
     printf("== page tour (a screenshot of every main page)\n");
     { const char* pages[] = {"Player", "Vehicle Spawner", "Vehicle Options", "Weapons", "Locations", "Teleport & Bookmarks", "Peds",
-                             "Animations", "NPC Inspector", "World", "Time & Weather", "Visuals", "Hitboxes", "Fun", "Object Spawner", "Menu Settings"};
+                             "Animations", "NPC Inspector", "World", "Time & Weather", "Visuals", "Hitboxes", "Fun", "Object Spawner", "Mission", "Menu Settings"};
       int no = 30;
       for (const char* p : pages) {
           home();

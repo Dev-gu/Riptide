@@ -2218,7 +2218,7 @@ void buildControls(ui::Menu& m) {
     for (int i = 0; i < aCount; ++i) {
         if (strcmp(group, kBinds[i].group) != 0) {
             group = kBinds[i].group;
-            m.section(group);  // 0.12.1: the group's name translated
+            m.info(std::string("---- ") + i18n::tr(group) + " ----", "");  // 0.12.1: the group's name translated
         }
         m.list(kBinds[i].label, &g_bindIdx[i], g_keyOptNames, kBinds[i].desc, [i] {
             g_actWas[i] = true;  // a key held while rebinding doesn't fire it
@@ -2365,7 +2365,7 @@ int buildMenu() {
         .link("Selected", g_editM, "Exact position and rotation, freeze, collision, visibility, copy, delete.")
         .link("Attach to Vehicle", g_attachM, "Attach the selection to a vehicle and move it there.")
         .link("Spooner Objects", g_dbM, "Everything the Spooner spawned or took over.")
-        .section("Settings")
+        .info("---- Settings ----", "")
         .real("Flight Speed", &g_speed, 0.05f, 20.f, 0.05f, "%.2fx", "10 m/s times this. The wheel changes it in Spooner Mode when nothing is held.", savePrefs)
         .real("Camera FOV", &g_fov, 20.f, 110.f, 5.f, "%.0f", "The Spooner camera's field of view.", savePrefs)
         .list("Move Step", &g_moveIdx, kMoveNames, "The step of the X / Y / Z and offset rows.", savePrefs)
