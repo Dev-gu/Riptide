@@ -6,9 +6,8 @@ Kerosene's licence is Riptide-LICENSE.txt (kept as is); its README is README-Ker
 The notes below were written for Kerosene and apply to Riptide in the same way.
 
 ViceHook (MIT) - https://github.com/0x000NULL/vicehook
-  ViceHook.dll and, in the larp zip, bin\xinput1_4.dll (ViceHook's loader for larp) are built from the
-  larp-support branch of https://github.com/ACDevkit/vicehook: upstream ViceHook 0.10.1 plus its loader
-  for larp, Nerr and VODKA and createTextureFromPixels / setTexturePixels (reports 0.10.1).
+  ViceHook.dll and, in the larp zip, bin\xinput1_4.dll (ViceHook's loader for larp, Nerr, Vodka and the other
+  larp builds) are ViceHook's own files, unchanged; Properties on either says which version.
   Licence: ViceHook-LICENSE.txt. Its own third-party notes: ViceHook-NOTICE.md.
 
 SDL 3 (zlib) - https://libsdl.org, https://github.com/libsdl-org/SDL

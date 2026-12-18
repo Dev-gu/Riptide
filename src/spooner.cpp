@@ -1813,8 +1813,8 @@ void drawBrowser() {
     const ui::PanelLook& L = ui::panelLook();
     const uint32_t acc = ui::accent(), acc2 = ui::accent2();
     auto withA = [](uint32_t c, uint32_t a) { return (c & 0xFFFFFF00u) | (a & 0xFF); };
-    const float x = ui::settings.x, w = std::max(ui::settings.width, 0.235f);
-    float y = ui::settings.y;
+    const float x = ui::menuX(), w = std::max(ui::menuWidth(), 0.235f);
+    float y = ui::menuY();
     const int n = int(b.rows.size());
 
     // Where the next one goes: a marker at the crosshair's spot.

@@ -423,7 +423,7 @@ static int g_aimRingPx = 0;  // aimassist.cpp: the FOV circle's dots (either col
 void drawRect(float x, float y, float w, float h, uint32_t c) { ++g_drawCount; if (c == 0x00000001u) ++g_lingerPx; if (c == 0xE1E8EF68u || c == 0x91DDC695u) ++g_aimRingPx; if (g_drawOut) fprintf(g_drawOut, "R %f %f %f %f %08x\n", x, y, w, h, c); }
 void drawText(const char* s, float x, float y, float sz, uint32_t c, int a) { ++g_drawCount; if (g_drawOut) fprintf(g_drawOut, "T %f %f %f %08x %d %s\n", x, y, sz, c, a, s); }
 int createTexture(const char* p) { std::string s(p); for (char& ch : s) if (ch == 0x5C) ch = 0x2F; FILE* f = fopen(s.c_str(), "rb"); if (!f) return -1; fclose(f); g_texPaths.push_back(s); return int(g_texPaths.size() - 1); }
-void drawImage(int t, float x, float y, float w, float h, float o) { ++g_drawCount; if (g_drawOut) fprintf(g_drawOut, "I %s %f %f %f %f %f\n", g_texPaths[size_t(t)].c_str(), x, y, w, h, o); }
+void drawImage(int t, float x, float y, float w, float h, float o) { ++g_drawCount; if (g_drawOut && t >= 0 && size_t(t) < g_texPaths.size()) fprintf(g_drawOut, "I %s %f %f %f %f %f\n", g_texPaths[size_t(t)].c_str(), x, y, w, h, o); }
 static std::vector<double> g_noteT, g_logT;
 void showNotification(const char* s) { g_notes.push_back(s); g_noteT.push_back(g_simTime); printf("    [notify] %s\n", s); }
 BOOL spawnObject(uint64_t key, Vector3 p, Object* out) {
@@ -452,7 +452,10 @@ BOOL spawnPed(uint64_t key, Vector3 p, float h, Ped* out) {
     return TRUE;
 }
 uint32_t getGameVersion() { return 1794606036u; }
-uint32_t getHookVersion() { return 0x000300; }
+static uint32_t g_simHookVersion = 0x000300;
+uint32_t getHookVersion() { return g_simHookVersion; }
+void simSetHookVersion(uint32_t v) { g_simHookVersion = v; }  // events_test.cpp, apitest_test.cpp (0.13.5)
+static bool g_simPlayerDead = false;  // IS_PED_DEAD_OR_DYING of the player (events_test.cpp)
 static std::mutex g_logMutex;  // vpreview's thread logs too (0.13.0)
 void logLine(const char* s) { std::lock_guard<std::mutex> lk(g_logMutex); g_logs.push_back(s); g_logT.push_back(g_simTime); if (getenv("KEROSENE_SIM_LOG") && strstr(s, getenv("KEROSENE_SIM_LOG"))) printf("    [log] %s\n", s); }
 void* getGameBase() { return nullptr; }
@@ -467,7 +470,7 @@ static void writeFloat(uint64_t ptr, float v) { memcpy((void*)ptr, &v, 4); }
 static bool g_simInAir = false;  // IS_ENTITY_IN_AIR for the player (No Ragdoll checks)
 static bool g_simJumping = false;  // IS_PED_JUMPING for the player (Super Jump)
 // Auto Drive (KEROSENE_SIM_DRIVE): the player in the driver's seat of g_playerVeh, the car's speed, the waypoint.
-static bool g_simSeat = false, g_simWaypoint = true;
+static bool g_simSeat = false, g_simWaypoint = true, g_simInCar = false;
 static bool g_simOnBike = false;   // IS_PED_ON_ANY_BIKE for the player (No Vehicle Ejection, 0.12.1)
 static int g_simRiderSeat = -1;    // the seat the player is in (-1 the driver's)
 static float g_simCarSpeed = 0.f, g_simWpX = 500.f, g_simWpY = 600.f;
@@ -755,6 +758,8 @@ uint64_t* nativeCall() {
         if (g_simLuciaSpawns && !alive(0x8899)) { Ent e; e.kind = 0; e.model = mkey("player_story000_00"); e.x = 1500; e.y = -700; e.visible = false; W[0x8899] = e; }
     }
     else if (n == "IS_PED_IN_ANY_VEHICLE" && E(0) == 0x8888 && g_simJasonInCar) g_ret[0] = 1;
+    else if (n == "IS_PED_IN_ANY_VEHICLE" && E(0) == PLAYER && g_simInCar && alive(g_playerVeh)) g_ret[0] = 1;  // h.vehicle
+    else if (n == "IS_PED_DEAD_OR_DYING" && E(0) == PLAYER) g_ret[0] = g_simPlayerDead;
     else if (n == "_FORCE_DESPAWN_PERSCHAR" && g_simRebuild && E(0) == 0x9000 + (joaat("player_jason") & 0xFF)) { if (g_playerPed != 0x8888 && alive(0x8888)) W[0x8888].deleted = true; }
     else if (n == "_FORCE_SPAWN_PERSCHAR" && g_simRebuild && E(0) == 0x9000 + (joaat("player_jason") & 0xFF) && !alive(0x8888)) {
         Ent e; e.kind = 0; e.model = mkey("cs_jason_test"); e.x = 900; e.y = 900; W[0x8888] = e;
@@ -2813,6 +2818,8 @@ static int newRun(int phase) {
         frames(45);
         CHECK(selectRow("Add / Remove Favorite", 60), "Settings > Hotkeys > Add / Remove Favorite");
         frames(45);
+        CHECK(selectRow("Addon Hotkeys", 60), "Settings > Hotkeys > Addon Hotkeys (0.13.5)");
+        frames(45);
         CHECK(selectRow("Pad Combo Window", 60), "Settings > Hotkeys > Pad Combo Window");
         frames(45);
         back(); back();
@@ -4469,6 +4476,119 @@ int simCalls(const char* name) { return countCalls(name); }
 bool simEntityExists(uint64_t id) { return alive(id); }
 uint64_t simLastEntity(int kind) { uint64_t last = 0; for (auto& [id, e] : W) if (e.kind == kind && alive(id) && id > last) last = id; return last; }
 
+
+// ------------------------------------------------------------------ 0.13.5: the Workshop (KEROSENE_SIM_WORKSHOP=1, then =2; =3 the website's list)
+// The checks are in workshop_test.cpp (it includes Kerosene's own headers); here, the simulator's side of it.
+#include "workshop_harness.h"
+FILE* simDrawFile() { return g_drawOut; }
+std::string simTexturePath(int id) { return id >= 0 && size_t(id) < g_texPaths.size() ? g_texPaths[size_t(id)] : std::string(); }  // hud_test.cpp
+int simAddTexturePath(const std::string& p) { g_texPaths.push_back(p); return int(g_texPaths.size() - 1); }  // hud_test.cpp's pictures  // hud_test.cpp's overlay calls write into the frame's drawing too
+static void fillHarness(WsHarness& h);
+static int workshopRun(int phase) {
+    WsHarness h;
+    fillHarness(h);
+    if (!workshopTest(phase, h)) { printf("workshop: no fixture (KEROSENE_SIM_WORKSHOP_FIXTURE): skipped\n0 passed, 0 failed\n"); return 0; }
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+// 0.13.5: the API Test addon (KEROSENE_SIM_APITEST=1): apitest_test.cpp
+bool apitestTest(WsHarness& h);
+static int apitestRun() {
+    WsHarness h;
+    fillHarness(h);
+    apitestTest(h);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+// 0.13.5: services and dependencies between addons (KEROSENE_SIM_SERVICES=1): services_test.cpp
+bool servicesTest(WsHarness& h);
+static int servicesRun() {
+    WsHarness h;
+    fillHarness(h);
+    servicesTest(h);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+// 0.13.5: game events and named events (KEROSENE_SIM_EVENTS=1): events_test.cpp
+bool eventsTest(WsHarness& h);
+static int eventsRun() {
+    WsHarness h;
+    fillHarness(h);
+    eventsTest(h);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+// 0.13.5: addon hotkeys and input (KEROSENE_SIM_INPUT=1): input_test.cpp
+bool inputTest(WsHarness& h);
+static int inputRun() {
+    WsHarness h;
+    fillHarness(h);
+    inputTest(h);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+// 0.13.5: HUD widgets (KEROSENE_SIM_HUD=1): hud_test.cpp
+bool hudTest(WsHarness& h);
+bool hudFileTest(WsHarness& h);  // KEROSENE_SIM_HUD=2: pictures from pixels through files
+static int hudRun() {
+    WsHarness h;
+    fillHarness(h);
+    h.shot = [](const std::string& name) { shot(name); };  // the checks read the frame's drawing
+    if (atoi(getenv("KEROSENE_SIM_HUD")) == 2) hudFileTest(h);
+    else hudTest(h);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+// 0.13.5: the menu under each theme (KEROSENE_SIM_THEME=1): theme_test.cpp
+bool themeTest(WsHarness& h);
+static int themeRun() {
+    WsHarness h;
+    fillHarness(h);
+    h.shot = [](const std::string& name) { shot(name); };
+    themeTest(h);
+    printf("\n%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
+static void fillHarness(WsHarness& h) {
+    h.root = g_root;
+    h.frames = [](int n) { frames(n); };
+    h.tap = [](int vk) { tap(vk); };
+    h.open = [](const std::string& l) { return open(l); };
+    h.select = [](const std::string& l, int n) { return selectRow(l, n); };
+    h.labels = [] { return ui::testRowLabels(); };
+    h.title = [] { return ui::testCurrentTitle(); };
+    h.notes = &g_notes;
+    h.logs = &g_logs;
+    h.check = [](bool ok, const std::string& what) { CHECK(ok, "%s", what.c_str()); };
+    h.shot = [](const std::string& name) { if (getenv("KEROSENE_SIM_WORKSHOP_SHOTS")) shot(name); };
+    h.key = [](int vk, bool down) { g_pending.push_back({vk, down}); };
+    h.pad = [](int buttons, int lx, int ly, int lt, int rt) {
+        simGetPadState() = reinterpret_cast<FARPROC>(&simGetPadStateFn);
+        g_simPadButtons = WORD(buttons), g_simPadLX = SHORT(lx), g_simPadLY = SHORT(ly), g_simPadLT = BYTE(lt), g_simPadRT = BYTE(rt);
+    };
+    h.blocked = [] { return g_block; };
+    h.blockedKeys = [] { std::vector<int> v = pads::g_simBlocked; pads::g_simBlocked.clear(); return v; };
+    h.padKept = [] { return pads::g_simCamKeep; };
+    h.keyFilter = [](bool on) { pads::g_simKeyFilter = on; };
+    h.vehicle = [](bool in) -> uint64_t {
+        g_simSeat = g_simInCar = in, g_simRiderSeat = -1;  // in the driver's seat
+        if (!in) return g_playerVeh = 0;
+        g_vehKeys.insert(mkey("banshee"));
+        const Ent at = playerPos();
+        return g_playerVeh = newEnt(1, mkey("banshee"), at.x + 3.f, at.y, at.z, 0.f);
+    };
+    h.playerId = [] { return uint64_t(PLAYER); };
+    h.playerDead = [](bool d) { g_simPlayerDead = d; };
+    h.wanted = [](int level) { g_simWanted = true, g_wLevel = level, g_wCrime = 0; };
+    h.playerModel = [] { return uint64_t(PLAYER_KEY); };
+    h.attach = [] {
+        Ent pl; pl.model = PLAYER_KEY; pl.x = 100; pl.y = 200; pl.z = 30; pl.h = 0.f; W[PLAYER] = pl;
+        g_pedOk.insert(PLAYER_KEY);
+        DllMain((HMODULE)0x5000, DLL_PROCESS_ATTACH, nullptr);
+        frames(400);
+    };
+}
+
 int main() {
     for (auto& n : kNDB) g_ndb[n.id] = &n;
     if (const char* phase = getenv("KEROSENE_SIM_TRAINING")) {
@@ -4534,6 +4654,13 @@ int main() {
     if (getenv("KEROSENE_SIM_ITEMS")) return itemsRun();
     if (getenv("KEROSENE_SIM_WMODS")) return wmodsRun();
     if (getenv("KEROSENE_SIM_VPIC")) return vpicRun();
+    if (const char* ws = getenv("KEROSENE_SIM_WORKSHOP")) return workshopRun(atoi(ws));
+    if (getenv("KEROSENE_SIM_HUD")) return hudRun();
+    if (getenv("KEROSENE_SIM_THEME")) return themeRun();
+    if (getenv("KEROSENE_SIM_INPUT")) return inputRun();
+    if (getenv("KEROSENE_SIM_EVENTS")) return eventsRun();
+    if (getenv("KEROSENE_SIM_APITEST")) return apitestRun();
+    if (getenv("KEROSENE_SIM_SERVICES")) return servicesRun();
     // fake game content
     FILE* vf = fopen("/tmp/veh_names.txt", "r"); char buf[256];
     while (fgets(buf, sizeof buf, vf)) { std::string s(buf); while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back(); g_vehKeys.insert(mkey(s)); }
@@ -7313,7 +7440,7 @@ int main() {
     printf("== settings persisted\n");
     tap(VK_F7); frames(5);
     CHECK(open("Settings") && open("Appearance"), "opened Settings > Appearance");
-    CHECK(selectRow("Accent Color"), "found Accent Color"); tap(VK_RIGHT); frames(2);
+    CHECK(selectRow("Theme"), "found Theme"); tap(VK_RIGHT); frames(2);
     // The 2026 holiday edition starts in the Christmas theme, so one step right is the theme after it.
     FILE* sf = fopen((g_root + "mods/Kerosene/settings.ini").c_str(), "r"); int acc = -1;
     if (sf) { while (fgets(buf, sizeof buf, sf)) if (strncmp(buf, "accent=", 7) == 0) acc = atoi(buf + 7); fclose(sf); }

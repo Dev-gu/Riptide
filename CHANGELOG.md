@@ -1,5 +1,16 @@
 # Riptide changelog
 
+## 1.16.0 (2026-12-18)
+
+**Merged Kerosene 0.13.5-alpha.**
+
+- The Workshop: themes and addons from kerosene.gg, browsed, installed, updated and removed from the menu
+  (Main Menu > Workshop; off until you turn it on). Workshop themes show up in Settings > Appearance.
+- HUD widgets from addons (Settings > HUD Widgets), addon hotkeys, and addon API 1.3 (drawing, hotkeys and
+  input, events, services and dependencies).
+- Riptide keeps its own look: Kerosene's new style engine and Theme Studio aren't part of Riptide.
+- Started in game on VODKA: the menu, the Workshop page and Settings open and look as before.
+
 ## 1.15.1 (2026-12-18)
 
 **Hulk Head Bursts fixes.**

@@ -167,6 +167,13 @@ release](https://github.com/0x000NULL/vicerpf/releases/tag/v0.4.0) and vicerpf_m
 MIT licence, unchanged and checked against their SHA-256 when the release is built. vicerpf's own `LICENSE` and
 `THIRD_PARTY_NOTICES.md` are beside it in that folder.
 
+## Kerosene
+
+The release doesn't include Kerosene. `install.bat` downloads it from
+[ACDevkit's releases](https://github.com/ACDevkit/Kerosene/releases) when you pick it, checks it against the
+release's `SHA256SUMS` file, and copies `Kerosene.asi` and the `Kerosene` folder unchanged. Kerosene's licence is
+in its release zip.
+
 ## In-game picture reader
 
 `src/ttpf.cpp` and `src/ttpf.h` come from [Kerosene](https://github.com/ACDevkit/Kerosene/tree/v0.13.0-alpha/src).

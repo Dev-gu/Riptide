@@ -9,11 +9,11 @@
 
 #define KEROSENE_NAME           "Riptide"
 #define KEROSENE_VERSION_MAJOR  1
-#define KEROSENE_VERSION_MINOR  15
-#define KEROSENE_VERSION_PATCH  1
+#define KEROSENE_VERSION_MINOR  16
+#define KEROSENE_VERSION_PATCH  0
 #define KEROSENE_VERSION_TAG    ""
-#define KEROSENE_VERSION_STRING "1.15.1"
-#define RIPTIDE_BASED_ON        "Kerosene 0.13.1-alpha"
+#define KEROSENE_VERSION_STRING "1.16.0"
+#define RIPTIDE_BASED_ON        "Kerosene 0.13.5-alpha"
 
 // The one game build every address-free native id in this plugin was checked against.
 #define KEROSENE_GAME_BUILD     1794606036u      // Xbox Series 1.0.2.1 (game_scarlett_master.exe PE timestamp)

@@ -1,6 +1,6 @@
-; ViceHook exports, from sdk/inc/main.h of the ViceHook Kerosene ships (ACDevkit/vicehook, branch larp-support:
-; upstream 0x000NULL/vicehook 0.13.0 plus createTextureFromPixels / setTexturePixels), for building Kerosene
-; without a ViceHook build of your own. build.bat (lib.exe) and the Makefile (llvm-lib) turn this into ViceHook.lib.
+; ViceHook exports, from sdk/inc/main.h of ViceHook 0.15.0 (the official release, https://github.com/0x000NULL/vicehook),
+; for building Kerosene without a ViceHook build of your own. build.bat (lib.exe) and the Makefile (llvm-lib) turn
+; this into ViceHook.lib. Written by update_vicehook.cmd.
 LIBRARY ViceHook.dll
 EXPORTS
     scriptRegister
@@ -35,6 +35,10 @@ EXPORTS
     drawImageAdd
     preloadTextures
     releaseTexture
+    createFont
+    getTextWidthFont
+    getImageInfo
+    drawImageFrame
     spawnObject
     spawnVehicle
     spawnPed
@@ -43,7 +47,36 @@ EXPORTS
     mapMarkerMove
     mapMarkerRemove
     mapMarkerName
+    mapMarkerSprite
+    mapMarkerColour
+    mapMarkerScale
+    mapMarkerInfo
     giveWeapon
+    giveItem
+    worldGetAll
+    spawnPedOutfit
+    hudObjective
+    hudObjectiveClear
+    hudObjectiveGet
+    hudHint
+    hudHintClear
+    hudMessageStatus
+    hudSubtitle
+    hudSubtitleClear
+    hudSubtitleCount
+    hudNotice
+    hudNoticeClear
+    hudPrompt
+    hudPromptPressed
+    hudPromptShown
+    hudPromptDelete
+    outfitSave
+    outfitApply
+    outfitRelease
+    timecycleSet
+    timecycleClear
+    moneyGet
+    moneyAdd
     getVehicleParts
     addVehiclePart
     removeVehiclePart
@@ -72,6 +105,16 @@ EXPORTS
     phoneAppAdd
     phoneAppRemove
     phoneAppShown
+    audioPlay
+    audioPlayAt
+    audioError
+    audioStop
+    audioVolume
+    audioPlaying
+    audioState
+    presentRegister
+    presentUnregister
+    presentSeen
     getGameVersion
     getGameBuildName
     gameStoryKnown

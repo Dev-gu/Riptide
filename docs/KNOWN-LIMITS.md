@@ -222,6 +222,49 @@ marked **N/A**, and say what to use instead.
   but an addon that overwrites the game's memory or never returns can still take the game down. Only install addons
   you trust. Addon spawning (API 1.2, 0.12.1, Kyuhl's #102) works from an addon's own jobs only, up to 64 spawns alive per
   addon; what an addon spawned stays when it stops (Clear Area removes it). Checked in the simulator, not yet in game.
+- The Workshop (0.13.5): an addon installed or updated from it starts at ViceHook's next plugin reload (Reload Plugins
+  Now, or the reload key), like one copied in by hand; an addon that's running keeps its old file loaded until then
+  (Windows won't let a loaded DLL be deleted, so the old one is renamed aside and goes at the next start). A release
+  is listed only once the team has marked it checked and every file in it scanned clean, so new versions can take a
+  little while to show. An addon made for the other Kerosene download (larp, or VIctory / darner) is listed with a
+  warning, not hidden.
+- HUD widgets (0.13.5, addon API 1.3): drawn with ViceHook's overlay, which can't turn, crop or recolour a picture (a
+  glow can tint one), so a turning arrow is a shape, not a picture, and a font of pictures keeps its own colours. A
+  clip's edge is soft (ViceHook's mask is a grid over the window, about 4 pixels a cell at 1080p) and a glow isn't
+  clipped. Windows' fonts other than the menu's are measured closely, not exactly, by measure_text. On a ViceHook older
+  than 0.11.0, lines, shapes, clipping and glows are left out (logged once).
+- Pictures from pixels (Vehicle Pictures, addons' texture_create): where ViceHook can't take a picture's pixels from
+  memory (no createTextureFromPixels), each one is written as a PNG into
+  Kerosene\cache\pictures (emptied at each start) and loaded from there: a picture that changes many times a
+  second (a live minimap) costs a file write and a decode each time.
+- Addon hotkeys and input (0.13.5, addon API 1.3): under larp, Vodka and SHADDER the game holds the mouse pointer in the
+  middle of the window for looking around, so an addon reads its buttons and wheel but not where it points until their
+  cursor lock (F6) lets it go; Kerosene draws no pointer of its own. Keeping the mouse from the game, and the mouse
+  wheel, need the ViceHook in Kerosene's zips (0.12.0 or later). Keeping one key from the game (block_key, Keep From
+  Game) needs Kerosene's per-key filter, which some layers don't allow; then ViceHook's own blockGameKey is used.
+- Addon events (0.13.5, addon API 1.3): Kerosene watches the game for them, so they arrive at the next frame after the
+  moment. Save started and done are only the free-roam autosave (not manual or mission saves): that's what ViceHook can
+  see. Mission started and ended need game build 1.0.2.1 and ViceHook 0.14.1 or later, and ViceHook searches the game's
+  scripts for them while an addon listens (a short hitch every few seconds). Events from Lua mods and other ViceHook
+  plugins reach addons only with ViceHook 0.14.1 or later: on 0.14.0 any listening on ViceHook's event bus made the
+  game stutter, so Kerosene doesn't. Events can't be cancelled or changed.
+- Addon services and dependencies (0.13.5, addon API 1.3): an addon can only require other addons (and Kerosene), not a
+  ViceHook plugin or Lua mod that isn't one. A dependency copied in while the game runs is found at the next reload or
+  rescan, like any addon. The Workshop installs the newest listed version of a dependency, so an addon that asks for an
+  older range (`< 2`) waits and says so. Calls through an interface (`get_interface`) go straight into the other addon,
+  unguarded: a fault there counts against the caller. Plugins and Lua mods can call services (`kerosene.call`) only
+  with ViceHook 0.14.1 or later, and get the answer at the next frame as an event, not in their call.
+- Themes (0.13.5): `_image_tint` is read but not drawn yet (ViceHook can't tint a picture). A rounded corner needs
+  ViceHook 0.11.0 or later (an older one draws it square); a picture cut to a rounded box, or to its box (cover, tile),
+  has an edge about 4 pixels soft (ViceHook's mask is a grid). Sounds need ViceHook 0.14.0 or later; font files, fonts
+  by name and animated GIFs need ViceHook 0.15.0 or later, and where ViceHook can't measure a
+  font, Kerosene estimates its widths a little wide. Checked in game: the style engine, the controls and select styles,
+  a folder theme importing Neon Glass with variables, rows as cards, the menu's place, live edits and every sound.
+- Theme Studio (0.13.5): checked in game, with GIFs (a banner, switches) and fonts (a font file for the headings,
+  weights and italic). Its export, particles, the backdrop, pictures on every other part and Workshop themes with fonts
+  and sounds are checked in the simulator, kws and the website's tests, not yet in game. Pricedown stays the title's
+  letter pictures (no weights or italic). The Studio writes its theme's file again as you change it, so comments you
+  add by hand there aren't kept (its keys are).
 - Playing a single animation clip (1,424 scenario animations work).
 - Aborting a mission or skipping a checkpoint directly (Force Mission Fail runs the game's own fail screen).
 - Hiding the game's own HUD (Clean Recording Mode hides everything Kerosene draws).

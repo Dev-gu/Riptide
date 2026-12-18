@@ -12,6 +12,7 @@
 // page (Search All), and kept from everything else while open (the game window's key messages too); rows named by where
 // they are (RowRef, each page's chain of links) for Favorites and Search All; / and = as the menu's keys.
 #include "kerosene.h"
+#include "workshop.h"
 #include <atomic>
 #include <cctype>
 #include <cstring>
@@ -104,6 +105,10 @@ std::wstring themesDir() { return util::dataDir() + L"themes\\"; }
 // Where a theme file (and the images next to it) lives.
 std::wstring themeDirOf(const std::string& file) {
     const size_t s = file.find('/');
+    // Kerosene 0.13.5: a Workshop theme ("ws:<id>/x.ini"), or the one being previewed ("wsp:<id>/x.ini")
+    if (s != std::string::npos && (file.compare(0, 3, "ws:") == 0 || file.compare(0, 4, "wsp:") == 0))
+        return workshop::themeDirFor(file.substr(0, s));
+    if (s != std::string::npos && file.compare(0, 4, "dir:") == 0) return themesDir() + util::toWide(file.substr(4, s - 4)) + L"\\";
     return s == std::string::npos ? themesDir() : util::dataDir() + L"addons\\" + util::toWide(file.substr(0, s)) + L"\\themes\\";
 }
 std::wstring themePathOf(const std::string& file) {
@@ -309,6 +314,25 @@ int reloadThemes() {
             found.push_back(t);
         } while (FindNextFileW(ah, &ad));
         FindClose(ah);
+    }
+    // Workshop themes (Kerosene 0.13.5): "Workshop: <name>"; the one being tried on, "Preview: <name>".
+    for (const workshop::ThemeDir& src : workshop::themeDirs()) {
+        WIN32_FIND_DATAW wd;
+        HANDLE wh = FindFirstFileW((src.dir + L"*.ini").c_str(), &wd);
+        if (wh == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (wd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            CustomTheme t;
+            const std::string fn = util::toUtf8(wd.cFileName);
+            t.file = src.key + "/" + fn;
+            util::Ini ini;
+            ini.load(src.dir + wd.cFileName);
+            std::string nm = util::trim(ini.get("name"));
+            if (nm.empty()) nm = src.name;
+            t.name = (src.key.compare(0, 4, "wsp:") == 0 ? "Preview: " : "Workshop: ") + nm;
+            found.push_back(t);
+        } while (FindNextFileW(wh, &wd));
+        FindClose(wh);
     }
     std::sort(found.begin(), found.end(), [](const CustomTheme& a, const CustomTheme& b) { return util::lower(a.name) < util::lower(b.name); });
     g_custom = found;
@@ -1358,6 +1382,28 @@ bool hotkeyPressed(Hotkey h) {
 }
 
 // Keyboard handler (script thread). While a key is being captured, key presses go to the capture, not the menu.
+// Kerosene 0.13.5 (addon API 1.3): text typed for addons, collected only while one asks (collectTyped).
+namespace {
+using KeyTextFn = int (*)(DWORD, char*, int);
+KeyTextFn keyTextFn();
+char charFor(int vk, bool shift);
+}  // namespace
+std::atomic<bool> g_typedWanted{false};
+std::mutex g_typedMx;
+std::string g_typedBuf;
+static void noteTyped(int vk, BOOL alt) {
+    char buf[16] = {};
+    int n = 0;
+    if (KeyTextFn fn = keyTextFn()) {
+        n = fn(DWORD(vk), buf, int(sizeof buf) - 1);
+        n = n > 0 && n < int(sizeof buf) ? n : 0;
+    } else if (!(modsFrom(alt) & (kModCtrl | kModAlt))) {
+        if (const char c = charFor(vk, (modsFrom(alt) & kModShift) != 0)) buf[0] = c, n = 1;
+    }
+    if (n <= 0) return;
+    std::lock_guard<std::mutex> lock(g_typedMx);
+    if (g_typedBuf.size() + size_t(n) <= 1024) g_typedBuf.append(buf, size_t(n));
+}
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) {
     if (key >= 256) return;
     if (g_capturing && !isUp && g_captureRaw) {
@@ -1403,7 +1449,24 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) 
         ++g_presses[key];
         g_pressMods[key] = modsFrom(alt);
         g_usingPad = isPadKey(int(key));
+        if (g_typedWanted.load(std::memory_order_relaxed) && !isPadKey(int(key))) noteTyped(int(key), alt);
     }
+}
+bool padReading(util::Pad* out);
+int padBitsNow() { return g_padNow; }
+int padBitsPrev() { return g_padPrev; }
+void collectTyped(bool on) {
+    if (!on) {
+        std::lock_guard<std::mutex> lock(g_typedMx);
+        g_typedBuf.clear();
+    }
+    g_typedWanted.store(on);
+}
+std::string takeTyped() {
+    std::lock_guard<std::mutex> lock(g_typedMx);
+    std::string out;
+    out.swap(g_typedBuf);
+    return out;
 }
 
 // UI fiber, each frame: finish a capture.
@@ -1578,7 +1641,7 @@ void layerOnlyReset() {
 void padGuard(bool reading, double now) {
     g_comboFresh = 0;
     const double win = settings.padWindow / 1000.0;
-    int combos[int(Hotkey::Count) + 64];
+    int combos[int(Hotkey::Count) + 128];
     int n = 0;
     WORD all = 0;
     for (int h = 0; h < int(Hotkey::Count); ++h) {
@@ -1586,6 +1649,7 @@ void padGuard(bool reading, double now) {
         if (validCombo(c)) combos[n++] = c;
     }
     n += keybinds::padCombos(combos + n, 64);  // Key Bindings' pad combos too
+    n += input::padCombos(combos + n, 64);     // and addons' hotkeys' (Kerosene 0.13.5)
     {
         int k = 0;
         for (int i = 0; i < n; ++i)
@@ -1658,6 +1722,9 @@ void padGuard(bool reading, double now) {
 }
 }  // namespace
 
+util::Pad g_padRaw{};      // Kerosene 0.13.5: the reading pollPad got this frame (addons' pad_state, input.cpp)
+bool g_padRawAny = false;
+bool padReading(util::Pad* out) { *out = g_padRaw; return g_padRawAny; }
 static void pollPad() {
     static const struct { WORD bit; int vk; } kMap[] = {
         {0x0001, VK_GAMEPAD_DPAD_UP}, {0x0002, VK_GAMEPAD_DPAD_DOWN}, {0x0004, VK_GAMEPAD_DPAD_LEFT},
@@ -1668,6 +1735,8 @@ static void pollPad() {
     util::Pad pad{};
     const bool front = padReachesMenu();
     const bool any = util::padState(&pad) && front;
+    g_padRaw = any ? pad : util::Pad{};
+    g_padRawAny = any;
     g_padPrev = g_padNow;
     g_padNow = front ? padBits(pad, any) : 0;
     g_padSwallow &= g_padNow;  // a swallowed button counts again once it's been let go
@@ -4516,4 +4585,13 @@ void draw() {
     drawToasts(g_drawDt);  // Kerosene 0.13.1: Riptide's own notifications (over or beside the menu)
 }
 
+}  // namespace ui
+
+// Kerosene 0.13.5's ui calls that its new parts (HUD widgets, the Spooner's browser) use.
+namespace ui {
+void noteDrew() { g_drew = true; }                                     // HUD widgets drew this frame
+float textEm(const std::string& s) { return emWidth(s) * 1.02f; }       // a text's width in ems
+float menuX() { return settings.x; }  // where the menu is and how wide: Riptide's themes don't move it
+float menuY() { return settings.y; }
+float menuWidth() { return settings.width; }
 }  // namespace ui

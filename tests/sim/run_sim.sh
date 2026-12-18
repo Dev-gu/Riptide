@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 VICEHOOK=${VICEHOOK:-../../../vicehook}
 python3 gen_native_db.py "$VICEHOOK/data/natives-1794606036.json"
-g++ -std=c++17 -O1 -w -Ishim -I"$VICEHOOK/sdk/inc" -I../../src sim.cpp training_test.cpp hashspawn_test.cpp addons_test.cpp bodyshape_test.cpp dump_test.cpp ../../src/*.cpp -o sim
+g++ -std=c++17 -O1 -w -Ishim -I"$VICEHOOK/sdk/inc" -I../../src -I../../include sim.cpp training_test.cpp hashspawn_test.cpp addons_test.cpp bodyshape_test.cpp dump_test.cpp workshop_test.cpp hud_test.cpp input_test.cpp events_test.cpp apitest_test.cpp services_test.cpp theme_test.cpp ../../src/*.cpp -o sim -ldl
 rm -rf run && mkdir -p run/mods/Kerosene && cp -r ../../data/* run/mods/Kerosene/
 KEROSENE_SIM_ROOT="$PWD/run/" ./sim
 # Two sessions in a fresh trainer folder, including saved per-character lock targets.
@@ -73,7 +73,7 @@ KEROSENE_SIM_ROOT="$PWD/run_quick/" KEROSENE_SIM_QUICK=2 ./sim
 # Ground. Then the same with Snow on the Ground built in, as a lab build has it (-DKEROSENE_SNOW_GROUND: the snow cover settings).
 rm -rf run_wfix && mkdir -p run_wfix/mods/Kerosene && cp -r ../../data/* run_wfix/mods/Kerosene/
 KEROSENE_SIM_ROOT="$PWD/run_wfix/" KEROSENE_SIM_WFIX=1 ./sim
-g++ -std=c++17 -O1 -w -DKEROSENE_SNOW_GROUND -Ishim -I"$VICEHOOK/sdk/inc" -I../../src sim.cpp training_test.cpp hashspawn_test.cpp addons_test.cpp bodyshape_test.cpp dump_test.cpp ../../src/*.cpp -o sim_ground
+g++ -std=c++17 -O1 -w -DKEROSENE_SNOW_GROUND -Ishim -I"$VICEHOOK/sdk/inc" -I../../src -I../../include sim.cpp training_test.cpp hashspawn_test.cpp addons_test.cpp bodyshape_test.cpp dump_test.cpp workshop_test.cpp hud_test.cpp input_test.cpp events_test.cpp apitest_test.cpp services_test.cpp theme_test.cpp ../../src/*.cpp -o sim_ground
 rm -rf run_wfix && mkdir -p run_wfix/mods/Kerosene && cp -r ../../data/* run_wfix/mods/Kerosene/
 KEROSENE_SIM_ROOT="$PWD/run_wfix/" KEROSENE_SIM_WFIX=1 ./sim_ground
 rm -rf run_wfix sim_ground
@@ -123,3 +123,41 @@ KEROSENE_SIM_ROOT="$PWD/run_shop/" KEROSENE_SIM_SHOP=1 ./sim
 rm -rf run_vpic && mkdir -p run_vpic/mods/Kerosene && cp -r ../../data/* run_vpic/mods/Kerosene/
 KEROSENE_SIM_ROOT="$PWD/run_vpic/" KEROSENE_SIM_VPIC=1 ./sim
 rm -rf run_vpic
+# HUD widgets, addon hotkeys and input, events, services and dependencies (0.13.5, addon API 1.3): fake addons that draw,
+# read and keep input, hear the game (through a stand-in for ViceHook's event bus) and each other, need each other and
+# call each other's services; and examples\api-test-addon, run as it is.
+# examples\library-addon (Wallet and Bounties), built as they are, for the services run to load.
+for x in wallet bounties; do g++ -std=c++17 -O1 -shared -fPIC -I../../include ../../examples/library-addon/${x}_addon.cpp -o lib$x.so; done
+export KEROSENE_SIM_EXAMPLES="$PWD"
+for m in HUD=1 HUD=2 INPUT=1 EVENTS=1 SERVICES=1 APITEST=1; do
+  rm -rf run_api13 && mkdir -p run_api13/mods/Kerosene && cp -r ../../data/* run_api13/mods/Kerosene/
+  env KEROSENE_SIM_ROOT="$PWD/run_api13/" KEROSENE_SIM_$m ./sim
+done
+rm -rf run_api13
+# Themes (0.13.5): every built-in theme, the example themes and the style engine's test themes on six pages each
+# (theme_*.txt; tools/theme_render.py draws them, tools/theme_compare.py compares two builds); the theme key list
+# matches src/ui.cpp.
+rm -rf run_theme && mkdir -p run_theme/mods/Kerosene && cp -r ../../data/* run_theme/mods/Kerosene/
+KEROSENE_SIM_ROOT="$PWD/run_theme/" KEROSENE_SIM_THEME=1 ./sim
+rm -rf run_theme
+command -v python3 >/dev/null 2>&1 && python3 ../../tools/theme_keys.py --check
+# The Workshop (0.13.5): a kerosene.gg made by the real publish tool (Node 18+), two sessions on one folder.
+if command -v node >/dev/null 2>&1; then
+  ws_fixture=$(mktemp -d)
+  node workshop_fixture.mjs "$ws_fixture"
+  rm -rf run_ws && mkdir -p run_ws/mods/Kerosene && cp -r ../../data/* run_ws/mods/Kerosene/
+  KEROSENE_SIM_ROOT="$PWD/run_ws/" KEROSENE_SIM_WORKSHOP_FIXTURE="$ws_fixture" KEROSENE_SIM_WORKSHOP=1 ./sim
+  KEROSENE_SIM_ROOT="$PWD/run_ws/" KEROSENE_SIM_WORKSHOP_FIXTURE="$ws_fixture" KEROSENE_SIM_WORKSHOP=2 ./sim
+  rm -rf run_ws "$ws_fixture"
+  node ../../tools/workshop/test.mjs
+  # The list the website makes from its own listings (KEROSENE_WEBSITE=path to the website repo, with npm ci done).
+  if [ -n "$KEROSENE_WEBSITE" ]; then
+    site_fixture=$(mktemp -d)
+    (cd "$KEROSENE_WEBSITE" && GAME_EXPORT="$site_fixture" npm run -s test:game)
+    rm -rf run_site && mkdir -p run_site/mods/Kerosene && cp -r ../../data/* run_site/mods/Kerosene/
+    KEROSENE_SIM_ROOT="$PWD/run_site/" KEROSENE_SIM_WORKSHOP_FIXTURE="$site_fixture" KEROSENE_SIM_WORKSHOP=3 ./sim
+    rm -rf run_site "$site_fixture"
+  fi
+else
+  echo "the Workshop run needs Node 18+: skipped"
+fi

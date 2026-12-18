@@ -19,7 +19,7 @@ How Kerosene is built and where its data comes from. For install and use, see th
 | `sandbox_state.ini` | what the Sandbox made (0.12.0, Gamen0ut's #174): `pid`, `count`, `e<N>=<handle>:<handle>` (hex), `fxcount`, `fx<N>`; deleted after a hot reload in the same run of the game (same `pid`), else cleared |
 | `loadouts.txt` | your loadouts: `name|weapon hash,weapon hash,...` (hex), written by Weapons > Loadouts |
 | `scenarios.txt` | `Label|0xHASH` for NPC scenarios |
-| `settings.ini` | menu position, colours, hotkeys (`menu_key`, `clean_key`, `ghost_key`, `noclip_key`, `first_person_key`, `spooner_key`; the Spooner's own `spooner_*` settings), First Person in vehicles (`first_person_vehicles`), Christmas snow on / off (`snow2`: Snow, off by default since 0.11.1, when it was `snow`), noclip speed and transparency, the selected theme (`theme_file`), speedometer (`speedo_*`), Visuals (`vis_*`), experimental lock, the freecam camera hash once found, and the pads (0.10.2): `pad_game_filter=0` (the game's GameInput isn't filtered while the menu is open) , `pad_emulation=0` (a pad the layer doesn't read isn't shown to it as an Xbox pad; `=2`, 0.11.0: shown even when the layer's program has its own reader for that kind) and `menu_keys_only=0` (the open menu keeps the whole keyboard from the game, not only its own keys), `keyboard_driving=0` (W and S aren't added as the throttle and brake in the driver's seat), and Remember Options (0.11.0): `remember_options=0` switches it off (on when missing), and each remembered row is `remember.<page>.<row>=<value>` (the page's title image id or English title, the row's English label; a list as `index\|option text`), Key Bindings (0.11.0, Gamen0ut's #109): `keybind.N=<[Ctrl+][Alt+][Shift+]key or none>\|<pad combo or none>\|<when: 0 always, 1 on foot, 2 in a vehicle>\|<keep from game 0/1>\|<page id name>\|<row's English label>\|<page's English title>` (#109's `key\|when\|keep\|title\|row` is read too), hotkeys set to no key as `none` (0.11.0, Esc on the row; never `menu_key`), `perf_log=1` (0.11.1: every per-frame step timed, the slowest written to ViceHook.log every 10 s as `perf:` lines, and ViceHook 0.3.4's own timings switched on through `setPerfLog`), `sdl3_note=1` (0.11.1, #108: the one notification that `SDL3.dll` in the layer's folder keeps a PlayStation pad's adaptive triggers off was shown), and `reload_plugins_pad` (Reload Plugins' pad combo; its key is ViceHook's, in `ViceHook.ini` beside `ViceHook.dll`: `[keys] reload_key=Insert`, `console_key=`, a key name, `0x2D` or `none`) |
+| `settings.ini` | menu position, colours, hotkeys (`menu_key`, `clean_key`, `ghost_key`, `noclip_key`, `first_person_key`, `spooner_key`; the Spooner's own `spooner_*` settings), First Person in vehicles (`first_person_vehicles`), Christmas snow on / off (`snow2`: Snow, off by default since 0.11.1, when it was `snow`), noclip speed and transparency, the selected theme (`theme_file`), speedometer (`speedo_*`), Visuals (`vis_*`), experimental lock, the freecam camera hash once found, and the pads (0.10.2): `pad_game_filter=0` (the game's GameInput isn't filtered while the menu is open) , `pad_emulation=0` (a pad the layer doesn't read isn't shown to it as an Xbox pad; `=2`, 0.11.0: shown even when the layer's program has its own reader for that kind) and `menu_keys_only=0` (the open menu keeps the whole keyboard from the game, not only its own keys), `keyboard_driving=0` (W and S aren't added as the throttle and brake in the driver's seat), and Remember Options (0.11.0): `remember_options=0` switches it off (on when missing), and each remembered row is `remember.<page>.<row>=<value>` (the page's title image id or English title, the row's English label; a list as `index\|option text`), Key Bindings (0.11.0, Gamen0ut's #109): `keybind.N=<[Ctrl+][Alt+][Shift+]key or none>\|<pad combo or none>\|<when: 0 always, 1 on foot, 2 in a vehicle>\|<keep from game 0/1>\|<page id name>\|<row's English label>\|<page's English title>` (#109's `key\|when\|keep\|title\|row` is read too), hotkeys set to no key as `none` (0.11.0, Esc on the row; never `menu_key`), `perf_log=1` (0.11.1: every per-frame step timed, the slowest written to ViceHook.log every 10 s as `perf:` lines, and ViceHook 0.3.4's own timings switched on through `setPerfLog`), `sdl3_note=1` (0.11.1, #108: the one notification that `SDL3.dll` in the layer's folder keeps a PlayStation pad's adaptive triggers off was shown), and `reload_plugins_pad` (Reload Plugins' pad combo; its key is ViceHook's, in `ViceHook.ini` beside `ViceHook.dll`: `[keys] reload_key=Insert`, `console_key=`, a key name, `0x2D` or `none`); 0.13.5: the Workshop's `workshop_*`, HUD widgets' `hud_enabled`, `hud_scale` and `hud_widget.<addon>.<widget>=on,anchor,x,y,scale,opacity,menu,clean` (only widgets the player moved), addons' hotkeys `addon_hotkey.<addon>.<hotkey>=<[Ctrl+][Alt+][Shift+]key or none>\|<pad combo or none>` (only ones the player changed), and Addon Settings' `addon_max_huds`, `addon_max_textures`, `addon_max_hotkeys` |
 | `banner.png` | header logo; `titles\<menu>.png` (1024x128, transparent) adds per-menu title art. `pricedown\` holds the heading letters |
 | `outfits.ini` | saved Wardrobe outfits: `jason_N` / `lucia_N` = worn item ids (hex) and `live:ID` for live-look pieces; `slot.N` = `<model name>|<outfit>`, ten outfits of any model: `look:N` (its character look), `LO:HI` piece keys, `-ID` look pieces not worn, `?ID` pieces that can't be saved (0.10.0; `model.<model name>_N` entries from earlier 0.10.0 builds move into free slots); 0.11.0: after either kind, `=item:category[:key lo:key hi:gender]` for every piece worn when it was saved (put back 1:1), `wear:<model>:<look>` on a story outfit saved in Wear Their Look; `count.slots` / `count.jason` / `count.lucia`: how many slots each list has (15 at first, Add More Slots adds 5) |
 | `bodyshape.ini` | Body Shape (0.10.0): `jason.` / `lucia.` + `body.<control>`, `size`, `face.<slider>`, `fit.<slider>`, `bounce.<slider>` (percent, or cm for fit), `stand=0` when Stand Straight When Taller is off, and each character's own values (`base.<control id>`, `own_size`), read once; only what differs from the start is written |
@@ -51,7 +51,14 @@ features need from the game, in Kerosene's own types), `engine_vicehook.cpp` (th
 ViceHook natives), `builds/` (numbers that belong to one game build, picked at runtime), `kerosene.h` (core + the
 hook, for files not yet moved), one file per feature area, `i18n.cpp` (translations: `i18n::tr` for menu text, `i18n::name` for data names;
 0.10.0, by xuanwoa), `addons.cpp` (the addon API of `include/kerosene_addon.h`: other plugins' pages under Addons,
-`docs/ADDONS.md`; 0.10.0, by NaVAWU), `bodyshape.cpp` (Wardrobe > Body Shape: body controls, size and a
+`docs/ADDONS.md`; 0.10.0, by NaVAWU; since 0.13.5 also the game's events (Kerosene's own watch) and the bridge to
+ViceHook's event bus: out always (addons' named events, `kerosene.*`), in only on ViceHook 0.14.1+ and only what addons
+ask for (missions by name, "*" for named); simulator `KEROSENE_SIM_EVENTS=1`, tests/sim/events_test.cpp; services
+and dependencies, `KEROSENE_ADDON_REQUIRES` resolved into a start order (`resolve()`, at the end of each module scan),
+the Waiting state, services, interfaces and `kerosene.call`; simulator `KEROSENE_SIM_SERVICES=1`,
+tests/sim/services_test.cpp, with `KEROSENE_SIM_EXAMPLES` set to a folder holding `examples\library-addon` built as
+`libwallet.so` and `libbounties.so` (`run_sim.sh` and `Makefile.sim` build them); and `examples\api-test-addon`, every
+1.3 call to its limits, run in the simulator by `KEROSENE_SIM_APITEST=1`), `bodyshape.cpp` (Wardrobe > Body Shape: body controls, size and a
 hook on the game's skeleton posing for face, fit, bounce and standing; 0.10.0, from the Modmee Character Editor, KLVS
 and Z-ROX), `keybinds.cpp` (Settings > Key Bindings: any key, combination or pad combo runs a menu row with the menu
 closed, through `ui::pickRow` / `ui::runRow`; 0.11.0, from Gamen0ut's #109), `favorites.cpp` and `search.cpp` (0.13.0:
@@ -65,6 +72,18 @@ for the game's give), `inventory.cpp` (0.13.0: a story character's inventory wal
 page and the Item Spawner),
 `weatherfix.cpp` (0.13.0: Fix Game Weather, the game's own stuck weather on 1.0.2.1: every address it uses checked
 against the instruction that uses it; `research/weather/FIX-NOTES.md`; simulator `KEROSENE_SIM_WFIX=1` on a stand-in image),
+`workshop.cpp` (0.13.5: the Workshop, themes and addons from kerosene.gg: the signed catalog, installs, updates, removal,
+previews and its pages, on `net.cpp` (one HTTPS GET through WinHTTP, shared with `updates.cpp`), `wcrypto.cpp` (SHA-256 and
+Ed25519 verification) and `json.cpp`; `src/workshop.h`; the list itself is made by the website from its listings
+(`src/lib/workshop/game.ts` there), signed with the key `tools/workshop/kws.mjs keygen` made; `docs/WORKSHOP.md`;
+simulator `KEROSENE_SIM_WORKSHOP=1` and `=2` against a test kerosene.gg that `tests/sim/workshop_fixture.mjs` makes,
+and `=3` against the website's own list (`KEROSENE_WEBSITE`), `KEROSENE_SIM_NET_ROOT` standing in for the web),
+`hud.cpp` (0.13.5: HUD widgets, what addons draw on the screen through addon API 1.3: each widget's drawing recorded
+in units and shown every frame where the player put it, Settings > HUD Widgets; simulator `KEROSENE_SIM_HUD=1`,
+tests/sim/hud_test.cpp), `pixtex.cpp` (0.13.5: pictures from pixels on any ViceHook: from memory where it has createTextureFromPixels, else through PNG files in Kerosene\cache\pictures that createTexture loads; simulator `KEROSENE_SIM_HUD=2`), `input.cpp` (0.13.5: addons' hotkeys, listed and rebound in Settings > Hotkeys > Addon
+Hotkeys and kept in settings.ini, conflict-checked against Kerosene's hotkeys and Key Bindings both ways; the keys,
+typed text, pad and mouse addons read, and what they keep from the game, through pads.cpp; simulator
+`KEROSENE_SIM_INPUT=1`, tests/sim/input_test.cpp),
 `main.cpp` (entry, two script fibers). Features on the
 engine can't call natives at all; `src/ENGINE.md` explains moving a feature, adding a build or swapping the hook,
 and `python tools/check_layers.py` shows how far the move has got. Slow work (spawning, model loading, ground
@@ -72,7 +91,9 @@ probing) runs on a second fiber so the menu never freezes. `tests/sim` runs the 
 simulated game and checks every native call's cell count against the NativeDB (`tests/sim/run_sim.sh`); with
 `KEROSENE_SIM_DUMP=json` it writes the whole menu as the code builds it to `docs/menu.json` (`tools/export_menu.sh`;
 the website's menu replica and "What's in it" are built from that file, so run it before a release when the menu
-changed). It also
+changed). The addon API's return codes, types, flags and constants are written once, in `tools/addon_api_ref.py`
+(0.13.5): `python tools/addon_api_ref.py md` prints that part of `docs/ADDONS.md`, and `ts` the website's
+`src/data/addonApiRef.ts` (Docs › Addons), so add a new constant there and paste both. It also
 plays the game's side of the issues it guards: a second start of the plugin (#9), a sinking spawn and parked cars (#8),
 combat, damage and relationship groups for the bodyguards (#10), fake addons for the addon API (`addons_test.cpp`, spawning through Kerosene since 0.12.1) and the Body Shape menu with a simulated Jason and Lucia
 (`bodyshape_test.cpp`), and the way back from Wear Their Look (0.11.0: a look kept across a restart, the game dressing
@@ -135,8 +156,7 @@ first), and PowerShell is called with `-NoProfile -NonInteractive -Command` only
 - Version info (0.12.0): `src/Kerosene.rc` gives `Kerosene.asi` a publisher, product, version, license and source link
   (Properties > Details), all from `src/version.h`: bump the version there and nothing else. `build.bat` compiles it
   with the Windows SDK's `rc.exe` and links `build\Kerosene.res` in (without `rc.exe` it still builds, with a warning,
-  and `release.bat` then refuses it). ViceHook's `src/version.h`, `src/version.rc` and `loader/xinput1_4.rc` do the same
-  for `ViceHook.dll` and the loader: bump ViceHook's version in its `src/version.h` for every build you hand out.
+  and `release.bat` then refuses it). ViceHook's official releases carry the same for `ViceHook.dll` and the loader.
   A DLL that names nobody is one of the things antivirus engines count against it. Keep the strings plain ASCII.
   Explorer's Properties > Details shows version info only for extensions it has a property handler for (`.dll`,
   `.exe`...), never for `.asi`, so a `Kerosene.asi` that has it still shows a bare Details tab. To see it, rename a
@@ -144,6 +164,17 @@ first), and PowerShell is called with `-NoProfile -NonInteractive -Command` only
   the second way (0.13.1: the description, publisher, copyright and file name too, not only the product and version).
   To have Explorer show it for `.asi` on your own PC, double-click `tools/show_asi_version_info.reg` (admin; it points
   `.asi` at Windows' own version reader, as Microsoft documents for other extensions). It's never shipped or run by the installer.
+- ViceHook (0.13.5): Kerosene builds against ViceHook's official release and ships it as built from
+  `ACDevkit/vicehook` `larp-support`, which is upstream's release tag merged and nothing else in its code (0.13.5: ViceHook 0.15.0
+  at bed5c23, tagged `kerosene-vicehook-0.15.0` by the release script; `build_and_publish_vicehook.cmd` there builds it
+  into `build\`). `update_vicehook.cmd`
+  takes the newest (or `tag vX.Y.Z`): ViceHook.dll and the loader into `build\` (where `test_build.cmd` and
+  `release.bat` take them from, the old ones in `build\backup`), each zip checked against the release's SHA-256 and
+  ViceHook.dll against its `vicehook-bundle.json`; the SDK's headers, LICENSE and NOTICE.md into `sdk\vicehook`, with
+  `ViceHook.def` (every export `main.h` declares, which build.bat and the Makefile turn into ViceHook.lib) and `VERSION`
+  (which release). `update_vicehook.cmd source` takes a build of your own ViceHook checkout instead (`..\vicehook-darner`),
+  for trying a change before it's a pull request. What Kerosene needs from ViceHook goes upstream as a pull request;
+  until it's in, Kerosene looks the export up with GetProcAddress and works without it (pixtex.cpp is the example).
 - Building on Linux (0.12.1, from saucecode's #118): `make` builds the same `Kerosene.asi` build.bat does, into
   `build-linux/` (never `build/`, which holds build.bat's output, ViceHook.dll and the loader for release.bat), with
   clang-cl, lld-link and llvm-rc (LLVM 17 or newer: `apt install clang lld llvm`) and Microsoft's C++ runtime and
