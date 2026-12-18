@@ -23,7 +23,7 @@ Settings > Appearance > Theme, under the built-in themes. That's it.
   Every key is optional.
 - ViceHook.log (in your mods folder; Kerosene's lines start [Kerosene] theme:) says which keys of your theme
   it didn't know, and which values it couldn't read.
-- Themes from the Workshop (Main Menu > Workshop) live in Kerosene\workshop\themes and show as "Workshop: name";
+- Themes from the Workshop (Settings > Workshop) live in Kerosene\workshop\themes and show as "Workshop: name";
   to put yours on the Workshop (kerosene.gg/workshop), see docs/WORKSHOP.md in Kerosene's source.
 
 GENERAL

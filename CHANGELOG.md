@@ -1,5 +1,9 @@
 # Riptide changelog
 
+## 1.16.2 (2026-12-18)
+
+- The Workshop moved from the main menu into Settings (Settings > Workshop).
+
 ## 1.16.1 (2026-12-18)
 
 **Superhuman: no more delay on vehicle kicks and punches.**

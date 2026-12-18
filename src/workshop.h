@@ -92,7 +92,8 @@ std::wstring userAgent(const char* purpose);
 }  // namespace net
 
 namespace workshop {
-int buildMenu();                      // Main Menu > Workshop (after the other pages exist: Search All indexes it)
+int mainMenu();                       // its first page (Settings links it)
+int buildMenu();                      // Settings > Workshop (after the other pages exist: Search All indexes it)
 int settingsMenu();                   // Settings > Advanced > Workshop
 void tick(double now);                // UI fiber, every frame
 int updateCount();                    // installed items with a newer version in the catalog

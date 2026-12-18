@@ -25,7 +25,7 @@ This page has three parts: [using addons](#using-addons) (installing one, switch
 
 ### Install an addon
 
-The easiest way: **Main Menu > Workshop > Addons** installs, updates and removes the addons on
+The easiest way: **Settings > Workshop > Addons** installs, updates and removes the addons on
 [kerosene.gg/workshop](https://kerosene.gg/workshop/) for you; only releases the Kerosene team checked and that scanned
 clean are listed there ([WORKSHOP.md](WORKSHOP.md)). By hand:
 

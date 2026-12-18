@@ -1,5 +1,5 @@
 // Kerosene - the Workshop (0.13.5): themes and addons from kerosene.gg, browsed, installed, updated and removed from the
-// menu (Main Menu > Workshop). docs/WORKSHOP.md has the design.
+// menu (Settings > Workshop). docs/WORKSHOP.md has the design.
 //
 // What kerosene.gg serves (made by the website from its Workshop listings: src/lib/workshop/game.ts there; only releases
 // the team checked whose every file scanned clean), under https://kerosene.gg/workshop/v1/:
@@ -982,7 +982,7 @@ void beginRefresh(const Job& job) {
                     ++waiting;
                 }
             }
-            if (waiting) util::toast("Workshop: %d update%s (Main Menu > Workshop > Updates)", waiting, i18n::plural(waiting));
+            if (waiting) util::toast("Workshop: %d update%s (Settings > Workshop > Updates)", waiting, i18n::plural(waiting));
         }
         ui::refresh();
     };
@@ -2083,6 +2083,7 @@ int buildMenu() {
     return g_main;
 }
 int settingsMenu() { return g_settingsM; }
+int mainMenu() { return g_main; }
 
 void tick(double now) {
     if (g_startAt < 0) {

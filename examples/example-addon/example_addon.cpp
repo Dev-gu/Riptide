@@ -339,7 +339,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     // The Workshop (API 1.3, Kerosene 0.13.5): only on a Kerosene that has it.
     if (KEROSENE_API_HAS(api, get_workshop_info)) {
         api->add_info(c, more, "Workshop", "What the Workshop knows about this addon.", onWorkshopText, nullptr);
-        api->add_action(c, more, "Open on the Workshop", "Its page in Main Menu > Workshop.", onWorkshopPage, nullptr);
+        api->add_action(c, more, "Open on the Workshop", "Its page in Settings > Workshop.", onWorkshopPage, nullptr);
         api->subscribe(c, KEROSENE_EVENT_ADDON_UPDATE_READY, onUpdateReady, nullptr);
     }
 

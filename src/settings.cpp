@@ -550,10 +550,14 @@ int buildMenu() {
     // sessions and Experimental Options, then the ways out (Turn Everything Off, Reset Kerosene), and what's rarely
     // needed (Advanced, About). NEW Tags moved to Appearance, with the rest of what the menu shows.
     ui::get(id)
-        .link("Appearance", appearanceM, "Theme and Theme Studio, menu position and width, picture previews, banner, "
+        .link("Appearance", appearanceM, "Theme, menu position and width, picture previews, banner, "
               "heading font, snow, key hints, NEW tags and menu sounds.")
         .link("HUD Widgets", hud::menu(), "What addons draw on the screen (speedometers, minimaps, custom HUDs): show or "
               "hide each one, move it, resize it, fade it, or hide them all.")
+        .markNew("0.13.5")
+        .link("Workshop", workshop::mainMenu(), "Themes and addons from kerosene.gg: browse them, try a theme on, and install, "
+              "update or remove them right here.")
+        .val([] { const int n = workshop::updateCount(); return n ? util::fmt(i18n::tr(n == 1 ? "%d update" : "%d updates").c_str(), n) : std::string(); })
         .markNew("0.13.5")
         .link("Hotkeys", keysM, "Keys and pad combos for the menu, clean recording, Ghost Observer, Noclip, First "
               "Person, teleports, Auto Drive and more. Press one, then the new key or buttons.")

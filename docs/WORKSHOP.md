@@ -1,7 +1,7 @@
 # The Workshop
 
 The **Workshop** (Kerosene 0.13.5) lists themes and addons people made for Kerosene, and installs, updates and removes
-them from the menu: **Main Menu > Workshop**. It is [kerosene.gg/workshop](https://kerosene.gg/workshop/) in the game: the same
+them from the menu: **Settings > Workshop**. It is [kerosene.gg/workshop](https://kerosene.gg/workshop/) in the game: the same
 listings, once the team has checked a release and it scanned clean. This page has three parts: [using it](#using-the-workshop),
 [putting something on it](#putting-something-on-the-workshop), and [running it](#running-the-workshop) (kerosene.gg's
 side), with [how it stays safe](#how-it-stays-safe) and the [reference](#reference) at the end. For addons themselves,

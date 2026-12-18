@@ -91,7 +91,7 @@ bool workshopTest(int phase, WsHarness& h) {
         h.check(worn() == "ws:test.neon-nights/neon.ini", util::fmt("the Workshop theme worn last session is worn again (%s)", worn().c_str()));
         h.check(!has(mods + "test.old.asi.kwold") && !has(ws + "themes/test.neon-nights/neon.ini.kwold"), util::fmt("leftovers kept aside last session are deleted at the start"));
         h.tap(VK_F7); h.frames(5);
-        h.check(h.open("Workshop"), util::fmt("Main Menu > Workshop"));
+        h.check(h.open("Workshop"), util::fmt("Settings > Workshop"));
         h.check(h.open("Themes") && hasLabel(h.labels(), "Neon Nights"), util::fmt("offline: the saved, signed catalog still lists the themes"));
         h.check(h.open("Neon Nights") && hasLabel(h.labels(), "Use This Theme"), util::fmt("... and the installed one can be used"));
         return true;
@@ -102,7 +102,7 @@ bool workshopTest(int phase, WsHarness& h) {
     h.check(addons::load(hello), util::fmt("a copy of Hello Addon put in the mods folder by hand is running"));
     h.check(!has(ws + "cache"), util::fmt("before the player turns it on, the Workshop has fetched nothing"));
     h.tap(VK_F7); h.frames(5);
-    h.check(h.open("Workshop"), util::fmt("Main Menu > Workshop"));
+    h.check(h.open("Workshop"), util::fmt("Settings > Workshop"));
     h.shot("ws_consent");
     h.check(hasLabel(h.labels(), "Turn On the Workshop") && hasLabel(h.labels(), "What It Sends"), util::fmt("its first page explains and asks first"));
     h.frames(30);

@@ -120,7 +120,7 @@ void buildMenus() {
     const int sandboxM = sandbox::buildMenu();
     const int mission = world::buildMission();
     const int addonsM = addons::buildMenu();
-    const int workshopM = workshop::buildMenu();  // 0.13.5
+    workshop::buildMenu();                        // 0.13.5: Settings > Workshop (linked by settingsm)
     hud::buildMenu();                             // 0.13.5: Settings > HUD Widgets (linked by settingsm)
     const int settingsM = settingsm::buildMenu();
     const int builderM = builder::buildMenu();
@@ -191,11 +191,7 @@ void buildMenus() {
             .link("Spawn & Build", spawnerM, "Builder Mode, Spooner, peds, objects, items, bodyguards, anything by its hash, and the NPC inspector.")
             .link("Teleport", teleportM, "The waypoint, where you look, 1,400+ named places, saved spots, coordinates, free cam and no clip.")
             .link("World", worldM, "Time and weather, traffic, peds, gravity, reveal the map, Fun, Sandbox and missions.")
-            .link("Visuals", visualsM, "ESP for peds and vehicles, hitboxes, waypoint marker, crosshair, minimap blips, radar and the info panel.")
-            .link("Workshop", workshopM, "Themes and addons from kerosene.gg: browse them, try a theme on, and install, "
-                  "update or remove them right here.")
-            .val([] { const int n = workshop::updateCount(); return n ? util::fmt(i18n::tr(n == 1 ? "%d update" : "%d updates").c_str(), n) : std::string(); })
-            .markNew("0.13.5");
+            .link("Visuals", visualsM, "ESP for peds and vehicles, hitboxes, waypoint marker, crosshair, minimap blips, radar and the info panel.");  // the Workshop is in Settings (1.16.2)
         if (addons::known() > 0)
             m.link("Addons", addonsM, "Pages added by other plugins that use Riptide's addon API.");
         m.link("Settings", settingsM, "Appearance, language, hotkeys, key bindings, Remember Options, experimental "
