@@ -461,6 +461,7 @@ struct Hit {
     int part = -1;  // -1: no hit waiting
     int bone = 0;
     float h = -1.f;
+    bool burst = false;  // their head was burst (the round that kills them is already on its way)
 };
 struct Fling {
     Entity e;
@@ -572,6 +573,16 @@ int g_limbIdx = -1;     // which
 float g_limbTop = 0.f;  // its fastest in this swing
 Vector3 g_limbDir{};    // the way it went then (world)
 Vector3 g_limbPeakAt{}; // where it was then (world)
+struct LimbTrail {
+    uint64_t at = 0;
+    Vector3 p[4]{};
+    bool ok[4]{};
+};
+constexpr int kTrailLen = 90;  // about 1.5 s at 60 fps
+LimbTrail g_trail[kTrailLen];
+uint64_t g_trailNext = 0;
+bool nearPed(const Vector3& w, const Vector3& root);
+float dist2(const Vector3& a, const Vector3& b);
 void tickLimbs(const Ped& me, uint64_t now) {
     const double t = util::now();
     const float dt = float(t - g_limbTime);
@@ -601,6 +612,34 @@ void tickLimbs(const Ped& me, uint64_t now) {
         l.local = p;
         l.at = w;
     }
+    // Where your fists and feet have been lately (followPress: did one really meet them).
+    LimbTrail& r = g_trail[g_trailNext++ % kTrailLen];
+    r.at = now;
+    for (int i = 0; i < 4; ++i) r.p[i] = g_limbs[i].at, r.ok[i] = g_limbs[i].has;
+}
+// 1.15.1 (Dev-gu, 2026-12-18: "they go flying before I actually hit them, so it doesn't do the head explosion"):
+// a press the game recorded no damage for throws someone only if a fist or foot of yours really came within
+// touching distance of their head or body in the last second, and where it touched says if it was the face.
+// Their body: the head bone, the hips, and points between and below (a hand is ~0.2 m from what it touches).
+float limbTouch(const Entity& e, uint64_t now, uint64_t within, bool* face) {
+    static const int kHeadB = int(joaat("skel_head")), kHipsB = int(joaat("skel_pelvis"));
+    const Vector3 h = PED::GET_PED_BONE_COORDS(e, kHeadB, vec(0, 0, 0));
+    const Vector3 hp = PED::GET_PED_BONE_COORDS(e, kHipsB, vec(0, 0, 0));
+    const Vector3 root = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+    if (!nearPed(h, root) || !nearPed(hp, root)) return 99.f;
+    const auto mix = [&](float k) { return vec(hp.x + (h.x - hp.x) * k, hp.y + (h.y - hp.y) * k, hp.z + (h.z - hp.z) * k); };
+    const Vector3 body[] = {mix(0.35f), mix(0.7f), hp, vec(hp.x, hp.y, hp.z - 0.45f)};
+    float best = 99.f, bestHead = 99.f;
+    for (const LimbTrail& r : g_trail) {
+        if (!r.at || now - r.at > within) continue;
+        for (int i = 0; i < 4; ++i) {
+            if (!r.ok[i]) continue;
+            bestHead = std::min(bestHead, std::sqrt(dist2(r.p[i], h)));
+            for (const Vector3& b : body) best = std::min(best, std::sqrt(dist2(r.p[i], b)));
+        }
+    }
+    if (face) *face = bestHead < 0.4f && bestHead <= best;
+    return std::min(best, bestHead);
 }
 bool swungLately(uint64_t now, uint64_t ms) { return g_limbAt && now - g_limbAt < ms; }
 
@@ -617,6 +656,7 @@ bool swingSpent(const Entity& e, uint64_t now) {
 }
 int g_spinMode = 1;  // the lab: 0 none, 1 the game's angular velocity, 2 a pair of forces
 uint64_t g_pressAt = 0;       // the press being followed (0: none)
+bool g_pressFace = false;     // the person it counted was touched on the face
 bool g_pressDown = false;     // the button was down last frame
 bool g_pressClose = false;    // it was X / Space: the only button that swings at a vehicle (seen in photos)
 bool g_pressMelee = false;    // the game had you in a melee move since the press
@@ -884,7 +924,7 @@ bool hurt(const Ped& me, const Entity& e, int lv, const Hit& hit, int preHp = -1
     const int mx = std::max(mx0, hp);              // a max that reads 0 or below the health: the health is the max
     const int bite = mx * (part == kHead ? kHeadShare : kPunchShare[std::clamp(lv, 0, 2)]) / 100;
     // At Hulk strength, every punch to the face bursts the head (Hulk Head Bursts, on by default). It's the kill itself: the round has to be what kills them, or the head stays on.
-    const bool burst = part == kHead && lv >= 2 && g_opt.headBursts && hp > 0 && burstHead(me, e);
+    const bool burst = hit.burst;
     const bool lethal = burst || (g_opt.punchesKill && (hp <= 0 || hp - bite <= 0));
     if (burst) {
         if (g_burstLogs < 16) ++g_burstLogs, logf("strength: head burst (a Hulk punch to the face)");
@@ -1014,6 +1054,20 @@ bool gunInHand(const Ped& me) {
     return h != 0 && h != fistHash(me) && !WEAPON::IS_WEAPON_MELEE_WEAPON(h);
 }
 
+// The head burst is shot the moment the punch is counted, before they're thrown (1.15.1: Dev-gu punched a crowd,
+// mostly in the face, and only one head burst; the log showed the round fired as they flew at 25 m/s, so it
+// missed and two "burst" people landed alive). A fist or foot that touched their face counts as a face punch
+// too, whatever bone the game's own record names (it named the hips for a fist that met them 0.44 m up).
+void earlyBurst(const Ped& me, Fling& f, int lv, uint64_t now) {
+    if (f.hit.part < 0 || f.hit.burst || lv < 2 || !g_opt.headBursts) return;
+    if (ENTITY::IS_ENTITY_DEAD(f.e) || ENTITY::GET_ENTITY_HEALTH(f.e) <= 0) return;
+    bool face = f.hit.part == kHead;
+    if (!face) limbTouch(f.e, now, 500, &face);
+    if (!face) return;
+    f.hit.part = kHead;
+    f.hit.burst = burstHead(me, f.e);
+}
+
 void startFling(const Ped& me, const Entity& e, bool car, const char* why, int lv, uint64_t now, bool obj = false) {
     const bool punch = std::strncmp(why, "punch", 5) == 0;
     g_punchFlungAt = now;
@@ -1030,7 +1084,7 @@ void startFling(const Ped& me, const Entity& e, bool car, const char* why, int l
             if (punch && std::strncmp(f.why, "punch", 5) != 0) {
                 f.why = "shove, then punch";
                 if (car && !obj && g_opt.dents) dent(me, e, lv, now, &f.engineKeep, 1.f);
-                else f.hit = readHit(e);
+                else f.hit = readHit(e), earlyBurst(me, f, lv, now);
             }
             return;
         }
@@ -1111,6 +1165,7 @@ void startFling(const Ped& me, const Entity& e, bool car, const char* why, int l
                  std::sqrt(r.x * r.x + r.y * r.y), std::min(wl, most));
     }
     g_flings.push_back(fl);
+    if (!car) earlyBurst(me, g_flings.back(), lv, now);
 }
 
 // Turns a limp body, and measures how far it has turned (hips to head).
@@ -1285,6 +1340,7 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
     Entity best;
     float bestD = 1.6f;
     // Someone: only in a fight or a melee move (X next to people can also be a greeting).
+    g_pressFace = false;
     if (g_pressMelee) for (const Entity& e : g_nearPeds) {
         if (!ENTITY::DOES_ENTITY_EXIST(e) || ENTITY::IS_ENTITY_DEAD(e) || riptideIsBodyguard(e.a, e.b)) continue;
         if (PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) || e == PLAYER::VI_GET_SECONDARY_PLAYER_PED()) continue;
@@ -1292,8 +1348,11 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
         const float d = std::sqrt(dist2(pe, at));
         // 1.14.1: the fist or foot has to have reached them (Dev-gu, 2026-12-17: people flew on a swing that
         // never met them, so their hit didn't play out).
-        const float reach = std::sqrt(dist2(g_limbPeakAt, pe));
-        if (d < bestD && inFront(me, at, e, 1.6f) && reach < 0.9f) best = e, bestD = d;
+        // 1.15.1: and touched them, not just came near (a fist within 0.4 m of their head or body).
+        bool face = false;
+        const float touch = limbTouch(e, now, 1200, &face);
+        if (d < bestD && inFront(me, at, e, 1.6f) && touch < 0.4f) best = e, bestD = d, g_pressFace = face;
+        else if (d < bestD && g_oneLogs < 20) ++g_oneLogs, logf("strength: a press near someone %.1f m away, but no fist or foot of yours touched them (closest %.2f m): not thrown", d, touch);
     }
     float gapBest = 99.f;
     if (!best.valid() && g_pressClose)
@@ -1518,6 +1577,9 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
             const char* why = "punch";
             if (missed.valid() && e == missed && !swingSpent(e, now)) {
                 startFling(me, e, false, "punch (no damage recorded)", lv, now), g_swingAt = now;
+                // No damage record to read where it landed: where your fist or foot touched them says (1.15.1).
+                for (Fling& f : g_flings)
+                    if (f.e == e) f.hit.part = g_pressFace ? kHead : kBody, f.hit.bone = 0, f.hit.h = -1.f, earlyBurst(me, f, lv, now);
                 k.contactAt = 0;
                 continue;
             }

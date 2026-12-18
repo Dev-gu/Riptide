@@ -1,5 +1,16 @@
 # Riptide changelog
 
+## 1.15.1 (2026-12-18)
+
+**Hulk Head Bursts fixes.**
+
+- Most face punches didn't burst the head: the shot came after the person was already flying, so it missed.
+  The burst now happens the moment the punch lands, before they're thrown.
+- A fist that touches someone's face counts as a face punch, even when the game records the hit lower down.
+- People no longer fly from a punch that only came near them: when the game misses your punch, they're thrown
+  only if your fist or foot really touched them.
+- Tried in game on VODKA: 6 punches to the face, 6 heads burst.
+
 ## 1.15.0 (2026-12-18)
 
 **Hulk head bursts.**
