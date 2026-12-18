@@ -1773,6 +1773,11 @@ void run(const std::vector<std::string>& lines) {
             util::log("lab: rot (%.3f, %.3f, %.3f) heading %.3f fwd (%.3f, %.3f, %.3f) offset fwd (%.3f, %.3f, %.3f) up (%.3f, %.3f, %.3f) right (%.3f, %.3f, %.3f)",
                       r.x, r.y, r.z, game::heading(e), f.x, f.y, f.z, a.x - o.x, a.y - o.y, a.z - o.z, u.x - o.x, u.y - o.y, u.z - o.z,
                       rr.x - o.x, rr.y - o.y, rr.z - o.z);
+        } else if (cmd == "flip") {  // flip TARGET: upside down where it is
+            const Entity e = entityArg(arg(1));
+            const Vector3 r = ENTITY::GET_ENTITY_ROTATION(e, 2), p = game::coords(e);
+            ENTITY::SET_ENTITY_COORDS(e, game::vec(p.x, p.y, p.z + 1.5f), FALSE, FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_ROTATION(e, game::vec(180.f, 0.f, r.z), 2, TRUE);
         } else if (cmd == "alpha") {
             const Entity e = entityArg(arg(1));
             ENTITY::SET_ENTITY_ALPHA(e, int(parseU64(arg(2))), FALSE);

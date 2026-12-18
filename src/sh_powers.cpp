@@ -571,6 +571,7 @@ uint64_t g_limbAt = 0;  // the last frame one was swinging
 int g_limbIdx = -1;     // which
 float g_limbTop = 0.f;  // its fastest in this swing
 Vector3 g_limbDir{};    // the way it went then (world)
+Vector3 g_limbPeakAt{}; // where it was then (world)
 void tickLimbs(const Ped& me, uint64_t now) {
     const double t = util::now();
     const float dt = float(t - g_limbTime);
@@ -591,7 +592,7 @@ void tickLimbs(const Ped& me, uint64_t now) {
                 if (now - g_limbAt > 300) g_limbTop = 0.f;
                 g_limbAt = now;
                 if (sp > g_limbTop) {
-                    g_limbTop = sp, g_limbIdx = i;
+                    g_limbTop = sp, g_limbIdx = i, g_limbPeakAt = w;
                     g_limbDir = vec((f.y * l.vel.x + f.x * l.vel.y) / sp, (-f.x * l.vel.x + f.y * l.vel.y) / sp, l.vel.z / sp);
                 }
             }
@@ -1232,6 +1233,27 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
     const bool swung = g_limbAt && g_limbAt >= g_pressAt;
     if (!drop && !(now - g_pressAt >= kPressWait && swung && now - g_limbAt >= kSwingSettle) && now - g_pressAt < kPressMost) return Entity{};
     g_pressAt = 0;
+    // 1.14.1: a car on its roof or side right in front of you (Dev-gu, 2026-12-17: kicking a flipped car did
+    // nothing). The game plays no kick at one, so no fist or foot moves and nothing was thrown: the press itself is
+    // the kick, a car on its wheels still needs a real swing. Wrecks count too (a flipped car is often one).
+    if (!drop && !swung) {
+        Entity flipped;
+        float gapBest = 1.2f;
+        for (const Entity& e : g_nearCars) {
+            if (!ENTITY::DOES_ENTITY_EXIST(e) || flinging(e)) continue;
+            const Vector3 o = ENTITY::GET_ENTITY_COORDS(e, FALSE), u = ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(e, vec(0.f, 0.f, 1.f));
+            if (u.z - o.z > 0.5f) continue;  // on its wheels
+            bool isNew = false, facing = false;
+            Known& k = known(e, now, &isNew);
+            carBox(e, k);
+            const float gap = carGap(me, e, k, &facing);
+            if (facing && gap < gapBest) gapBest = gap, flipped = e;
+        }
+        if (flipped.valid()) {
+            logf("strength: a press at a car on its roof or side %.1f m away: counted as a kick", gapBest);
+            return flipped;
+        }
+    }
     if (drop || !swung) {  // no fist or foot of yours moved: nobody was hit
         if (g_oneLogs < 20 && (!drop || drop[0] == 'j')) ++g_oneLogs, logf("strength: a press with no swing of yours (%s): nobody was hit", drop ? drop : "no fist or foot moved");
         return Entity{};
@@ -1242,8 +1264,12 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
     if (g_pressMelee) for (const Entity& e : g_nearPeds) {
         if (!ENTITY::DOES_ENTITY_EXIST(e) || ENTITY::IS_ENTITY_DEAD(e) || riptideIsBodyguard(e.a, e.b)) continue;
         if (PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) || e == PLAYER::VI_GET_SECONDARY_PLAYER_PED()) continue;
-        const float d = std::sqrt(dist2(ENTITY::GET_ENTITY_COORDS(e, FALSE), at));
-        if (d < bestD && inFront(me, at, e, 1.6f)) best = e, bestD = d;
+        const Vector3 pe = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+        const float d = std::sqrt(dist2(pe, at));
+        // 1.14.1: the fist or foot has to have reached them (Dev-gu, 2026-12-17: people flew on a swing that
+        // never met them, so their hit didn't play out).
+        const float reach = std::sqrt(dist2(g_limbPeakAt, pe));
+        if (d < bestD && inFront(me, at, e, 1.6f) && reach < 0.9f) best = e, bestD = d;
     }
     float gapBest = 99.f;
     if (!best.valid() && g_pressClose)
@@ -1418,7 +1444,16 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
             (entering.valid() && ENTITY::DOES_ENTITY_EXIST(entering)))
             g_vehicleUseAt = now;
         const bool nearVehicleUse = g_vehicleUseAt && now - g_vehicleUseAt < kVehicleCalm;
-        const Entity missed = followPress(me, at, now, melee, shotRecently, nearVehicleUse);
+        Entity missed = followPress(me, at, now, melee, shotRecently, nearVehicleUse);
+        // 1.14.1: a person a press counted as hit flies once your move has played out (the game's hit and its
+        // reaction first; Dev-gu, 2026-12-17: they flew and the animation didn't play out), at most 0.8 s later.
+        static Entity s_waitPed;
+        static uint64_t s_waitAt = 0;
+        if (missed.valid() && ENTITY::IS_ENTITY_A_PED(missed)) s_waitPed = missed, s_waitAt = now, missed = Entity{};
+        if (s_waitPed.valid() && !missed.valid()) {
+            if (!ENTITY::DOES_ENTITY_EXIST(s_waitPed) || now - s_waitAt > 2000) s_waitPed = Entity{};
+            else if (!melee || now - s_waitAt >= 800) missed = s_waitPed, s_waitPed = Entity{};
+        }
         // Two people the same swing touched: the one your fist or foot is nearest to is the one you hit.
         Entity struck;
         float struckD = 99.f;
@@ -1526,7 +1561,10 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         for (const Entity& e : g_nearCars) {
             if (!ENTITY::DOES_ENTITY_EXIST(e)) continue;
             bool isNew = false;
-            if (ENTITY::IS_ENTITY_DEAD(e)) continue;  // a wreck: the touch code has it
+            if (ENTITY::IS_ENTITY_DEAD(e)) {  // a wreck: the touch code has it, unless a press counted as kicking it
+                if (missed.valid() && e == missed) startFling(me, e, true, "kick (wreck)", lv, now), g_swingAt = now;
+                continue;
+            }
             Known& k = known(e, now, &isNew);  // the car you just got out of, or crashed into, starts here
             // How the car moves: GTA VI's own push (walk into a car's end; hold X to shove) starts it rolling
             // away from you at walking pace. That start is the shove signal for cars.
@@ -1571,17 +1609,20 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 const bool yourMove = recentMove(now);
                 // 1.6.0: a move of yours is needed for every car, burning or not. Damage alone (walking or running into
                 // a parked car, a car bumping into you, a door) flung cars (Dev-gu, 2026-12-14: still false throws).
-                const bool fresh = !isNew && !shotRecently && inReach && yourMove;
+                // 1.14.1: and a fist or foot of yours really swung (Dev-gu, 2026-12-17: running into a damaged car flung it:
+                // X was down and the bump counted as damage from you).
+                const bool swungAt = swungLately(now, 900);
+                const bool fresh = !isNew && !shotRecently && inReach && yourMove && swungAt;
                 logf("strength: car damage %.1f m away: in reach %d, new %d, shot %d, burning %d, your move %d (swing %lld ms, melee %lld ms, attack %lld ms, X %lld ms ago), you at %.1f m/s, melee task %d",
                      std::sqrt(dist2(pc, at)), inReach ? 1 : 0, isNew ? 1 : 0, shotRecently ? 1 : 0, burning ? 1 : 0, yourMove ? 1 : 0,
                      g_swingAt ? (long long)(now - g_swingAt) : -1LL, g_meleeSeenAt ? (long long)(now - g_meleeSeenAt) : -1LL,
                      g_attackAt ? (long long)(now - g_attackAt) : -1LL, g_closeAt ? (long long)(now - g_closeAt) : -1LL,
                      ENTITY::GET_ENTITY_SPEED(me), melee ? 1 : 0);
                 if (fresh) startFling(me, e, true, "punch", lv, now), g_swingAt = now, k.swingUsed = now;
-                else if (inReach && !yourMove && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
+                else if (inReach && (!yourMove || !swungAt) && g_skipLogs < 12 && now - g_skipLogAt > 1500) {
                     ++g_skipLogs, g_skipLogAt = now;
-                    logf("strength: damage on a car %.1f m away with no punch or kick of yours%s: not thrown",
-                         std::sqrt(dist2(pc, at)), burning ? " (burning)" : "");
+                    logf("strength: damage on a car %.1f m away with no punch or kick of yours%s%s: not thrown",
+                         std::sqrt(dist2(pc, at)), burning ? " (burning)" : "", yourMove ? " (no fist or foot swung: a bump)" : "");
                 }
                 ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
                 k.contactAt = 0;

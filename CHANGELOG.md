@@ -1,5 +1,16 @@
 # Riptide changelog
 
+## 1.14.1 (2026-12-17)
+
+**Superhuman fixes.**
+
+- Kicking a car that's on its roof or side (a wreck too) throws it. Before, nothing happened: the game plays no kick
+  at one, so the press now counts as the kick.
+- Running into a damaged car no longer throws it. A car flies only when your fist or foot really swings at it.
+- A punch the game didn't record throws someone only when your fist or foot really reached them, and only after
+  your move plays out.
+- Tried in game on VODKA: a flipped wreck kicked 7.5 m, kicks on a flipped car and punches on people still throw.
+
 ## 1.14.0 (2026-12-17)
 
 **Kerosene 0.13.1 merged in.**
