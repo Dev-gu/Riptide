@@ -50,6 +50,7 @@ const Flag kFlags[] = {
      "A punch or kick that meets someone without a clean hit still throws them."},
     {"dents", "Car Dents", &features::Options::dents, kThrowing, "A punched car dents where you hit it."},
     {"blood", "Blood", &features::Options::blood, kFighting, "Hits leave blood."},
+    {"head_bursts", "Hulk Head Bursts", &features::Options::headBursts, kFighting, "At Hulk strength, every punch to the face bursts the person's head (it kills them)."},
     {"punches_kill", "Punches Can Kill", &features::Options::punchesKill, kFighting, "No one-hit kills: every punch throws them, and about the third (the second to the head) kills. Off: never kills."},
     {"no_disarms", "No Disarms (Punches and Kicks Only)", &features::Options::noDisarms, kFighting,
      "People right next to you put their weapon away, so fights stay punches and kicks."},

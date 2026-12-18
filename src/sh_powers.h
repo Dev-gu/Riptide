@@ -15,6 +15,7 @@ struct Options {
     bool throwPeople = true, throwCars = true, throwObjects = true;
     bool dents = true;        // a punched car dents where you hit it
     bool blood = true;
+    bool headBursts = true;   // at Hulk strength, every punch to the face bursts the head
     bool punchesKill = true;  // off: a punch badly hurts but doesn't kill
     bool pushCars = true;     // walking into a parked car pushes it away
     bool shoves = true;       // a melee move that meets someone without a hit still throws them

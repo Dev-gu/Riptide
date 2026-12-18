@@ -1,5 +1,13 @@
 # Riptide changelog
 
+## 1.15.0 (2026-12-18)
+
+**Hulk head bursts.**
+
+- At Superhuman's Hulk strength, every punch to the face bursts the person's head (it kills them).
+  Turn it off with Superhuman > Hulk Head Bursts (on by default).
+- Tried in game on VODKA: punches to the face at Hulk strength left people headless every time.
+
 ## 1.14.1 (2026-12-17)
 
 **Superhuman fixes.**

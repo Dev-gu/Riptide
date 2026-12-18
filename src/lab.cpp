@@ -1953,6 +1953,22 @@ void run(const std::vector<std::string>& lines) {
             const Vector3 at = game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())));
             const float dist = float(atof(arg(4).c_str())), yaw = float(atof(arg(5).c_str())) * 0.0174533f;
             labCamLook(game::vec(at.x + std::sin(yaw) * dist, at.y - std::cos(yaw) * dist, at.z + float(atof(arg(6).c_str()))), at);
+        } else if (cmd == "hshot") {  // hshot WEAPON DMG [EPH]: a bullet of mine from 0.6 m in front of $ped's face into its head; EPH: EXPLODE_PED_HEAD first
+            const Ped p = g_lastPed;
+            const Hash w = Hash(parseU64(arg(1)));
+            const Vector3 h = PED::GET_PED_BONE_COORDS(p, int(util::joaat("skel_head")), game::vec(0, 0, 0));
+            const Vector3 f = game::offset(p, 0, 0.6f, 0);
+            if (arg(3) == "1") PED::EXPLODE_PED_HEAD(p, w);
+            MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(game::vec(f.x, f.y, h.z), h, atoi(arg(2).c_str()), TRUE, w, game::me(), arg(4) != "0", 300.f, arg(5) == "1");
+            util::log("lab: hshot %s dmg %s eph %s", arg(1).c_str(), arg(2).c_str(), arg(3).c_str());
+        } else if (cmd == "pcam") {  // pcam: a camera 1.8 m from $ped's head (dead or alive), from my side
+            const Ped p = g_lastPed;
+            const Vector3 h = ENTITY::GET_ENTITY_COORDS(p, FALSE);
+            const Vector3 m = ENTITY::GET_ENTITY_COORDS(game::me(), FALSE);
+            float dx = m.x - h.x, dy = m.y - h.y; const float l = std::sqrt(dx * dx + dy * dy) + 0.001f; dx /= l, dy /= l;
+            const float pd = arg(1).empty() ? 1.8f : float(atof(arg(1).c_str())), ph = arg(2).empty() ? 0.9f : float(atof(arg(2).c_str()));
+            labCamLook(game::vec(h.x + dx * pd, h.y + dy * pd, h.z + ph), h);
+            util::log("lab: pcam dead %d health %d", ENTITY::IS_ENTITY_DEAD(p), ENTITY::GET_ENTITY_HEALTH(p));
         } else if (cmd == "camoff") {
             labCamOff();
         } else if (cmd == "objclear") {
@@ -1994,6 +2010,29 @@ void run(const std::vector<std::string>& lines) {
             FIRE::ADD_EXPLOSION(at, int(parseU64(arg(1))), float(atof(arg(2).c_str())), arg(5) != "0", arg(6) == "1",
                                 arg(7).empty() ? 0.f : float(atof(arg(7).c_str())));
             util::log("lab: aboom type %s size %s", arg(1).c_str(), arg(2).c_str());
+        } else if (cmd == "hpop") {  // hpop TYPE SCALE [VFX|-] [AUDIBLE] [INVISIBLE]: an explosion at $ped's head (VFX: ADD_EXPLOSION_WITH_USER_VFX)
+            Ped p = g_lastPed;
+            if (!game::exists(p)) for (const Ped& q : game::nearbyPeds(20.f, 1)) p = q;  // else the nearest person
+            g_lastPed = p;
+            // the person stands still, faced by a camera 2.5 m in front of their head, then the blast
+            TASK::CLEAR_PED_TASKS_IMMEDIATELY(p, FALSE, FALSE);
+            ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
+            {
+                const Vector3 hh = PED::GET_PED_BONE_COORDS(p, int(util::joaat("skel_head")), game::vec(0, 0, 0));
+                labCamLook(game::offset(p, 0.6f, 2.2f, 0.55f), hh);
+                const double until = util::now() + 1.0;
+                while (util::now() < until) WAIT(0);
+            }
+            ENTITY::FREEZE_ENTITY_POSITION(p, FALSE);
+            const Vector3 h = PED::GET_PED_BONE_COORDS(p, int(util::joaat("skel_head")), game::vec(0, 0, 0));
+            const int type = int(parseU64(arg(1)));
+            const float sc = float(atof(arg(2).c_str()));
+            const bool aud = arg(4) == "1", inv = arg(5) == "1";
+            if (!arg(3).empty() && arg(3) != "-")
+                FIRE::ADD_EXPLOSION_WITH_USER_VFX(h, type, uint32_t(parseU64(arg(3)) ? parseU64(arg(3)) : util::joaat(arg(3).c_str())), sc, aud, inv, 0.f);
+            else
+                FIRE::ADD_EXPLOSION(h, type, sc, aud, inv, 0.f);
+            util::log("lab: hpop at %.2f %.2f %.2f type %d scale %.2f vfx %s audible %d invisible %d", h.x, h.y, h.z, type, sc, arg(3).c_str(), aud, inv);
         } else if (cmd == "efire") {  // efire TARGET: START_ENTITY_FIRE
             const Entity e = entityArg(arg(1));
             FIRE::START_ENTITY_FIRE(e, 1.0f, 0, 0);

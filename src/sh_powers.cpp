@@ -849,6 +849,26 @@ void killPed(const Ped& me, const Entity& e) {
 // take them to nothing kills: about the third to the body, the second to the head. A person left alive is proof
 // against everything while they fly and land (3 s), so the landing doesn't finish what the punch didn't.
 constexpr int kPunchShare[3] = {34, 40, 45};
+
+// A head burst (Dev-gu, 2026-12-18): at Superhuman's Hulk strength, every punch to the face bursts the head.
+// What does it in this build (tried in game 2026-12-18): a Heavy Sniper Rifle round of yours (Fairview FF-50) into
+// the head, silent, with the last flag set. EXPLODE_PED_HEAD, blasts and other guns' rounds left the head on (the
+// 1.5.0 try used GTA V's Heavy Sniper number, which isn't a weapon here). Without the last flag the round missed.
+constexpr Hash kHeavySniperVI = 0xF6F083A9u;
+int g_burstLogs = 0;
+
+bool burstHead(const Ped& me, const Entity& e) {
+    static const int kHeadBone = int(joaat("skel_head"));
+    const Vector3 h = PED::GET_PED_BONE_COORDS(e, kHeadBone, vec(0, 0, 0));
+    const Vector3 m = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    float dx = m.x - h.x, dy = m.y - h.y;
+    const float l = std::sqrt(dx * dx + dy * dy);
+    if (l < 0.05f || dist2(h, ENTITY::GET_ENTITY_COORDS(e, FALSE)) > 2.5f * 2.5f) return false;  // no head to aim at
+    dx /= l, dy /= l;
+    const Vector3 from = vec(h.x + dx * 0.5f, h.y + dy * 0.5f, h.z), to = vec(h.x - dx * 0.2f, h.y - dy * 0.2f, h.z);
+    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);
+    return true;
+}
 constexpr int kHeadShare = 50;
 constexpr uint64_t kSurviveMs = 3000;
 
@@ -863,8 +883,12 @@ bool hurt(const Ped& me, const Entity& e, int lv, const Hit& hit, int preHp = -1
     const int hp = std::max(hpNow, preHp);         // before the game's own punch, when known
     const int mx = std::max(mx0, hp);              // a max that reads 0 or below the health: the health is the max
     const int bite = mx * (part == kHead ? kHeadShare : kPunchShare[std::clamp(lv, 0, 2)]) / 100;
-    const bool lethal = g_opt.punchesKill && (hp <= 0 || hp - bite <= 0);
-    if (lethal) {
+    // At Hulk strength, every punch to the face bursts the head (Hulk Head Bursts, on by default). It's the kill itself: the round has to be what kills them, or the head stays on.
+    const bool burst = part == kHead && lv >= 2 && g_opt.headBursts && hp > 0 && burstHead(me, e);
+    const bool lethal = burst || (g_opt.punchesKill && (hp <= 0 || hp - bite <= 0));
+    if (burst) {
+        if (g_burstLogs < 16) ++g_burstLogs, logf("strength: head burst (a Hulk punch to the face)");
+    } else if (lethal) {
         killPed(me, e);
     } else if (hp > 0) {
         ENTITY::SET_ENTITY_HEALTH(e, std::max(1, hp - bite), me, FALSE, FALSE);
