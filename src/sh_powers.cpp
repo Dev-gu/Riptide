@@ -974,6 +974,7 @@ bool countCarHit(const Entity& car, uint64_t now) {
                     }), g_carHits.end());
     for (CarHits& h : g_carHits)
         if (h.car == car) {
+            if (now - h.last < 500) return false;  // 1.16.1: the game's damage for the hit that just threw it
             h.last = now;
             if (++h.n < need) return false;
             h.n = 0;
@@ -1296,6 +1297,38 @@ float carGap(const Ped& me, const Entity& car, const Known& k, bool* facing) {
     return std::sqrt(ox * ox + oy * oy);
 }
 
+// 1.16.1 (Dev-gu, 2026-12-18: "a slight delay from kicking and pushing vehicles"): the game records no damage for most
+// kicks and punches at a car's body, and those waited for kPressWait. Now the car goes when your fist or foot meets its
+// body box: as the swing slows down against it, 80 ms after the first touch at the latest.
+constexpr float kCarTouch = 0.2f;      // m from the box: a hand or foot bone is that far from its knuckles or toes
+constexpr uint64_t kCarTouchMost = 80;
+constexpr uint64_t kCarPressWait = 250, kCarSettle = 120;  // a swing that never came that close: once it's over
+uint64_t g_carTouchAt = 0;             // when this press's swing first met g_carTouch
+Entity g_carTouch;
+Entity carContact(const Ped& me, uint64_t now) {
+    if (g_carTouchAt && g_carTouchAt < g_pressAt) g_carTouchAt = 0;
+    if (!g_limbAt || g_limbAt < g_pressAt || g_limbIdx < 0) return Entity{};
+    const Limb& l = g_limbs[g_limbIdx];
+    if (!g_carTouchAt && l.has && now - g_limbAt < 60) {
+        float best = kCarTouch;
+        for (const Entity& e : g_nearCars) {
+            if (!ENTITY::DOES_ENTITY_EXIST(e) || flinging(e)) continue;
+            bool isNew = false, facing = false;
+            Known& k = known(e, now, &isNew);
+            carBox(e, k);
+            if (carGap(me, e, k, &facing) > 1.2f || !facing) continue;
+            const Vector3 c = ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(e, l.at);
+            const float ox = std::max({0.f, k.bx0 - c.x, c.x - k.bx1}), oy = std::max({0.f, k.by0 - c.y, c.y - k.by1});
+            const float d = std::sqrt(ox * ox + oy * oy);
+            if (d < best) best = d, g_carTouch = e, g_carTouchAt = now;
+        }
+    }
+    if (!g_carTouchAt) return Entity{};
+    const float sp = std::sqrt(l.vel.x * l.vel.x + l.vel.y * l.vel.y + l.vel.z * l.vel.z);
+    if (sp > 0.7f * g_limbTop && now - g_carTouchAt < kCarTouchMost) return Entity{};
+    return ENTITY::DOES_ENTITY_EXIST(g_carTouch) && !flinging(g_carTouch) ? g_carTouch : Entity{};
+}
+
 // The press being followed (g_pressAt): once kPressWait is over and it threw nothing, what it should have hit.
 Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, bool shot, bool vehicleUse) {
     const bool down = attackPressed() || closePressed();
@@ -1310,7 +1343,23 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
                      : g_punchFlungAt >= g_pressAt                            ? "thrown"
                                                                               : nullptr;
     const bool swung = g_limbAt && g_limbAt >= g_pressAt;
-    if (!drop && !(now - g_pressAt >= kPressWait && swung && now - g_limbAt >= kSwingSettle) && now - g_pressAt < kPressMost) return Entity{};
+    bool alone = true;  // nobody close: a swing with X can only be meant for a vehicle
+    for (const Entity& e : g_nearPeds)
+        if (ENTITY::DOES_ENTITY_EXIST(e) && !ENTITY::IS_ENTITY_DEAD(e) && !PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) &&
+            dist2(ENTITY::GET_ENTITY_COORDS(e, FALSE), at) < 1.6f * 1.6f) alone = false;
+    const bool carPress = g_pressClose && alone;
+    if (!drop && carPress) {
+        const Entity c = carContact(me, now);
+        if (c.valid()) {
+            logf("strength: your %s met a vehicle: thrown %lld ms after the press, %lld ms after the touch", g_limbs[g_limbIdx].name,
+                 (long long)(now - g_pressAt), (long long)(now - g_carTouchAt));
+            g_pressAt = 0;
+            return c;
+        }
+    }
+    const uint64_t wait = carPress ? kCarPressWait : kPressWait, settle = carPress ? kCarSettle : kSwingSettle;
+    if (!drop && !(now - g_pressAt >= wait && swung && now - g_limbAt >= settle) && now - g_pressAt < kPressMost) return Entity{};
+    const uint64_t pressAge = now - g_pressAt;
     g_pressAt = 0;
     // 1.14.1: a car on its roof or side right in front of you (Dev-gu, 2026-12-17: kicking a flipped car did
     // nothing). The game plays no kick at one, so no fist or foot moves and nothing was thrown: the press itself is
@@ -1364,7 +1413,7 @@ Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, b
             const float gap = carGap(me, e, k, &facing);
             if (facing && gap < gapBest) gapBest = gap, best = gap <= 0.9f ? e : Entity{};
         }
-    logf("strength: a press threw nothing: melee %d, fight %d, %.1f m/s, person %.1f m, vehicle %.1f m: %s", g_pressMelee ? 1 : 0,
+    logf("strength: a press threw nothing in %lld ms: melee %d, fight %d, %.1f m/s, person %.1f m, vehicle %.1f m: %s", (long long)pressAge, g_pressMelee ? 1 : 0,
          PED::IS_PED_IN_MELEE_COMBAT(me) ? 1 : 0, ENTITY::GET_ENTITY_SPEED(me), bestD < 1.6f ? bestD : -1.f, gapBest < 99.f ? gapBest : -1.f,
          best.valid() ? "counted as a hit" : "nothing in front");
     return best;
@@ -1760,11 +1809,13 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
                 ENTITY::GET_ENTITY_SPEED(me) > 0.15f && !PED::IS_PED_GETTING_INTO_A_VEHICLE(me)) {
                 const float mx = pc.x - k.restPos.x, my = pc.y - k.restPos.y, moved = std::sqrt(mx * mx + my * my);
                 const float rx = k.restPos.x - at.x, ry = k.restPos.y - at.y, rl = std::sqrt(rx * rx + ry * ry);
-                pushed = moved > 0.05f && rl > 0.05f && (mx * rx + my * ry) / rl > 0.6f * moved && carAway > 0.f;
+                // 1.16.1: with X held it's a push from the first 1.5 cm (walking into it still needs 5)
+                pushed = moved > (closePressed() ? 0.015f : 0.05f) && rl > 0.05f && (mx * rx + my * ry) / rl > 0.6f * moved && carAway > 0.f;
             }
             if (pushed) {
                 k.contactAt = 0;
                 g_flungAt[1] = now;
+                logf("strength: a push: thrown %lld ms after it started to roll", (long long)(now - k.restAt));
                 startFling(me, e, true, "push", lv, now);
                 continue;
             }

@@ -1,5 +1,14 @@
 # Riptide changelog
 
+## 1.16.1 (2026-12-18)
+
+**Superhuman: no more delay on vehicle kicks and punches.**
+
+- The game records no damage for many hits on a car's body, and those cars flew 0.6 s or more after your press. Now
+  they go when your fist or foot meets the car, or as soon as the swing is over.
+- Pushing a car with X held throws it as soon as it starts to roll.
+- One punch no longer counts twice toward Car Hits to Explode.
+
 ## 1.16.0 (2026-12-18)
 
 **Merged Kerosene 0.13.5-alpha.**
