@@ -623,12 +623,13 @@ void labState();    // lab: Hulk Mode's state
 void labAct(const std::string& action);  // lab: kick, grab, stomp, become, normal
 void labHold(const Entity& e);           // lab: grab this car or person
 }  // namespace hulk
-// Superhero: Heat Vision, the Fly key and what flying into things does (hero.cpp); the flying is rfly.
+// Superhero: the laser eyes, the Fly key and what flying into things does (hero.cpp); the flying is rfly.
 namespace hero {
 int buildMenu();
 void tick(double now, float dt);
 void draw();
 bool flying();
+void spUnpatch();         // DllMain detach (no natives)
 bool superpowersJumps();  // the Superpowers mod jumps or flies now: Superhuman's Super Jump waits
 int boneTag(const std::string& name);  // a SKEL_ name -> the game's bone tag
 // Flying into people and cars at *vel (m/s) from `at`: they're thrown, and a car slows you a little.
@@ -646,12 +647,12 @@ void labAct(const std::string& a, const std::string& b, const std::string& c, co
 // (flightfx.cpp) and sounds (flightsound.cpp).
 namespace rfly {
 bool active();             // you're flying, or landing, with it
-// Every frame. fly: the Fly key went down. airJump: Jump was tapped twice, the second time in the air. stand: how far a
+// Every frame. fly: the Fly key went down. stand: how far a
 // standing ped's position is above the ground. blocked: the menu, typing or Builder Mode has the keys.
-void tick(const Ped& me, double now, float dt, bool fly, bool airJump, float stand, bool blocked);
+void tick(const Ped& me, double now, float dt, bool fly, float stand, bool blocked);
 void afterFrame(double now);
 void reset();
-int buildMenu(bool* doubleJump, int* landForce);  // the Riptide Flight page
+int buildMenu(int* landForce);  // the Riptide Flight page
 std::string howToFly();
 void labState();
 }  // namespace rfly
@@ -1197,7 +1198,7 @@ bool show(const Ped& me, const rflight::Body& body, double tilt, double bank, fl
 // moment the game has the ped again and the pose is still easing out; zeros while flying.
 void carry(double tilt, double bank, float up);
 void turnRound();                      // the body was seen facing backwards after all
-void rush(bool fast);                  // hair and clothes hold to the body instead of swinging (far too fast for them)
+void wind(bool on, Vector3 v);          // hair and clothes move as if the body went at v (m/s), whatever its real speed
 void end();                            // given back at once
 bool running();                        // the stage is in place and posing this ped
 std::string state();                   // for the log

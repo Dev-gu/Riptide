@@ -19,14 +19,14 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 ## What's new in 1.20
 
 - **Riptide Flight**: a new way to fly, with its own animations: hover, cruise, glide sideways, boost with four speeds, banked
-  and hard turns, dives and hard stops. Double-tap Jump (or Caps Lock / d-pad left) to take off.
+  and hard turns, dives and hard stops. D-pad left (Caps Lock) takes off and lands; double-tap A (E) as you fly speeds you up.
 - **Two landings**: press Land and you come down lightly on your toes, and nobody notices. Boost into the ground and you slam
   into it, with dust, cracks and a shockwave.
 - **Flight sounds**, and a Tuning page for how quick, loose and leaning the flying is.
 
 ## What's new in 1.19
 
-- **Heat Vision**: laser eyes that burn people, set fires and blow up cars.
+- **Laser eyes**: hold d-pad up (B) to fire the laser eyes of ForestHue's Superpowers mod, if you have it, on foot or in flight.
 - **Garage Delivery**: every car you own, brought to you free.
 - **Mod Manager**: turn mods on and off or delete them, from the game's pause menu or from Riptide.
 - **Hulk Limb Bursts**, and everything new in **Kerosene 0.14.2**: Drivetrain & Sound, more pictures, wardrobe tools, Korean.
@@ -79,7 +79,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 | **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
 | **Camera** | Third person and first person field of view (40-250%), changed separately. |
 | **Player** | God mode, Keep Professional Profile (Criminal Profile held at Professional), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
-| **Riptide Flight & Heat Vision** | Fly with Riptide's own animations, four boost speeds, light landings and ground slams (Player > Superhuman); laser eyes on Player > Superhero. |
+| **Riptide Flight & Laser Eyes** | Fly with Riptide's own animations, seven boost speeds up to 2,000 mph, light landings and ground slams (Player > Superhuman); laser eyes with the Superpowers mod (Player > Superhero). |
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |
 | **World & Fun** | Time, weather, traffic and ped density, clear area; meteor showers, orbital strike, black hole, tornado, earthquake, fireworks, car and ped rain, all in the game's world so they show in recordings. |

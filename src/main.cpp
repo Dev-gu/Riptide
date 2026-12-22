@@ -137,7 +137,7 @@ void buildMenus() {
     ui::get(playerM)
         .link("Superhuman", superM, "Super strength, super jump, invincibility and fast running, with every finer setting.")
         .link("Hulk Mode", hulkM, "Turn into Kyle's monster: kicks, grabbing and throwing people and cars, stomps, super stomps and super jumps.")
-        .link("Superhero", heroM, "Heat Vision laser eyes and every Superhero key.")
+        .link("Superhero", heroM, "The laser eyes and every Superhero key.")
         .link("Camera", cameraM, "Field of view for third and first person.");
     first(playerM, 4);
     // 1.19.1 (the owner): flying belongs with the other powers, in Superhuman: on and off there, with its settings beside it.
@@ -397,6 +397,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         break;
     case DLL_PROCESS_DETACH:
         if (!reserved) drive::detach();  // #211: the gearbox back to its own values, the exhaust hooks off (no natives)
+        hero::spUnpatch();        // the Superpowers mod's notices and drawing straight to ViceHook again (no natives)
         pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
         bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
         restricted::shutdown(reserved != nullptr);  // No Restricted Areas: its stubs straight through, the game's bytes back (no natives)

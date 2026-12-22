@@ -1,5 +1,27 @@
 # Riptide changelog
 
+## 1.20.5 (2026-12-22)
+
+**Riptide Flight: both arms by your sides while you fly, the crackling gone, and real laser eyes.**
+
+- Boosting, both arms lie by your sides, at every speed and through hard turns: no more fists forward. Boost Arms (Tuning)
+  still has one fist or both forward.
+- Seven boost speeds: after 594 km/h come 1,000 km/h, 1,000 mph (1,609 km/h) and 2,000 mph (3,218 km/h).
+- Laser eyes: d-pad up (B) fires the laser eyes of ForestHue's Superpowers mod, if it's in your mods folder, on foot and
+  in flight, at what you look at. Riptide's own Heat Vision, which was drawn on the screen, is gone. The game no longer
+  gets d-pad up while Laser Eyes is on, so your character doesn't wink as well.
+- D-pad left (Caps Lock) is the only button that takes off and lands. Double-tapping Jump no longer does, so
+  Double-Tap Jump to Fly is gone from the menu.
+- Double-tap A (E) as you fly speeds you up: into a boost for as long as you keep moving, and again for the faster
+  speeds. Holding the left stick in (Shift) still boosts too.
+- Clothes and hair move in the wind at every speed. Above 80 km/h they used to be held still against the body. Tuning has
+  Wind on Clothes for how hard it pulls.
+- Taking off: both arms stay down by your sides through the crouch, the push and the jump; no more fist in the air.
+- The coil before a boost pulls both arms back the same way.
+- Fixed, for real this time: the flight's sounds crackling. The sound files carry a small content tag behind the sound,
+  and Riptide played it as if it were sound: a burst of noise every five seconds in the wind, and after every whoosh and
+  landing. It now plays the sound only. The first blow of a landing no longer starts with a click either.
+
 ## 1.20.4 (2026-12-22)
 
 **Riptide Flight is the flight: one way to fly, clean sound, and both fists up from the first speed boost.**

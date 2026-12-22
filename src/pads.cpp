@@ -2187,11 +2187,17 @@ uint32_t xinputBits(uint32_t gi) {
 }
 // 0.13.1 (#258): the guard holds only kGuardLapseMs past the last call, so it lets go by itself when Kerosene's frames
 // stop (the game's pause menu, its map and settings, a load) or Kerosene goes away; and with nothing to keep, it's off.
-bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) {
+struct GuardAsk { uint32_t hide = 0, pass = 0; ULONGLONG passUntil = 0, at = 0; } g_guardAsk;
+uint32_t g_hideToo = 0;          // hideButtons
+ULONGLONG g_hideTooUntil = 0;
+bool applyGuard() {
     if (!g_filterEnabled || g_stubs.empty()) return false;
-    const uint32_t keep = ~giBits(hide), bits = giBits(pass);
     const ULONGLONG now = GetTickCount64();
-    const ULONGLONG until = pass && passMs ? now + passMs : 0;
+    const uint32_t too = now < g_hideTooUntil ? g_hideToo : 0;
+    const bool fresh = now - g_guardAsk.at < kGuardLapseMs;
+    const uint32_t hide = (fresh ? g_guardAsk.hide : 0) | too, pass = (fresh ? g_guardAsk.pass : 0) & ~too;
+    const uint32_t keep = ~giBits(hide), bits = giBits(pass);
+    const ULONGLONG until = pass ? g_guardAsk.passUntil : 0;
     const ULONGLONG guardUntil = hide || pass ? now + kGuardLapseMs : 0;
     for (StubData* d : g_stubs) {
         if (!guardUntil) d->gUntil = 0;  // first: the stub stops applying the guard before its values change
@@ -2201,6 +2207,15 @@ bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) {
         if (guardUntil) d->gUntil = guardUntil;
     }
     return true;
+}
+bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) {
+    const ULONGLONG now = GetTickCount64();
+    g_guardAsk = {hide, pass, pass && passMs ? now + passMs : 0, now};
+    return applyGuard();
+}
+void hideButtons(uint32_t hide) {
+    g_hideToo = hide, g_hideTooUntil = GetTickCount64() + 250;
+    applyGuard();
 }
 
 // 0.13.1 (#258): the buttons the layer hands the game right now (its own GetGamepadState, before the stub), as XInput
@@ -2311,6 +2326,7 @@ void keepCameraPad(bool rightStick) { ++g_simCamKeep; g_simCamRight = rightStick
 uint32_t g_simGuardHide = 0, g_simGuardPass = 0;  // the combo guard's last call (sim.cpp)
 bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) { g_simGuardHide = hide; g_simGuardPass = passMs ? pass : 0; return true; }
 uint32_t g_simLayerButtons = 0;  // 0.13.1: what the simulated layer hands the game beyond the pad (its stand-in pad)
+void hideButtons(uint32_t) {}
 bool g_simLayerPad = false;      // ... and whether it has a gamepad reading at all
 bool layerButtons(uint32_t* xinput) { *xinput = g_simLayerPad ? g_simLayerButtons : 0; return g_simLayerPad; }
 bool cameraPadKept() { return true; }  // the simulated game reads no pad of its own: nothing turns twice

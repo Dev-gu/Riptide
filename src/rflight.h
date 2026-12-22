@@ -130,7 +130,7 @@ inline double wave(double t, double a, double b, double c) { return std::sin(t *
 // What can be tuned without touching a pose (the app's sliders): 1 = as designed.
 struct Tune {
     double snap = 1, loose = 1, hover = 1, wind = 1, lean = 1, arms = 1;
-    int boost = 0;  // 0 right fist, 1 left fist, 2 both fists, 3 arms swept back
+    int boost = 0;  // 0 arms by the sides, 1 right fist, 2 left fist, 3 both fists
 };
 enum Act { actNone = -1, actTakeoff, actBurst, actSoft, actToes, actHero };
 
@@ -167,7 +167,7 @@ private:
         // which poses, and how much of each: only from how the body really moves
         ease(fast, s.ground || !(s.boost > 0) ? 0 : smooth(14, 34, speed) * (1 - s.nearing), 7);
         const double climb = std::atan2(vy, std::hypot(vx, vz)) / kD;
-        const double dive = fast * smooth(-24, -52, climb), two = smooth(1, 2, s.boost) * (1 - smooth(-24, -52, climb));
+        const double dive = fast * smooth(-24, -52, climb), two = tune.boost == 0 ? 0 : smooth(1, 2, s.boost) * (1 - smooth(-24, -52, climb));
         ease(hard, fast * smooth(76, 112, std::fabs(s.turn)), 9);
         const double away = (fast - dive) * hard;
         ease(brake, s.ground ? 0 : (1 - fast * .6) * smooth(9, 34, -(az * sign(vz != 0 ? vz : 1)) * (std::fabs(vz) > 2 ? 1 : 0)), 8);
@@ -181,7 +181,7 @@ private:
             add(p_hover, k * h); add(p_cruise, k * fw / used); add(p_back, k * bw / used); add(p_sideLeft, k * sl / used);
             add(p_sideRight, k * sr / used); add(p_rise, k * ri / used); add(p_sink, k * si / used);
             add(p_brake, slow * brake);
-            static const int kBoost[4] = {p_fist, p_fistLeft, p_fists, p_dive};
+            static const int kBoost[4] = {p_sides, p_fist, p_fistLeft, p_fists};
             add(p_dive, dive); add(p_fists, (fast - dive - away) * two); add(kBoost[tune.boost & 3], (fast - dive - away) * (1 - two));
             add(s.turn > 0 ? p_hardLeft : p_hardRight, away);
         }
@@ -282,11 +282,13 @@ private:
 };
 
 constexpr double kHard = 135;  // deg/s in a hard turn
-constexpr double kBoostSpeed[5] = {0, 48, 80, 120, 165};
+constexpr int kGears = 7;
+constexpr double kBoostSpeed[kGears + 1] = {0, 48, 80, 120, 165, 280, 447, 894};  // m/s: the last three are 1000 km/h, 1000 mph and 2000 mph
+constexpr double kTop = 900;  // m/s, whatever the menu's Speed says
 
 struct Pilot {  // what the pilot does
     double f = 0, s = 0, u = 0;  // -1..1: forward, left, up
-    int boost = 0;               // 0..4
+    int boost = 0;               // 0..7
     double turn = 0, pitch = 0;  // deg/s, deg
     bool jump = false, land = false, drop = false, steer = false;
     double face = 0;             // radians: the heading to steer towards (with steer)
@@ -346,7 +348,7 @@ public:
             } else if (i.land) want = {0, -std::min(60., .9 + std::max(0., high) * .9), 0}, rate = 2.3, down = 5;  // the lower, the slower: the last metre takes a second
             else if (i.drop) want = {f.x * 6, -38, f.z * 6}, rate = 1.6;
             else if (i.boost) {
-                const double c = std::cos(pitch * kD), v = kBoostSpeed[i.boost] * speed;
+                const double c = std::cos(pitch * kD), v = std::min(kTop, kBoostSpeed[i.boost] * speed);
                 want = {f.x * c * v, std::sin(pitch * kD) * v, f.z * c * v};
                 rate = 1.7 + std::max(0., std::fabs(turn) - 65) / 20;
             } else {

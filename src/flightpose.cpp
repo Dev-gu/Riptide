@@ -370,6 +370,7 @@ bool sehReadBind(const uint8_t* state, int n, float* rot4, float* pos3, int* par
     }
 }
 
+constexpr size_t kMove = 0x178, kMoveFloats = 12;  // in a spring solver: the speed it's told for a body that was moved
 struct Engine {
     std::mutex mtx;
     std::atomic<uintptr_t> target{0};   // the skeleton posed
@@ -406,9 +407,12 @@ struct Engine {
     const uint8_t* records = nullptr;   // the map `tracks` was read from
     int prefix = 0;                     // bones of the body itself (what's worn and carried comes after)
     std::atomic<double> framedAt{-10};  // when the pose last went into a frame
-    std::atomic<bool> rushing{false};
     std::atomic<int> settle{0};         // cloth jobs left to start from rest (a new pose, not a swing into it)
     uint8_t* rested[16] = {};           // the spring solvers told to, until their job is done
+    std::atomic<bool> windOn{false};    // hair and clothes feel `wind` as how fast the body moves, not its real speed
+    std::atomic<float> wind[3] = {};    // world, m/s
+    struct Blown { uint8_t* solver; float was[kMoveFloats]; } blown[16] = {};  // the solvers it's written in, until their job is done
+    std::atomic<uint32_t> blew{0};
     std::atomic<uint32_t> built{0}, cloth{0}, wroteRot{0}, stale{0};
     struct Mark { uint32_t bits[4]; } marks[16] = {};  // what we last wrote, so a half-blended frame isn't blended twice
     int markNext = 0;
@@ -763,8 +767,27 @@ void onJob(uintptr_t job, bool cloth) {
     const uintptr_t skel = mine(&w);
     Frame f;
     if (!skel || !openJob(job, cloth, skel, f)) return;
+    // Clothes in the wind (1.20.5). The solver takes the body's speed from how far it came since the last frame, and wind
+    // on the cloth is the weather's less that speed. Flying is hundreds of metres a second, in steps that aren't quite even:
+    // the springs can't follow it. With bit 2 set (the solver's own, for a body that was moved rather than walked) it goes
+    // by the speed it keeps at kMove (velocity and turning, in the world, then of a point of the body) instead of by the
+    // way come, and clears the bit. So that speed is a wind clothes can stand.
+    if (cloth && f.solver && g.windOn.load()) {
+        std::lock_guard<std::mutex> lk(g.mtx);
+        for (auto& b : g.blown)
+            if (!b.solver || b.solver == f.solver) {
+                float* move = reinterpret_cast<float*>(f.solver + kMove);
+                if (!b.solver) std::memcpy(b.was, move, sizeof b.was);
+                b.solver = f.solver;
+                std::memset(move, 0, sizeof b.was);
+                for (int i = 0; i < 3; ++i) move[i] = g.wind[i].load();
+                f.solver[0x205] |= 2;
+                ++g.blew;
+                break;
+            }
+    }
     if (cloth && f.solver) {  // bit 0x10: the springs in hair and clothes start from where the body is now
-        const bool rest = (g.rushing.load() || g.settle.load() > 0) && !(f.solver[0x207] & 0x10);
+        const bool rest = g.settle.load() > 0 && !(f.solver[0x207] & 0x10);
         if (g.settle.load() > 0) --g.settle;
         if (rest) {
             std::lock_guard<std::mutex> lk(g.mtx);
@@ -785,6 +808,8 @@ void onClothDone(uintptr_t job) {
     std::lock_guard<std::mutex> lk(g.mtx);
     for (uint8_t*& s : g.rested)
         if (s && s == f.solver) s[0x207] &= uint8_t(~0x10), s = nullptr;
+    for (auto& b : g.blown)
+        if (b.solver && b.solver == f.solver) std::memcpy(f.solver + kMove, b.was, sizeof b.was), b.solver = nullptr;
     if (g.prepared && !g.failed) holdHelpersLocked(f, w);
 }
 template <void (*F)(uintptr_t)> void guarded(uintptr_t job) {
@@ -994,12 +1019,15 @@ void carry(double tilt, double bank, float up) {
     g.lift = up;
 }
 void turnRound() { g.faceTurn.store(g.faceTurn.load() > 90.f ? 0.f : 180.f); }
-void rush(bool fast) { g.rushing.store(fast); }
+void wind(bool on, Vector3 v) {
+    if (on) g.wind[0].store(v.x), g.wind[1].store(v.y), g.wind[2].store(v.z);
+    g.windOn.store(on);
+}
 
 
 void end() {
     g.weight.store(0.f);
-    g.rushing.store(false);
+    g.windOn.store(false);
 }
 
 bool running() {
@@ -1008,10 +1036,10 @@ bool running() {
 
 std::string state() {
     char b[400];
-    snprintf(b, sizeof b, "hook %s, target %p, weight %.2f, prepared %d failed %d (%s), mapped %d, write %zu, frames %u, fault %d, animation frames %u, cloth %u, written %u, other maps %u, helpers %zu",
+    snprintf(b, sizeof b, "hook %s, target %p, weight %.2f, prepared %d failed %d (%s), mapped %d, write %zu, frames %u, fault %d, animation frames %u, cloth %u (in the wind %u), written %u, other maps %u, helpers %zu",
              g_hookTried ? (g_hookWhy.empty() ? "ok" : g_hookWhy.c_str()) : "untried", reinterpret_cast<void*>(g.target.load()),
              g.weight.load(), g.prepared ? 1 : 0, g.failed ? 1 : 0, g.why.c_str(), g.rt.mapped, g.rt.write.size(), g.frames,
-             g.fault.load(), g.built.load(), g.cloth.load(), g.wroteRot.load(), g.stale.load(), g.helpers.size());
+             g.fault.load(), g.built.load(), g.cloth.load(), g.blew.load(), g.wroteRot.load(), g.stale.load(), g.helpers.size());
     return b;
 }
 

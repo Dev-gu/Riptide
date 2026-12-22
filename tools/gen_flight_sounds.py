@@ -71,9 +71,9 @@ for k in range(46):
     tick = (np.sin(2 * np.pi * (700 + 2600 * rng.random()) * y) * .4 + rng.standard_normal(m) * .6) * np.exp(-y / long_)
     m = min(m, len(x) - i)
     bits[i:i + m] += tick[:m] * (.05 + .2 * rng.random()) * np.exp(-at / .8)
-save("land.wav", .95 * blow + 1.35 * crack + .4 * np.convolve(bits, np.hanning(24) / np.hanning(24).sum(), "same"), .92)
+save("land.wav", np.minimum(1, x / .003) * (.95 * blow + 1.35 * crack + .4 * np.convolve(bits, np.hanning(24) / np.hanning(24).sum(), "same")), .92)
 x = t(.45)  # soft landing: two feet
-step = lambda at, k: k * np.where(x >= at, (np.sin(2 * np.pi * np.cumsum(55 + 70 * np.exp(-np.maximum(0, x - at) / .015)) / SR) + .5 * sweep(len(x), 900, 250, .8)) * np.exp(-np.maximum(0, x - at) / .05), 0)
-save("step.wav", step(0, 1) + step(.075, .7), .8)
+step = lambda at, k: k * np.where(x >= at, (np.sin(2 * np.pi * np.cumsum(55 + 70 * np.exp(-np.maximum(0, x - at) / .015)) / SR) + .5 * sweep(len(x), 900, 250, .8)) * np.exp(-np.maximum(0, x - at) / .05) * np.clip((x - at) / .004, 0, 1), 0)
+save("step.wav", step(.002, 1) + step(.077, .7), .8)
 for f in sorted(OUT.glob("*.wav")):
     print(f.name, f.stat().st_size)

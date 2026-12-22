@@ -31,17 +31,35 @@ float g_back = 0;  // 1 as a sound starts, then fading: how far the wind has ste
 std::atomic<int> g_state{0};  // 0 not asked for, 1 starting, 2 ready, 3 no sound here
 double g_was = 0;
 
+// The samples of a .wav: its data chunk, and nothing after it. A file can carry more (a content tag of 5.7 KB behind ours);
+// until 1.20.5 that was played too, a tenth of a second of loud noise each time round: the crackling.
+bool samples(const void* file, DWORD size, const void** at, DWORD* bytes) {
+    const auto* p = static_cast<const char*>(file);
+    if (size < 12 || std::memcmp(p, "RIFF", 4) != 0 || std::memcmp(p + 8, "WAVE", 4) != 0) return false;
+    for (uint64_t i = 12; i + 8 <= size;) {
+        uint32_t n = 0;
+        std::memcpy(&n, p + i + 4, 4);
+        if (std::memcmp(p + i, "data", 4) == 0) {
+            *at = p + i + 8, *bytes = DWORD(std::min<uint64_t>(n, size - i - 8)) & ~1u;
+            return *bytes > 0;
+        }
+        i += 8 + uint64_t(n) + (n & 1);
+    }
+    return false;
+}
 bool load(int i) {
     const HMODULE me = reinterpret_cast<HMODULE>(&__ImageBase);
     const HRSRC r = FindResourceW(me, MAKEINTRESOURCEW(kFirst + i), MAKEINTRESOURCEW(10));
     const HGLOBAL h = r ? LoadResource(me, r) : nullptr;
     const DWORD size = r ? SizeofResource(me, r) : 0;
     const void* p = h ? LockResource(h) : nullptr;
-    if (!p || size <= 44 || std::memcmp(p, "RIFF", 4) != 0) return false;
-    auto* copy = static_cast<int16_t*>(HeapAlloc(GetProcessHeap(), 0, size - 44));
+    const void* at = nullptr;
+    DWORD bytes = 0;
+    if (!p || !samples(p, size, &at, &bytes)) return false;
+    auto* copy = static_cast<int16_t*>(HeapAlloc(GetProcessHeap(), 0, bytes));
     if (!copy) return false;
-    std::memcpy(copy, static_cast<const char*>(p) + 44, size - 44);
-    g_clip[i] = {copy, uint32_t((size - 44) / 2)};
+    std::memcpy(copy, at, bytes);
+    g_clip[i] = {copy, uint32_t(bytes / 2)};
     return true;
 }
 bool start() {

@@ -1,14 +1,16 @@
-// Riptide - Superhero: Heat Vision (laser eyes), the Fly and Heat Vision keys, and what flying into things does to them.
+// Riptide - Superhero: the laser eyes, the Fly key, and what flying into things does to them.
 // The flying itself is Riptide Flight (rfly.cpp), Riptide's only flight since 1.20.4.
 //
 // Running into people and cars at speed throws them, harder the faster you go (Hulk Mode's throw).
 //
-// Heat Vision. Hold its key: two red beams from your eyes to what the camera looks at, burning people, setting fires
-// and blowing up cars that are held in the beam. Works on foot and in flight.
+// Laser eyes (1.20.5): ForestHue's Superpowers mod's own (Superhero.asi, not part of Riptide), fired through the command
+// file it reads for other mods, at what the camera looks at. Riptide's drawn beams are gone (the owner, 2026-12-22:
+// "use the laser eyes from the mod that has good laser eyes and don't use on-screen elements from now on ever").
 #include "kerosene.h"
 #include "persist.h"
 #include "superhuman.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -21,14 +23,9 @@ constexpr uint64_t kSetEntityDynamic = 0x09931CBB0403BB8Cull; // (entity, BOOL)
 
 // ---- settings -------------------------------------------------------------------------------------------------
 struct Opts {
-    bool flight = true;        // the Fly key and double jump take off
-    bool doubleJump = true;    // jump, then Jump again in the air, takes off
-    bool heat = true;          // Heat Vision
-    bool heatFire = true;      // the beams set fires
-    bool heatExplode = true;   // a car held in the beam blows up
+    bool flight = true;        // the Fly key takes off
+    bool heat = true;          // the laser eyes key
     int landForce = 100;       // % the ground slam's shockwave
-    int heatRange = 300;       // m
-    int beamWidth = 100;       // %
 };
 Opts g_o;
 const Opts kDefaults{};
@@ -37,8 +34,8 @@ enum Act { aFly, aHeat, aCount };
 struct Bind { const char* label; const char* ini; int defKey, defPad; const char* desc; };
 const Bind kBinds[aCount] = {
     {"Fly / Land", "fly", VK_CAPITAL, VK_GAMEPAD_DPAD_LEFT,
-     "Take off, or land where you are. Double-tapping Jump (Space / A) also takes off."},
-    {"Heat Vision", "heat", 'B', VK_GAMEPAD_DPAD_UP, "Hold for the laser eyes: they hit what the camera looks at."},
+     "Take off, or land where you are."},
+    {"Laser Eyes", "heat", 'B', VK_GAMEPAD_DPAD_UP, "Hold for the Superpowers mod's laser eyes: they hit what the camera looks at."},
 };
 int g_key[aCount], g_pad[aCount];
 bool g_was[aCount];
@@ -118,8 +115,6 @@ void tickLaunches() {
 
 Vector3 g_pos{}, g_vel{};       // the body flying into things, and its speed (m/s)
 std::string g_last;
-double g_lastJumpTap = 0;
-bool g_jumpWas = false;
 float g_standAbove = 1.0f;       // the game's "height above ground" while standing (about 1 m for a person)
 }  // namespace
 
@@ -185,85 +180,6 @@ void throwWhatWeHit(const Ped& me, float speed) {
     (void)me;
 }
 
-// ---- Heat Vision -------------------------------------------------------------------------------------------------
-struct Beam { bool on = false; Vector3 eyeL{}, eyeR{}, hit{}; bool hitSomething = false; };
-Beam g_beam;
-double g_nextBurn = 0;
-Entity g_heated;
-double g_heatedSince = 0;
-
-void tickHeat(const Ped& me, bool held) {
-    g_beam.on = false;
-    if (!held || !g_o.heat || !game::exists(me) || ENTITY::IS_ENTITY_DEAD(me)) {
-        g_heated = Entity{};
-        return;
-    }
-    // Riptide Flight has a camera of its own: aim with the one on screen.
-    const bool own = rfly::active();
-    const Vector3 camPos = own ? CAM::GET_FINAL_RENDERED_CAM_COORD() : CAM::GET_GAMEPLAY_CAM_COORD();
-    const Vector3 dir = game::rotToDir(own ? CAM::GET_FINAL_RENDERED_CAM_ROT(2) : CAM::GET_GAMEPLAY_CAM_ROT(2));
-    const Vector3 right = norm(v3(dir.y, -dir.x, 0.f));
-    // The eyes: a little in front of and above the head bone, either side of the middle.
-    const Vector3 head = PED::GET_PED_BONE_COORDS(me, 21030, v3(0, 0, 0));
-    const Vector3 face = add(add(head, mul(dir, 0.11f)), v3(0, 0, 0.045f));
-    g_beam.eyeL = sub(face, mul(right, 0.032f));
-    g_beam.eyeR = add(face, mul(right, 0.032f));
-    // What the camera looks at (from the camera, so the beams meet where the crosshair is).
-    const float range = float(g_o.heatRange);
-    Vector3 hitAt{}, n{};
-    Entity hitEnt;
-    g_beam.hitSomething = game::rayHit(add(camPos, mul(dir, 1.5f)), add(camPos, mul(dir, range)), 1 | 2 | 4 | 8 | 16, me, &hitEnt, &hitAt, &n);
-    g_beam.hit = g_beam.hitSomething ? hitAt : add(camPos, mul(dir, range));
-    g_beam.on = true;
-    // Light at the eyes and where it hits.
-    GRAPHICS::DRAW_LIGHT_WITH_RANGE(face, 255, 30, 20, 3.f, 6.f);
-    if (g_beam.hitSomething) GRAPHICS::DRAW_LIGHT_WITH_RANGE(add(g_beam.hit, mul(n, 0.4f)), 255, 60, 20, 6.f, 25.f);
-    if (!g_beam.hitSomething || g_now < g_nextBurn) return;
-    g_nextBurn = g_now + 0.12;
-    // Burn what's hit: people catch fire and fall, cars heat up and blow, the ground scorches and burns.
-    const bool ent = hitEnt.valid() && game::exists(hitEnt) && fun::fairTarget(hitEnt);
-    if (ent && ENTITY::IS_ENTITY_A_PED(hitEnt)) {
-        if (!ENTITY::IS_ENTITY_DEAD(hitEnt)) {
-            PED::APPLY_DAMAGE_TO_PED(hitEnt, 18, 0, me, FALSE, 0);
-            if (g_o.heatFire) FIRE::START_ENTITY_FIRE(hitEnt, 1.0f, 0, 0);
-        }
-    } else if (ent && ENTITY::IS_ENTITY_A_VEHICLE(hitEnt)) {
-        if (g_heated != hitEnt) g_heated = hitEnt, g_heatedSince = g_now;
-        FIRE::ADD_EXPLOSION(g_beam.hit, 3, 0.f, FALSE, TRUE, 0.f);  // sparks and heat, no damage of its own
-        if (g_o.heatExplode && g_now - g_heatedSince > 1.4) {
-            FIRE::ADD_EXPLOSION(game::coords(hitEnt), 7, 1.0f, TRUE, FALSE, 0.6f);
-            g_heated = Entity{};
-            g_last = "Heat Vision: car blown up";
-        }
-    } else {
-        g_heated = Entity{};
-        if (g_o.heatFire && std::fmod(g_now, 0.6) < 0.13) FIRE::START_SCRIPT_FIRE(g_beam.hit, 3.f, 0, 1.0f, 0);
-        if (std::fmod(g_now, 0.36) < 0.13) FIRE::ADD_EXPLOSION(g_beam.hit, 3, 0.f, FALSE, TRUE, 0.f);
-    }
-}
-
-// The beams, drawn over the game: a wide red glow, a red core and a white-hot middle, each from an eye to the hit.
-void drawBeam() {
-    if (!g_beam.on || ui::hidden()) return;
-    const float w = float(g_o.beamWidth) / 100.f;
-    const float flicker = 0.85f + 0.15f * std::sin(float(g_now) * 47.f);
-    for (const Vector3& eye : {g_beam.eyeL, g_beam.eyeR}) {
-        // The far end in front of the camera: walk it toward the eye until it projects.
-        Vector3 tip = g_beam.hit;
-        float x0, y0, x1, y1;
-        if (!hitbox::projectPoint(engine::Vec3{eye.x, eye.y, eye.z}, &x0, &y0)) continue;
-        bool ok = false;
-        for (int i = 0; i < 12 && !ok; ++i) {
-            ok = hitbox::projectPoint(engine::Vec3{tip.x, tip.y, tip.z}, &x1, &y1);
-            if (!ok) tip = add(eye, mul(sub(tip, eye), 0.5f));
-        }
-        if (!ok) continue;
-        ui::line(x0, y0, x1, y1, 9.f * w * flicker, 0xFF10104A);
-        ui::line(x0, y0, x1, y1, 4.f * w, 0xFF2A18E0);
-        ui::line(x0, y0, x1, y1, 1.6f * w, 0xFFE8D8FF);
-    }
-}
-
 // ---- input -----------------------------------------------------------------------------------------------------
 bool down(int a) {
     const bool rb = builder::keyHeld(VK_GAMEPAD_RIGHT_SHOULDER);  // RB + d-pad is the menu's and the guards' shortcut
@@ -278,20 +194,6 @@ bool pressed(int a) {
     const bool edge = d && !g_was[a];
     g_was[a] = d;
     return edge;
-}
-
-// The Jump control pressed again while in the air after a jump (or a fall): take off from there.
-bool jumpTappedInAir(const Ped& me) {
-    util::Pad pad;
-    const bool padA = util::padState(&pad) && (pad.buttons & 0x1000);
-    const bool jump = (!ui::textInputActive() && ui::keyDown(VK_SPACE)) || padA;
-    const bool edge = jump && !g_jumpWas;
-    g_jumpWas = jump;
-    if (!edge) return false;
-    const bool air = PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me) || PED::IS_PED_FALLING(me);
-    const bool second = air && g_now - g_lastJumpTap < 1.2;
-    g_lastJumpTap = g_now;
-    return second;
 }
 
 // ---- the Superpowers mod ------------------------------------------------------------------------------------------
@@ -346,6 +248,116 @@ bool spCommand(const char* text) {
     CloseHandle(h);
     return ok && wrote == line.size();
 }
+// Its calls into ViceHook go through its import table. While Riptide has its powers on for the lasers, its notices
+// ("Superhero ON") and the panel of controls it shows for eight seconds after "on" stay off the screen; its beams, small
+// pieces and pictures, pass.
+using VhNotifyFn = void (*)(const char*);
+using VhRectFn = void (*)(float, float, float, float, uint32_t);
+using VhTextFn = void (*)(const char*, float, float, float, uint32_t, int);
+VhNotifyFn g_vhNotify = nullptr;
+VhRectFn g_vhRect = nullptr;
+VhTextFn g_vhText = nullptr;
+std::atomic<bool> g_spQuiet{false};
+void spQuietNotify(const char* t) {
+    if (!g_spQuiet.load() && g_vhNotify) g_vhNotify(t);
+}
+void spQuietRect(float x, float y, float w, float h, uint32_t c) {
+    if (g_spQuiet.load() && (w > .06f || h > .06f)) return;
+    if (g_vhRect) g_vhRect(x, y, w, h, c);
+}
+void spQuietText(const char* t, float x, float y, float size, uint32_t c, int align) {
+    if (!g_spQuiet.load() && g_vhText) g_vhText(t, x, y, size, c, align);
+}
+HMODULE g_spPatched = nullptr;
+struct SpSlot { void** at; void* was; void* now; };
+std::vector<SpSlot> g_spSlots;
+HMODULE spModule() {
+    const HMODULE m = GetModuleHandleW(L"Superhero.asi");
+    return m ? m : GetModuleHandleW(L"Superpowers.asi");
+}
+void spPatchImports(HMODULE m) {
+    const HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+    g_spSlots.clear();
+    g_spPatched = m;
+    if (!m || !vh) return;
+    g_vhNotify = reinterpret_cast<VhNotifyFn>(reinterpret_cast<void*>(GetProcAddress(vh, "showNotification")));
+    g_vhRect = reinterpret_cast<VhRectFn>(reinterpret_cast<void*>(GetProcAddress(vh, "drawRect")));
+    g_vhText = reinterpret_cast<VhTextFn>(reinterpret_cast<void*>(GetProcAddress(vh, "drawText")));
+    auto* base = reinterpret_cast<uint8_t*>(m);
+    auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return;
+    for (auto* d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
+        if (_stricmp(reinterpret_cast<const char*>(base + d->Name), "ViceHook.dll") != 0) continue;
+        for (auto* t = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + d->FirstThunk); t->u1.Function; ++t) {
+            void* f = reinterpret_cast<void*>(t->u1.Function);
+            void* to = !f ? nullptr
+                     : f == reinterpret_cast<void*>(g_vhNotify) ? reinterpret_cast<void*>(&spQuietNotify)
+                     : f == reinterpret_cast<void*>(g_vhRect)   ? reinterpret_cast<void*>(&spQuietRect)
+                     : f == reinterpret_cast<void*>(g_vhText)   ? reinterpret_cast<void*>(&spQuietText) : nullptr;
+            DWORD old = 0;
+            if (!to || !VirtualProtect(&t->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) continue;
+            g_spSlots.push_back({reinterpret_cast<void**>(&t->u1.Function), f, to});
+            t->u1.Function = reinterpret_cast<ULONGLONG>(to);
+            VirtualProtect(&t->u1.Function, sizeof(void*), old, &old);
+        }
+    }
+    util::log("hero: Superpowers mod: %d of its notice and drawing calls go through Riptide", int(g_spSlots.size()));
+}
+
+// The laser eyes. Its command "laser <ms> <x> <y> <z>" fires its beams at a point, with its powers on, and while they
+// burn it reads the point again every frame from FOREST_HUE_AIM. It looks at the file every quarter of a second, so its
+// powers stay on for a moment after you let go: the next burst starts sooner.
+bool g_lasers = false, g_spOurs = false;  // firing now; Riptide turned its powers on
+double g_spNextAsk = 0, g_laserSent = 0, g_spOffAt = 0;
+Vector3 laserPoint(const Ped& me) {
+    const bool own = rfly::active();  // Riptide Flight has a camera of its own: aim with the one on screen
+    const Vector3 cam = own ? CAM::GET_FINAL_RENDERED_CAM_COORD() : CAM::GET_GAMEPLAY_CAM_COORD();
+    const Vector3 dir = game::rotToDir(own ? CAM::GET_FINAL_RENDERED_CAM_ROT(2) : CAM::GET_GAMEPLAY_CAM_ROT(2));
+    Vector3 at{}, n{};
+    const Vector3 far_ = add(cam, mul(dir, 300.f));
+    return game::rayHit(add(cam, mul(dir, 1.5f)), far_, 1 | 2 | 4 | 8 | 16, me, nullptr, &at, &n) ? at : far_;
+}
+void tickLasers(const Ped& me, bool held) {
+    const bool want = held && g_o.heat && g_superpowers && !ENTITY::IS_ENTITY_DEAD(me);
+    if (want) {
+        g_spOffAt = g_now + (rfly::active() ? 8.0 : 2.5);
+        const Vector3 p = laserPoint(me);
+        SetEnvironmentVariableA("FOREST_HUE_AIM", util::fmt("%.3f %.3f %.3f", p.x, p.y, p.z).c_str());
+        if (!g_spPowers) {
+            if (g_now >= g_spNextAsk) {
+                g_spNextAsk = g_now + 1.5, g_spOurs = true, g_laserSent = 0;
+                const bool ok = spCommand("on");
+                util::log("hero: laser eyes: the Superpowers mod's powers asked on%s", ok ? "" : " (could not write Superhero.command)");
+            }
+        } else if (!g_lasers || g_now - g_laserSent > 1.8) {
+            g_laserSent = g_now;
+            spCommand(util::fmt("laser 2600 %.3f %.3f %.3f", p.x, p.y, p.z).c_str());
+            if (!g_lasers) g_last = "Laser eyes";
+            g_lasers = true;
+        }
+        return;
+    }
+    if (g_lasers) g_lasers = false, spCommand("laser 200");  // out
+    if (g_spOurs && !g_spPowers && g_now > g_spOffAt) g_spOurs = false, SetEnvironmentVariableA("FOREST_HUE_AIM", nullptr);
+}
+}  // namespace
+void spUnpatch() {
+    const HMODULE m = spModule();
+    if (m && m == g_spPatched)
+        for (const SpSlot& s : g_spSlots) {
+            DWORD old = 0;
+            if (*s.at != s.now || !VirtualProtect(s.at, sizeof(void*), PAGE_READWRITE, &old)) continue;
+            *s.at = s.was;
+            VirtualProtect(s.at, sizeof(void*), old, &old);
+        }
+    g_spSlots.clear();
+    g_spPatched = nullptr;
+}
+namespace {
+
 // ---- Controls pages (Hulk Mode's rows) ---------------------------------------------------------------------------
 int g_waiting = -1;
 void bindRows(ui::Menu& m, bool pad) {
@@ -387,13 +399,8 @@ void bindRows(ui::Menu& m, bool pad) {
 
 const persist::Reg kPrefs([] {
     persist::addBool("hero_flight", &g_o.flight);
-    persist::addBool("hero_double_jump", &g_o.doubleJump);
     persist::addBool("hero_heat", &g_o.heat);
-    persist::addBool("hero_heat_fire", &g_o.heatFire);
-    persist::addBool("hero_heat_explode", &g_o.heatExplode);
     persist::addInt("hero_land_force", &g_o.landForce, 0, 400);
-    persist::addInt("hero_heat_range", &g_o.heatRange, 50, 1000);
-    persist::addInt("hero_beam_width", &g_o.beamWidth, 25, 300);
     static std::string names[aCount * 2];
     for (int a = 0; a < aCount; ++a) {
         names[a * 2] = std::string("hero_key_") + kBinds[a].ini;
@@ -410,7 +417,7 @@ void flyInto(const Ped& me, Vector3 at, Vector3* vel) {
     throwWhatWeHit(me, len(g_vel));
     *vel = g_vel;
 }
-bool superpowersJumps() { return g_superpowers && !g_o.flight && (g_spFlying || g_spPowers); }
+bool superpowersJumps() { return g_superpowers && !g_o.flight && !g_spOurs && (g_spFlying || g_spPowers); }
 
 void tick(double now, float dt) {
     g_now = now;
@@ -432,15 +439,28 @@ void tick(double now, float dt) {
         SetEnvironmentVariableW(L"FOREST_HUE_TYPING", wantTyping ? L"1" : nullptr);
     }
     static double spNextOff = 0;
-    if (g_o.flight && g_superpowers && (g_spPowers || g_spFlying) && now >= spNextOff) {
+    const bool heatHeld = (down(aHeat) && !typing) || g_labHeat;
+    (void)pressed(aHeat);
+    if (g_superpowers && spModule() != g_spPatched) spPatchImports(spModule());
+    tickLasers(me, heatHeld);
+    g_spQuiet = g_spOurs;
+    // The game's own d-pad up (a wink) and d-pad left would come along with these keys: it doesn't get them.
+    if (!typing) {
+        uint32_t mine = 0;
+        const bool air = rfly::active(), foot = PED::IS_PED_ON_FOOT(me) != FALSE;
+        const auto bit = [](int vk) -> uint32_t {
+            return vk == VK_GAMEPAD_DPAD_UP ? 1u : vk == VK_GAMEPAD_DPAD_DOWN ? 2u : vk == VK_GAMEPAD_DPAD_LEFT ? 4u : vk == VK_GAMEPAD_DPAD_RIGHT ? 8u : 0u;
+        };
+        if (g_superpowers && g_o.heat && (foot || air)) mine |= bit(g_pad[aHeat]);
+        if (g_o.flight && air) mine |= bit(g_pad[aFly]);
+        if (mine) pads::hideButtons(mine);
+    }
+    if ((g_o.flight || g_spOurs) && g_superpowers && (g_spPowers || g_spFlying) && now >= spNextOff && now >= g_spOffAt) {
         spNextOff = now + 2.0;
         const char* c = g_spFlying ? "flight-off" : "off";
         const bool ok = spCommand(c);
         util::log("hero: Superpowers mod: \"%s\"%s", c, ok ? "" : " (could not write Superhero.command)");
     }
-    // Heat Vision waits while the mod's own powers are on (Riptide's Flight off): it has beams of its own.
-    const bool heatHeld = (down(aHeat) && !typing && (g_o.flight || !g_superpowers || !g_spPowers)) || g_labHeat;
-    (void)pressed(aHeat);
 
     // The game's standing height above the ground, learnt while you stand still.
     if (!rfly::active() && PED::IS_PED_ON_FOOT(me) && !ENTITY::IS_ENTITY_IN_AIR(me) && !PED::IS_PED_FALLING(me) &&
@@ -450,21 +470,17 @@ void tick(double now, float dt) {
     }
     if (!g_o.flight && rfly::active()) rfly::reset();  // turned off in the air
     if (g_o.flight) {
-        const bool tapped = !rfly::active() && jumpTappedInAir(me) && g_o.doubleJump;
-        rfly::tick(me, now, dt, fly, tapped, g_standAbove, typing);
+        rfly::tick(me, now, dt, fly, g_standAbove, typing);
     }
-    tickHeat(me, heatHeld);
 }
 
 void draw() {
     // No key bar while flying (the owner, 2026-12-21: it should be intuitive); How to Fly in the menu says the controls.
     rfly::afterFrame(g_now);
-    drawBeam();
 }
 
 void reset() {
     rfly::reset();
-    g_beam.on = false;
     g_labHeat = false;
     g_launches.clear();
 }
@@ -490,15 +506,16 @@ std::string howToFly() { return rfly::howToFly(); }
 
 int buildMenu() {
     const int id = ui::create("Superhero", "hero");
-    const int heatM = ui::create("Heat Vision", "hero_heat");
     const int keysM = ui::create("Superhero Keys", "hero_keys");
     const int padM = ui::create("Superhero Controller", "hero_pad");
     ui::Menu& m = ui::get(id);
-    m.toggle("Heat Vision", &g_o.heat, "Hold the Heat Vision key for laser eyes: they burn people, set fires and blow up cars.")
-        .info("Heat Vision Key", "Hold to fire the beams where the camera looks.",
+    m.toggle("Laser Eyes", &g_o.heat, "Hold the Laser Eyes key to fire the Superpowers mod's laser eyes at what the camera looks at, on foot and in flight. "
+             "The game's own d-pad up waits while this is on.")
+        .info("Superpowers Mod", "The laser eyes are ForestHue's Superpowers mod's own: put its Superhero.asi in the mods folder beside Riptide.",
+              [] { return std::string(g_superpowers ? "loaded" : "not installed"); })
+        .info("Laser Eyes Key", "Hold to fire where the camera looks.",
               [] { return builder::keyText(g_key[aHeat]) + " / " + builder::keyText(g_pad[aHeat]); })
         .info("Last", "The last thing that happened.", [] { return g_last.empty() ? std::string("-") : g_last; })
-        .link("Heat Vision Settings", heatM, "Fire, explosions, range and the beam's width.")
         .link("Keys", keysM, "Change the keyboard keys.")
         .link("Controller", padM, "Change the controller buttons.")
         .action("Restore Defaults", "Every Superhero setting and key back to how it first played.", [] {
@@ -507,14 +524,9 @@ int buildMenu() {
             ui::refresh();
             util::notify("Superhero settings restored");
         });
-    ui::get(heatM)
-        .toggle("Sets Fires", &g_o.heatFire, "The beams set people and the ground on fire.")
-        .toggle("Blows Up Cars", &g_o.heatExplode, "A car held in the beams for a second and a half blows up.")
-        .integer("Range", &g_o.heatRange, 50, 1000, 50, "%d m", "How far the beams reach.")
-        .integer("Beam Width", &g_o.beamWidth, 25, 300, 25, "%d%%", "How thick the beams are drawn.");
     bindRows(ui::get(keysM), false);
     bindRows(ui::get(padM), true);
-    g_flightMenuId = rfly::buildMenu(&g_o.doubleJump, &g_o.landForce);
+    g_flightMenuId = rfly::buildMenu(&g_o.landForce);
     return id;
 }
 }  // namespace hero
