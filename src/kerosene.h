@@ -629,7 +629,7 @@ int buildMenu();
 void tick(double now, float dt);
 void draw();
 bool flying();
-void spUnpatch();         // DllMain detach (no natives)
+bool sideCamera();        // the camera moves to the side while the laser eyes burn in flight
 bool superpowersJumps();  // the Superpowers mod jumps or flies now: Superhuman's Super Jump waits
 int boneTag(const std::string& name);  // a SKEL_ name -> the game's bone tag
 // Flying into people and cars at *vel (m/s) from `at`: they're thrown, and a car slows you a little.
@@ -651,6 +651,9 @@ bool active();             // you're flying, or landing, with it
 // standing ped's position is above the ground. blocked: the menu, typing or Builder Mode has the keys.
 void tick(const Ped& me, double now, float dt, bool fly, float stand, bool blocked);
 void afterFrame(double now);
+bool facing();             // the face is turned to the aim
+void aiming(bool on);      // the laser eyes burn: the camera moves to the side, the head and body turn to the aim
+bool view(Vector3* eye, Vector3* dir);  // the flight's own camera this frame (false: not flying)
 void reset();
 int buildMenu(int* landForce);  // the Riptide Flight page
 std::string howToFly();
@@ -666,15 +669,33 @@ void clear();
 void recoverAfterReload();  // the pieces of ground the copy before an Insert reload left
 // A mark the game itself projects onto the ground: `along` is which way its picture's up points. 0: not made.
 int mark(uint32_t type, Vector3 at, Vector3 up, Vector3 along, float width, float height, float secs, float alpha);
+void scorch(Vector3 at, Vector3 normal, Vector3 along, float size, float secs);  // a dark burn
 struct Look { int crackMode; uint32_t crackType; float crackWide; uint32_t roll, dirt; float dustSize; bool dustOnce; };
 Look& look();               // which of the game's marks and particles are used (the lab changes them)
 }  // namespace flightfx
+namespace laser {           // the laser eyes' beams (laser.cpp): light of Riptide's own in the game's picture, behind what hides it
+struct Look {
+    int width = 100, glow = 100, light = 100;  // %, the menu's
+    bool sparks = true, scorch = true;
+    float bright = 1.f;     // the lab's
+    int lag = 1;            // which tick's eyes go with the camera that is being drawn
+    int linear = -1;        // the depth: -1 as the upscaler says, 0 the hardware's, 1 metres
+    bool debug = false;     // a metre grid on the world instead
+};
+Look& look();
+void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt);
+void burn(Vector3 hit, Vector3 normal, double now);  // every frame they burn what doesn't move
+void clear();
+std::string state();
+void labDump();
+}  // namespace laser
 namespace flightsound {
 enum Sound { Whoosh, TakeOff, Land, Step, kSounds };
 extern float g_volume;      // 0-2, the menu's Flight Sounds
 void ready();               // starts the player, once, in the background
 void play(Sound which, float volume, float rate = 1.f);
 void wind(float speed, float turn, float air, double now);  // every frame while it should be heard
+void laser(bool on, double now);  // the laser eyes' hum
 }  // namespace flightsound
 // Camera: field of view for third and first person, and a fisheye lens (camfov.cpp).
 namespace modman {

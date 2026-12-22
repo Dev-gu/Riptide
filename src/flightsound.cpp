@@ -21,11 +21,11 @@ constexpr int kRate = 32000, kSlice = kRate / 10, kSlices = 8;
 // Everything at once must stay under full scale, or it crackles (1.20.4): room on the output, the wind steps back while a
 // whoosh or a landing plays, and sounds on top of each other are each a little quieter. The app has the same (sound.js).
 constexpr float kRoom = .62f, kStepBack = .45f, kTogether = .6f;
-constexpr int kFirst = 2001;  // Riptide.rc: 2001 wind, 2002 rush, then the Sound list
+constexpr int kFirst = 2001;  // Riptide.rc: 2001 wind, 2002 rush, the Sound list, then the laser
 struct Clip { const int16_t* at = nullptr; uint32_t n = 0; };
-Clip g_clip[2 + kSounds];
+Clip g_clip[3 + kSounds];  // wind, rush, the Sound list, the laser eyes' hum
 IXAudio2* g_engine = nullptr;
-struct Loop { IXAudio2SourceVoice* v = nullptr; uint32_t at = 0; float vol = 0, rate = 1; } g_loop[2];
+struct Loop { IXAudio2SourceVoice* v = nullptr; uint32_t at = 0; float vol = 0, rate = 1; } g_loop[3];
 IXAudio2SourceVoice* g_once[8] = {};
 float g_back = 0;  // 1 as a sound starts, then fading: how far the wind has stepped back
 std::atomic<int> g_state{0};  // 0 not asked for, 1 starting, 2 ready, 3 no sound here
@@ -63,7 +63,7 @@ bool load(int i) {
     return true;
 }
 bool start() {
-    for (int i = 0; i < 2 + kSounds; ++i)
+    for (int i = 0; i < 3 + kSounds; ++i)
         if (!load(i)) return false;
     using Create = HRESULT(WINAPI*)(IXAudio2**, UINT32, XAUDIO2_PROCESSOR);
     const HMODULE dll = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -148,5 +148,16 @@ void wind(float speed, float turn, float air, double now) {
         l.v->SetFrequencyRatio(l.rate);
         feed(l, g_clip[i]);
     }
+}
+void laser(bool on, double now) {
+    static double was = 0;
+    if (g_state.load() != 2) return;
+    const float dt = std::fmin(.1f, std::fmax(0.f, float(now - was)));
+    was = now;
+    Loop& l = g_loop[2];
+    l.vol += ((on ? .55f : 0.f) - l.vol) * (1.f - std::exp(-(on ? 30.f : 12.f) * dt));
+    if (l.vol < .002f && !on) return;  // silent: runs dry
+    l.v->SetVolume(l.vol * master(g_volume));
+    feed(l, g_clip[2 + kSounds]);
 }
 }  // namespace flightsound

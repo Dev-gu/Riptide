@@ -86,6 +86,8 @@ namespace features { void labLimbs(int spinMode); void labLaunch(int level); voi
 #include <map>
 #include <thread>
 
+namespace hero { extern Entity labAimAt; extern Vector3 labAimOff; }
+
 extern bool g_unloaded;  // main.cpp
 
 #if !defined(_WIN32) || !defined(KEROSENE_LAB)
@@ -385,6 +387,19 @@ void run(const std::vector<std::string>& lines) {
             continue;
         }
         if (cmd == "hero") {  // hero [fly|land|heat on|off|reload|defaults|pose NAME|turn BONE X Y Z|clear]: Superhero
+            if (arg(1) == "aim") {  // hero aim TARGET|off [R F U]
+                hero::labAimAt = arg(2) == "off" ? Entity{} : entityArg(arg(2));
+                hero::labAimOff = game::vec(float(atof(arg(3).c_str())), float(atof(arg(4).c_str())), float(atof(arg(5).c_str())));
+                continue;
+            }
+            if (arg(1) == "is") {  // hero is TARGET: there, dead, how far, how fast
+                const Entity e = entityArg(arg(2));
+                const bool there = e.valid() && game::exists(e);
+                const Vector3 m = game::coords(game::me()), c = there ? game::coords(e) : m;
+                util::log("lab: is %s there %d dead %d away %.0f m speed %.1f", arg(2).c_str(), int(there), there ? int(ENTITY::IS_ENTITY_DEAD(e)) : -1,
+                          std::sqrt((c.x - m.x) * (c.x - m.x) + (c.y - m.y) * (c.y - m.y) + (c.z - m.z) * (c.z - m.z)), there ? ENTITY::GET_ENTITY_SPEED(e) : 0.f);
+                continue;
+            }
             hero::labAct(arg(1), arg(2), arg(3), arg(4), arg(5));
             continue;
         } else if (cmd == "hulk") {  // hulk [become|normal|kick|grab|stomp|transform|hold TARGET]: Hulk Mode's state, or press one of its controls
@@ -564,6 +579,10 @@ void run(const std::vector<std::string>& lines) {
                 if (!line.empty()) util::log("lab: pfx names %s", line.c_str());
                 util::log("lab: pfxscan finished");
             }).detach();
+            continue;
+        }
+        if (cmd == "clock") {  // clock HOUR: the time of day
+            CLOCK::SET_CLOCK_TIME(atoi(arg(1).c_str()), 0, 0, FALSE);
             continue;
         }
         if (cmd == "camme") {  // camme DIST YAWDEG HEIGHT [FOV]: a fixed camera round you (yaw 0 = in front, looking back at you)
@@ -2064,29 +2083,37 @@ void run(const std::vector<std::string>& lines) {
                 util::log("lab: objscan model %016llX hits %d size %.2f x %.2f x %.2f at (%.1f, %.1f, %.1f) dist %.0f", (unsigned long long)m, n,
                           ok ? mx.x - mn.x : 0.f, ok ? mx.y - mn.y : 0.f, ok ? mx.z - mn.z : 0.f, at.x, at.y, at.z, game::dist(at, c));
             }
-        } else if (cmd == "objrow") {  // objrow KEY...: those objects in a row 10 m ahead of you, frozen, a camera on them
+        } else if (cmd == "objrow") {  // objrow [gap=M] [back=M] KEY[:TINT]...: those objects in a row 10 m ahead of you, frozen, a camera on them
             const Vector3 me = game::coords(game::me());
             const Vector3 ahead = game::offset(game::me(), 0, 1.f, 0);
             const float fl = std::max(0.01f, std::sqrt((ahead.x - me.x) * (ahead.x - me.x) + (ahead.y - me.y) * (ahead.y - me.y)));
             const Vector3 fw = game::vec((ahead.x - me.x) / fl, (ahead.y - me.y) / fl, 0.f);
             const Vector3 rt = game::vec(fw.y, -fw.x, 0.f);
-            const int n = int(t.size()) - 1;
-            const float gap = 4.5f;
+            float gap = 4.5f, back = 0;
+            std::vector<std::string> keys;
+            for (size_t i = 1; i < t.size(); ++i)
+                if (t[i].rfind("gap=", 0) == 0) gap = float(atof(t[i].c_str() + 4));
+                else if (t[i].rfind("back=", 0) == 0) back = float(atof(t[i].c_str() + 5));
+                else keys.push_back(t[i]);
+            const int n = int(keys.size());
             const Vector3 mid = game::vec(me.x + fw.x * 10.f, me.y + fw.y * 10.f, me.z + 2.0f);
             for (int i = 0; i < n; ++i) {
-                const uint64_t key = modelArg(t[size_t(i) + 1]);
+                const std::string& k = keys[size_t(i)];
+                const size_t colon = k.find(':');
+                const uint64_t key = modelArg(k.substr(0, colon));
                 const float side = (float(i) - float(n - 1) * 0.5f) * gap;
                 const Vector3 p = game::vec(mid.x + rt.x * side, mid.y + rt.y * side, mid.z);
                 Object o;
                 const bool loaded = game::loadModel(key, 3000);
                 const BOOL ok = loaded && spawnObject(key, p, &o);
                 if (ok) { ENTITY::FREEZE_ENTITY_POSITION(o, TRUE); g_rowObjs.push_back(o); g_lastObj = o; }
+                if (ok && colon != std::string::npos) OBJECT::SET_OBJECT_TINT_INDEX(o, atoi(k.c_str() + colon + 1));
                 const Vector3 got = ok ? game::coords(o) : p;
                 util::log("lab: objrow %d %016llX loaded %d spawned %d at (%.1f, %.1f, %.1f)", i, (unsigned long long)key, loaded ? 1 : 0,
                           ok ? 1 : 0, got.x, got.y, got.z);
             }
-            const float back = std::max(8.f, float(n) * gap * 0.95f);
-            labCamLook(game::vec(mid.x - fw.x * back, mid.y - fw.y * back, mid.z + 2.5f), mid);
+            if (back <= 0) back = std::max(8.f, float(n) * gap * 0.95f);
+            labCamLook(game::vec(mid.x - fw.x * back, mid.y - fw.y * back, mid.z + back * .12f), mid);
         } else if (cmd == "camlook") {  // camlook X Y Z DIST YAWDEG HEIGHT: a script camera DIST m from the point, looking at it
             const Vector3 at = game::vec(float(atof(arg(1).c_str())), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())));
             const float dist = float(atof(arg(4).c_str())), yaw = float(atof(arg(5).c_str())) * 0.0174533f;
@@ -2234,7 +2261,7 @@ void run(const std::vector<std::string>& lines) {
 
 void tick(double now) {
     if (now < g_nextCheck) return;
-    g_nextCheck = now + 3.0;  // 0.11.1: a file look every 3 s, not twice a second (a disk call on the game's frame, for everyone)
+    g_nextCheck = now + 0.2;  // 0.11.1: a file look every 3 s, not twice a second (a disk call on the game's frame, for everyone)
     static bool init = false;
     WIN32_FILE_ATTRIBUTE_DATA fa;
     std::wstring path = util::dataDir() + L"lab.run";

@@ -1,5 +1,23 @@
 # Riptide changelog
 
+## 1.20.6 (2026-12-22)
+
+**Laser eyes of Riptide's own, and they blow up cars and people, near or far.**
+
+- The laser eyes (d-pad up, or B) are Riptide's own now and no longer need the Superpowers mod. The beams are drawn inside
+  the game's picture: white-hot with a red edge, by day and by night, hidden by whatever is in front of them. They need
+  DLSS on in your launcher.
+- Hold to fire, on foot or in flight. In flight the camera moves to the side, so you see what you aim at (Side Camera In
+  Flight turns that off), and your head turns to the aim.
+- They leave a glowing line on walls and ground that cools to a dark burn, throw sparks, light up what is round them, and
+  have a sound of their own.
+- Cars explode after a little over a second in the beams, up to about 380 m away. The game's own hit check goes straight
+  through most cars that far off, so Riptide finds them itself. Slipping off a moving car for a moment doesn't start it again.
+- People lose arms, legs or their head, then blow up. The explosions are real: they hurt whoever stands close by, but not
+  you. Far away (about 150 m) people die but stay in one piece. People Blow Apart turns it off.
+- New on the Superhero page: Beam Width, Beam Glow, Beam Light, Laser Damage, Set On Fire, Cars Blow Up, People Blow Apart,
+  Sparks and Burn Marks.
+
 ## 1.20.5 (2026-12-22)
 
 **Riptide Flight: both arms by your sides while you fly, the crackling gone, and real laser eyes.**

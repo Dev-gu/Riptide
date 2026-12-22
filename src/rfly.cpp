@@ -189,6 +189,10 @@ bool g_overWater = false;
 double g_shakeAt = -10;
 int g_cam = -1;
 float g_fov = 50.f;
+bool g_aiming = false;          // the laser eyes burn
+float g_aimIn = 0, g_side = 0;  // how far the head is turned to the aim, and the camera moved to the side (0 to 1)
+double g_faceOff = 180;         // degrees between the face and the aim
+Vector3 g_eye{}, g_dir{0, 1, 0};
 
 struct Tap {  // two presses within 0.32 s, as in the app
     bool was = false;
@@ -313,9 +317,19 @@ void dropCam() {
 void camera(const Ped& me, float dt, double yaw, double pitch) {
     const double spd = rflight::length(g_sim.vel), fast = g_sim.fl.fast, t = g_now - g_shakeAt;
     const double shake = g_o.shake && t < 2 ? std::exp(-5 * t) : 0;
-    const Vector3 look = add(toGame(g_sim.pos), v3(0, 0, g_hips - (g_sim.ground ? .12 : .08) + .35 + fast * .35));
+    Vector3 look = add(toGame(g_sim.pos), v3(0, 0, g_hips - (g_sim.ground ? .12 : .08) + .35 + fast * .35));
     const Vector3 dir = v3(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
-    float dist = float((4.4 + fast * .5 + std::min(1., spd / 160)) * g_o.camDist / 100.);
+    // Firing the laser eyes: over your right shoulder, so you're not in front of what you aim at.
+    g_side += ((g_aiming && hero::sideCamera() ? 1.f : 0.f) - g_side) * (1.f - std::exp(-7.f * dt));
+    if (g_side > .002f) {
+        const float over = g_side * float(1.05 + fast * .55);
+        const Vector3 right = v3(std::cos(yaw), std::sin(yaw), 0), was = look;
+        Vector3 wall{}, wn{};
+        float room = over;
+        if (game::rayHit(was, add(was, mul(right, over + .3f)), 1 | 16, me, nullptr, &wall, &wn)) room = std::max(0.f, len(sub(wall, was)) - .3f);
+        look = add(was, add(mul(right, std::min(over, room)), v3(0, 0, .12f * g_side)));
+    }
+    float dist = float((4.4 - .9 * g_side + fast * .5 + std::min(1., spd / 160)) * g_o.camDist / 100.);
     Vector3 hit{}, n{};
     if (game::rayHit(look, sub(look, mul(dir, dist + .3f)), 1 | 16, me, nullptr, &hit, &n)) dist = std::max(.5f, len(sub(hit, look)) - .3f);
     Vector3 eye = sub(look, mul(dir, dist));
@@ -323,6 +337,7 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
     const Vector3 d = sub(look, eye);  // aimed before the shake, which moves the whole view
     const double p = std::atan2(d.z, std::hypot(d.x, d.y)), y = std::atan2(-d.x, d.y);
     eye.z += float(std::sin(shake * 38) * shake * .09), eye.x += float(std::sin(shake * 53) * shake * .05);
+    g_eye = eye, g_dir = mul(d, 1.f / std::max(len(d), 1e-3f));
     const float want = float(50 + fast * std::min(22., spd * .16));
     if (g_cam < 0) {
         g_cam = CAM::CREATE_CAMERA(0x019286A9u, FALSE);
@@ -378,7 +393,7 @@ void begin(const Ped& me, bool air) {
     g_sim.yaw = toRad(ENTITY::GET_ENTITY_ROTATION(me, 2).z);
     g_yawOff = 0, g_camYawWas = toRad(CAM::GET_GAMEPLAY_CAM_ROT(2).z);
     g_gear = 1, g_landing = g_rush = false, g_hold = 0, g_landedAt = -1, g_since = g_now, g_failSince = -1, g_shakeAt = -10;
-    g_onGround = 1.f;
+    g_onGround = 1.f, g_side = g_aimIn = 0, g_faceOff = 180;
     g_hips = g_fit.hipHeight;
     g_tapSpace = g_tapA = g_tapE = Tap{true, -10};  // the press that took you off isn't the first of the next two
     findFloor(me);
@@ -436,8 +451,24 @@ void checkFacing(const Ped& me, float dt) {
     util::log("riptide flight: the body faces %.0f deg from the flight%s", off, std::fabs(off) > 120 ? ": turned round to it" : "");
 }
 
+// While the laser eyes burn, the head turns to the aim: neck a little, head the rest, as far as a neck goes.
+void turnHead(float dt) {
+    using namespace rflight;
+    g_aimIn += ((g_aiming ? 1.f : 0.f) - g_aimIn) * (1.f - std::exp(-12.f * dt));
+    if (g_aimIn < .003f) { g_faceOff = 180; return; }
+    const Q q = rflight::mul(axis({0, 1, 0}, g_sim.yaw / kD), rflight::mul(axis({0, 0, 1}, -g_sim.fl.bank), axis({1, 0, 0}, g_sim.fl.tilt)));
+    const V to = rot(conj(q), toSim(g_dir)), at = rot(g_body.head, V{0, 0, 1});
+    const V c = cross(at, to);
+    const double l = length(c), off = std::atan2(l, rflight::dot(at, to)) / kD;
+    const double turn = std::min(off, 65.) * g_aimIn;
+    g_faceOff = off - turn;
+    if (l < 1e-5) return;
+    const V n = c * (1 / l);
+    g_body.neck = rflight::mul(axis(n, turn * .45), g_body.neck), g_body.head = rflight::mul(axis(n, turn), g_body.head);
+}
 void showBody(const Ped& me, float dt, float weight) {
     rflight::solve(g_sim.fl.x, g_body);
+    turnHead(dt);
     if (!flightpose::show(me, g_body, g_sim.fl.tilt, g_sim.fl.bank, weight, &g_fit)) {
         if (g_failSince < 0) g_failSince = g_now;
         if (g_now - g_failSince > 1.0 && !g_broken) {
@@ -540,6 +571,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
         p.u = rflight::clampd(in.up - in.down + (std::fabs(aim) > 14 ? in.y * std::sin(aim * kD) * 1.5 : 0), -1, 1);
         p.steer = std::hypot(in.x, in.y) > .1;
     }
+    if (g_aiming && !g_landing) p.steer = true;  // the body turns to what you burn
     const double yaw = camYaw + g_yawOff;
     p.face = yaw;
     p.jump = s.ground && g_landedAt < 0 && s.lift == 0;
@@ -592,6 +624,13 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
 }  // namespace
 
 bool active() { return g_phase == Phase::Flying; }
+void aiming(bool on) { g_aiming = on; }
+bool facing() { return g_faceOff < 40; }
+bool view(Vector3* eye, Vector3* dir) {
+    if (g_phase != Phase::Flying || g_cam < 0) return false;
+    *eye = g_eye, *dir = g_dir;
+    return true;
+}
 
 void tick(const Ped& me, double now, float dt, bool fly_, float stand, bool blocked) {
     g_now = now;

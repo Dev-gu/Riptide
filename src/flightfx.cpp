@@ -271,6 +271,13 @@ int mark(uint32_t type, Vector3 at, Vector3 up, Vector3 along, float width, floa
     return vh::invoke<int>(kAdd, int(type), at, mul(up, -1.f), along, height, width, 1.f, g_markTint, g_markTint, g_markTint, alpha, secs, FALSE, FALSE, FALSE, FALSE, FALSE);
 }
 
+void scorch(Vector3 at, Vector3 normal, Vector3 along, float size, float secs) {
+    const float was = g_markTint;
+    g_markTint = 0.f;
+    mark(kSmudge, at, normal, along, size, size, secs, .9f);
+    g_markTint = was;
+}
+
 void ready(Vector3 at) {
     dustReady();
     makePieces(at);

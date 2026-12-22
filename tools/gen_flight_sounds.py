@@ -77,3 +77,7 @@ step = lambda at, k: k * np.where(x >= at, (np.sin(2 * np.pi * np.cumsum(55 + 70
 save("step.wav", step(.002, 1) + step(.077, .7), .8)
 for f in sorted(OUT.glob("*.wav")):
     print(f.name, f.stat().st_size)
+n = SR * 3  # laser: the laser eyes, a low electric hum with a hiss on it (whole cycles only, so it runs round)
+p = 2 * np.pi * np.arange(n) / SR
+hum = sum(np.sin(p * f + 1.4 * np.sin(p * 7)) * a for f, a in ((110, 1), (220, .7), (331, .45), (553, .3), (880, .16)))
+save("laser.wav", hum * (.8 + .2 * np.sin(p * 38)) + .8 * shaped(n, bell(1800, 5200)) * slow(n, 9, .5), .55)
