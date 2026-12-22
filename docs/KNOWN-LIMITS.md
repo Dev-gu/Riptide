@@ -7,7 +7,8 @@ marked **N/A**, and say what to use instead.
   nearest of the game's own paints (about 4,000 in 1.0.2.1), so an exact RGB value can land a shade off. A vehicle with
   no mod component (some can't be modded) ignores the calls: the menu says so. Mod Shop (0.11.1, build 1.0.2.1 only):
   Full Upgrade picks the highest "Stage" / "Level" by name, else the last part listed, which may not be the strongest
-  in a slot with many parts. Parts for This Vehicle, Every Part in the Game and Show Every Slot use the game's add
+  in a slot with many parts. Back to Stock (0.14.2) knows a car from Kerosene's first change to it in the session:
+  parts put on before that count as its own. Parts for This Vehicle, Every Part in the Game and Show Every Slot use the game's add
   routine without the shop's kit check: a part made for another model may not show, or sit in the wrong place. Wheel
   and tire steps other than wheel size and rim offset are numbered (Width 1, 2...) in the game's order: their values
   aren't decoded yet. Part names are the game's English ones in every language; the game names only the 11,461 parts its shops sell. A colour without a name shows by its colour and hex, and a model's own part with no name anywhere in the game's files (about 15,900) as its slot and place, "Spoiler 3 (factory)". Saved Vehicles can't save the dirt
@@ -34,9 +35,17 @@ marked **N/A**, and say what to use instead.
   Lucia go back to the first whole look Kerosene saw of them, which is their look from before Kerosene only if Kerosene
   0.12.0 saw them before you changed them; with no restore point yet they aren't changed (you're told). The game's own
   progress (cash, training levels, story) is never reset.
+- NPC pieces' colours (#306, 0.14.2): some NPC pieces come out in one flat dark grey (a white medical coat, scrubs,
+  gloves on a spawned NPC). Their colour is in tags on the game's child versions of the item, and Kerosene puts on the
+  parent the game can load by key, which carries none. No colour can be picked yet.
+- Add All to Wardrobe (0.14.2, EXP, #223): about 3,000 pieces through the game's own transaction, 25 to a commit,
+  600 ms apart (about a minute, while Kerosene's other jobs wait); what it adds stays in the save. Hairstyles, hair
+  colours, facial hair and brow colours are left out: the game offers them only slots with no room (`fits = 0`), where
+  a booked change never shows in the wardrobe. The simulator has no transaction code: the row says so there.
 - NPC gear in Extra Pieces (0.12.0, EXP): the pieces come from the NPCs' kits and are made for their bodies. One marked
   "big body" is cut for a larger model and may not show, or show oddly, on Jason or Lucia; the game decides. A piece
-  that still shows nothing after its other keys are tried says so ("nothing changed on screen"). Most NPC pieces need
+  that still shows nothing after its other keys are tried says so ("nothing changed on screen"). Some show nothing on
+  Jason or Lucia whatever is done, their kits loaded (Swimming Underwear 2 style 4 on Jason, 0.14.1). Most NPC pieces need
   the kit of a ped model that wears them: the first one from a kit takes a few seconds while the game reads that kit, and
   Kerosene keeps the last 24 kits registered; a piece whose kit doesn't come in within about 8 s says so. An animal costume's
   head is a separate mask ("Animal Costume N Head", in Costumes): the four suits the game's outfits give a head put it
@@ -66,14 +75,57 @@ marked **N/A**, and say what to use instead.
 - Armour Vest (0.11.0): checked in game as Jason (the vest gave 150 / 150 armour; the armour profile alone gave none).
   On a model you became the vest goes on its look: whether that gives armour isn't checked yet. If it ends with "No
   armour", ViceHook.log has every vital before and after each step (`armour:` lines): please send it.
+- No Restricted Areas (0.14.0, artinMirzay's #290; EXP, World > Restricted Areas): 1.0.2.1 only. Tried in game around a story house, its rooms and
+  stairs (larp-more-better, and on Vodka on 2026-12-18: 47 of 47 checks in place); shops and other venues not yet (a venue's own script may still take your gun away). While Use
+  Weapons is on, every limit of the player's area-lock words is lifted, not only the combat ones; while Attack Anyone is on, peds can be hurt by anyone, not only by you (their immunity checks don't say who the attacker is). A ped you
+  aim at or shoot loses its protections for good (the game may set them again later), even after the option is off.
+  Spare Story Characters spares the other lead and your group, not every mission ally. Throwing can start slowly in a
+  room, and a tenant can take more shots than a passer-by (150 health, and some hits do little near the end). Another
+  mod that hooks the same routines (bbc-mods' Free Combat) changes their first bytes: those checks are skipped and
+  ViceHook.log names them.
+  A tenant or story character you hurt or kill is muted (its lines were written for a friendly scene): the line it is
+  saying is cut, and so is any line it starts while muted; street peds aren't. Each cut comes up to a tenth of a second
+  late, so the start of a line can still be heard. Whether this also silences a hurt ped's pain sounds isn't known yet.
+  Fighting them: the IsFriendly call that gives melee its target is also asked a few times a second outside melee,
+  and what else it decides isn't known. Tried with fists, grapples and a knife on two tenants. Locking on still gives
+  the game's social options (taunt, defuse) rather than a fight: attack without locking on, as with any ped that
+  isn't hostile. With Spare Story Characters off, Jason or Lucia (whoever you aren't) can be shot and hit by a thrown
+  knife (the game takes relationship points for it), and punched and fought too, except while with you through the
+  game's meet-up: then the game never makes the other lead your melee target while alive, even once hurt (not his
+  flags, nor the friendly, group or lead checks, nor his protection; tried in the lab). Tried with Jason. Once hurt he
+  is muted like a tenant until the option goes off (or Attack Anyone does).
+  Its parts' switches (Use Weapons, Attack Anyone, Steal Cars) are split by what each check was seen
+  doing in the lab: each one alone isn't tried in game yet. With Use Weapons off and Attack Anyone on, guns may stay
+  put away in the rooms (only the melee inputs are kept from the game's disables); with Attack Anyone off, a street ped in the neighbourhood may stay
+  out of reach of your gun as well.
+- Sprint Indoors (0.14.0, Daniel210191's #296; Player > Movement): game build 1.0.2.1 only, and a ViceHook with unload
+  handlers (0.10.0 or newer; with an older one the row is N/A, so a reload can't leave it on). The game's own robbery
+  movement is left alone, and scripted actions can still slow you. The speed curve is only changed for the usual
+  human rig: an animal or another rig you became keeps the game's indoor speed.
+- Drivetrain & Sound (0.14.0, #211): game build 1.0.2.1 only (its gearbox fields, audio and wheel data, each checked
+  before use; on another build it says so and stays off). Another gearbox mod (VIper Manual Transmission) and this one
+  can't run together: it says so. CVTs and single-speed vehicles get the tachometer only. Exhaust sounds, smoke, TCS,
+  ESC and the wheel monitor need its game callbacks: a Linux `make` with Visual Studio 2019's headers (or `AUDIO=0`)
+  builds without them. The shortest gap between pops is a frame; the clutch, engine brake and smoke are approximations.
+  The shift, clutch and range buttons are kept from the game through Kerosene's GameInput filter: with
+  `pad_game_filter=0` the drivetrain shifts from the keyboard only (it says "Keyboard only").
 - Auto Drive (0.11.0): the game's driver AI drives, so it drives like the game's traffic (Calm waits at lights; a road it
-  can't route to ends with "the car isn't moving"). A car goes to the road nearest the target. Cars are checked in game;
+  can't route to ends with "the car isn't moving"). A car goes to the road nearest the target; to the waypoint, since
+  0.14.0 (#229), along the GPS route, with the game's GPS driving flag (`0x4000000`, found on 1.0.2.1). With no route,
+  or past its end, it goes to the road by the waypoint after up to 45 s of driving without getting closer. Saved
+  locations and named places have no GPS route: they're driven to the old way. Off-Road drives straight at the target:
+  in the city it runs into things, more so at high speed; stuck twice or 45 s without getting closer, it goes by road for
+  the rest of the way. Cars are checked in game;
   boats, helicopters (they land at the end) and planes (handed back to you in the air) use the game's pilot tasks with
   GTA V's arguments and aren't checked yet. The driving styles are GTA V's driving-style flags: if one misbehaves, the log
   line (`autodrive:`) names it.
 - Another program in front (0.11.0): the controller works the menu only while nothing of that program lies over the
   game; drag it to the other monitor (or minimize it). The keyboard needs the game in front. Both need the ViceHook.dll
   from the 0.11.0 download (an older one hides the menu whenever another program is in front).
+- Menu speed on a slow PC (0.14.2, #335): the menu moves once per frame of the game's scripts (ViceHook.log's "script
+  ticks" lines; 12 to 60 a second), so at 14 a second a press can take up to about 70 ms to show. A quick press that
+  falls between two frames is caught (the game window's key messages; Xbox pads read every 4 ms), but the layer's
+  SDL 3 pads and the PlayStation pads Kerosene reads itself are still read once a frame.
 - Hotkeys on a controller (0.11.0): a combo with the d-pad, A or B (the buttons that work the menu) runs only with the menu
   closed; RB + d-pad right can't be picked (ViceMenu's key); - can't be a hotkey (it's Back). Checked in the simulator,
   not yet in game.
@@ -146,8 +198,10 @@ marked **N/A**, and say what to use instead.
   the landing's protected second can still hurt you).
 - Heat (0.11.0, build 1.0.2.1 only; Player > Wanted Level > Heat): Clear Heat and the clothing, appearance and vehicle
   icons work on the police records in the game's memory, with the wanted stars still on too (0.11.1, #114), which have no fixed address: the first option looks for them
-  (a few seconds), in writable memory below 8 GB, where every record seen in game was. If a heat is on and an option says
-  there's none, they weren't there: tell us (ViceHook.log has a `heat: searched` line). The weapon icon isn't stored: the
+  (a few seconds), in writable memory below 8 GB, where every record seen in game was. Since 0.14.2 (#368) that search
+  runs on a thread of its own, so the rest of the menu never waits for it, and it reads only the memory the game is
+  using (its working set), not memory paged out or never touched. If a heat is on and an option says there's none,
+  they weren't there: tell us (ViceHook.log has a `heat: searched` line, with how much was left out). The weapon icon isn't stored: the
   game checks it live (a weapon in your hands in the area), so it can't be cleared. The heat level can only be ended:
   writing a higher or lower tier changed the record but not the red stars. The CCTV, cloud CCTV and couple icons haven't
   been seen in game yet. See [research/heat/NOTES.md](../research/heat/NOTES.md).
@@ -169,7 +223,10 @@ marked **N/A**, and say what to use instead.
   parts were), and hair only comes off once the saved hair is on, so those can still differ: the notice says how many,
   ViceHook.log which. Body Shape isn't part of an outfit. Checked in the simulator, not yet in game.
 - Jason and Lucia: a piece the game won't add to their wardrobe (most unowned ones) is worn on the live look only, so a
-  safe house, a respawn, a mission or Put Clothes Back takes it off again (they dress from the wardrobe). Since 0.11.0 a
+  safe house, a respawn, a mission or Put Clothes Back takes it off again (they dress from the wardrobe). Since 0.14.2
+  (#364) Keep Changes in Save writes each change into the outfit the game keeps for the save a few seconds after the
+  last one, so a load brings it back; not during a mission. Writing it makes the game dress them again, so the look can
+  blink once (what came off goes straight back on). Since 0.11.0 a
   saved outfit, and a piece put on from the Wardrobe, goes on in one build of the game's own dressing with every piece in
   it (what's on now, less what the new piece replaces; over a mission or cutscene look a piece still goes on over it);
   a piece the build leaves out goes on by hand once the build has landed and is checked twice
@@ -233,6 +290,8 @@ marked **N/A**, and say what to use instead.
   clip's edge is soft (ViceHook's mask is a grid over the window, about 4 pixels a cell at 1080p) and a glow isn't
   clipped. Windows' fonts other than the menu's are measured closely, not exactly, by measure_text. On a ViceHook older
   than 0.11.0, lines, shapes, clipping and glows are left out (logged once).
+- ScooterBros' vehicle pictures (0.14.2, #257): game build 1.0.2.1 only (the app is read from the game's memory). The
+  card shows the game's picture of the model, as the Vehicle Spawner does, not your car's own paint and parts.
 - Pictures from pixels (Vehicle Pictures, addons' texture_create): where ViceHook can't take a picture's pixels from
   memory (no createTextureFromPixels), each one is written as a PNG into
   Kerosene\cache\pictures (emptied at each start) and loaded from there: a picture that changes many times a
@@ -273,7 +332,10 @@ marked **N/A**, and say what to use instead.
   taken off on screen (the game keeps them): the menu says so; put another on instead. Take Off Everything (0.9.2, EXP)
   works on the live character instead, through the game's MetaPed code (build 1.0.2.1 only): everything but the body comes off, and a
   model with no body under its clothes only loses its accessories. Nothing puts a borrowed model's clothes back yet
-  (pick it again in Model Changer); Put Clothes Back dresses Jason or Lucia in their wardrobe outfit in place. Take Off
+  (pick it again in Model Changer); Put Clothes Back dresses Jason or Lucia in their wardrobe outfit in place (since
+  0.14.0, #83: in everything Take Off Everything took off, when it was used; a piece the game won't put back keeps that
+  set for another press). A wardrobe piece put on over a story outfit's clothes still builds the look from the wardrobe,
+  and those clothes give way to it. Wearing Now's Off rows wait while a look from Wear Their Look is on. Take Off
   Everything is one pass: a safe house, an interior or a respawn dresses the character again. Stay Undressed (0.9.2,
   EXP) checks twice a second and takes the clothes off again; it is session only and switches itself off when you dress.
   0.13.1: when the game keeps putting a lead's clothes back (it fills them from the outfit it keeps for them), Take Off
@@ -412,7 +474,10 @@ marked **N/A**, and say what to use instead.
 - Wear Their Look (0.11.0, Model Changer's default Mode): you stay Jason or Lucia in another character's look, so the
   story works; checked in game (2026-12-11, under Vodka), Match Body's switch included. The game dresses its leads again itself (cutscenes, safe houses, respawns,
   loads, shops): the look comes back within a few seconds (Keep It On), so you can see your own look for a moment, and a
-  mission that keeps its outfit on you pauses it after five tries in a minute (Wear Again). A clothing shop or a
+  mission that keeps its outfit on you pauses it after five tries in a minute (Wear Again). 0.14.0: after the prison chapter the game
+  redresses the lead from their saved outfits a moment after every look, so the look is written as those outfits (it
+  takes 2 to 4 seconds the first time a look is used in a session); not during a mission, where it can still flicker
+  back until the mission ends. Revert writes their own face and body back the same way. A clothing shop or a
   barbershop changes the real character, and the look goes back on top. The look is built for its own model's
   skeleton, so **Match Body** (on by default) switches you to Lucia for a woman's look and to Jason for a man's, through
   the game's character-swap core (`_CHANGE_PLAYER_TO_PED` into the other lead, as VISE's protagonist switcher does;
@@ -492,7 +557,11 @@ marked **N/A**, and say what to use instead.
   hasn't been measured yet.
 - Teleports onto water (rivers, canals, the sea) ask the game for the water height (GET_WATER_HEIGHT_NO_WAVES), not
   checked in game yet. Without an answer you land on the river bed (and swim up), or at sea level where the ground is
-  below it. Interiors still land on the building (often the roof) until their spot is fixed.
+  below it. A building's place lands on the street beside it (0.14.0, #84) where the game's ped navigation gives a
+  spot within 40 m and at least 3 m lower (GET_SAFE_COORD_FOR_PED, GTA V's flags), asked at the nearest road's height for
+  a tower; with none, on that road (a vehicle always takes the road). With no road within 60 m and no spot, the roof
+  as before. Inside an interior needs a fixed spot (Fix Last Location);
+  7 walk-in hotels land at their door.
 - Reveal Map (World, 0.10.1) can't be undone: the cleared fog is kept in your save, and the game can only fog the whole
   map again (places you explored yourself too), so the row asks for a second press. See `research\map\NOTES.md`.
 - Relationship (Player, 0.10.1) can only be set on game build 1.0.2.1 (it widens the range the story allows in the
@@ -530,6 +599,18 @@ marked **N/A**, and say what to use instead.
 - Bodyguards: police outfits can't be bodyguards. In this game a police model won't fight police and goes after you
   when the police come for you, whatever Kerosene sets (its group, law flags, combat profile), so the SWAT types are gone
   and a cop can't be recruited (0.9.1). See `research\bodyguards\POLICE.md`.
+- Bodyguards' When You Go Inside and Climb & Vault (0.14.0, EXP) are built on natives not yet checked in game: the
+  interior natives behind "you're inside", and the climb, vault and shape-test natives. A wrong or missing answer
+  outdoors leaves the squad following you. Going inside by teleport gives no door, so the squad stays where it was.
+  Climbing is a fallback for a stuck guard only: it tries for a few seconds, then gives up and follows again.
+- Bodyguards' Pursue Hostiles and Pursue Gang Peds (0.14.0, experimental): on 1.0.2.1 the game often says a guard that
+  is firing isn't in combat, so a chase that reached its target can end "no combat" after 6 s; the target losing health
+  counts as combat too, but not every fight shows. They need Visuals > Ped ESP on (with its Gangs category for gang
+  members), and see only what it sees (64 peds, its filters). All Gang starts fights with peaceful gang members and can
+  raise your wanted level.
+- An APC's turret added by Next / Previous Preset doesn't respond ([#263](https://github.com/ACDevkit/Kerosene/issues/263),
+  still open): the look changes, but a turret a preset adds to an existing APC stays still.
+  Auto Repair no longer turns a turret back to the front (0.14.1, #256).
 - No Trackers (0.9.2, checked in game): a tracker is a part from the car's factory preset. Kerosene takes it off with
   the game's own remove-part native. If a build ignores that call from a plugin, a plain spawn is put on a tracker-free preset (its paint and trim can differ from what the game picked), but a police
   version keeps its police preset and so its tracker (you're told), and so do the 16 models whose every preset has one
@@ -561,6 +642,12 @@ marked **N/A**, and say what to use instead.
   deletes only what isn't a story mission's (those pile up at the core). After a hot reload what the Sandbox made is
   deleted; after a game restart or crash it's left to the game (its handles mean nothing in another run). The toys
   that act on the world by themselves start off each session (Remember Options doesn't keep them).
+- Super Punch (0.14.0, codeApe-7's #227) is off while you're in a car (a crash marks you and the car you hit as the
+  damage's source, the same as a punch); on a bike a kick counts. A vehicle counts only when the game says you damaged
+  it. A story mission's or a scene's ped isn't knocked down by a task: it's pushed off its feet first, so its throw can
+  start a moment later than a street ped's. Since 0.14.2 (#355) a throw needs a real melee hit: a punch within half a
+  second of a shot doesn't throw, nor does a punch on someone you'd already hurt who is down or getting up, unless that
+  punch is a new hit.
 - Vehicle Spawner > Placement > On the Road is EXP: the game's road nodes (GET_CLOSEST_VEHICLE_NODE_WITH_HEADING) aren't
   checked in game yet; Beside You is the default. `lab vplace` shows what a spawn would do.
 - larp only: larp has its own first-person view (F7, and its F10 menu). While it's on, Kerosene's First Person can't

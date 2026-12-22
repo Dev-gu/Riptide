@@ -1,0 +1,615 @@
+// Riptide 1.19.0 - Flight animation: the whole body posed like an animation while you fly.
+//
+// The earlier flying poses turned bones on top of whatever the game was playing (a fall or an idle), and the two
+// fought: arms twisted, wrists bent, a body that looked hurt (the owner 2026-12-21). Here the flying body is written into
+// the skeleton the way the game writes its own animation: each bone's rotation is set outright, from a pose described
+// as turns of a T-posed body, and the game's own animation is faded out under it.
+//
+// How:
+//   - the pose engine is VI Emotes' (vip_pose_core.hpp, MIT): it retargets per-bone world turns from a T-pose (a
+//     ".vian" clip) onto the ped's own skeleton (its bind pose), the way the VI Emotes and animacoes-gta6 mods play
+//     Mixamo clips in GTA VI. Our clip is a live one-frame clip whose turns are rebuilt every frame from the poses in
+//     flight_anims.ini, blended by the weights hero.cpp eases (fly, boost, rise, dive, smash);
+//   - it runs on Body Shape's pose hook (bodyshape.cpp, the game's pose routine 0x04DA5740): after the game posed
+//     the skeleton, the bone rotations are slerped toward ours by the master weight and the object-space transforms
+//     rebuilt. No second hook on the routine.
+//   - bind pose and bone parents read the way VI Emotes reads them (the skeleton's bone groups, routine 0x04DA5A50),
+//     signature-checked for game build 1.0.2.1, every read under SEH; any fault switches it off for the session and
+//     the old bone turns take over.
+#include "kerosene.h"
+#include "vip_pose_core.hpp"
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <sstream>
+
+namespace flightpose {
+namespace {
+using vip::Q;
+using vip::V3;
+
+// ---- the clip's bones (Mixamo T-pose directions in S space: right -x, forward -y, up +z) ------------------------
+struct BoneDef { std::string name; int parent; int child; uint32_t flags; V3 dir; };
+std::vector<BoneDef> g_bones;
+std::map<std::string, int> g_boneIx;  // lower-case name -> entry
+int g_hand[2] = {-1, -1};             // L, R
+struct Finger { int entry; int side; int seg; bool thumb; };
+std::vector<Finger> g_fingers;
+
+int addBone(const std::string& name, const std::string& parent, uint32_t flags, V3 dir) {
+    BoneDef b{name, parent.empty() ? -1 : g_boneIx.at(util::lower(parent)), -1, flags, dir};
+    g_bones.push_back(b);
+    const int ix = int(g_bones.size()) - 1;
+    g_boneIx[util::lower(name)] = ix;
+    return ix;
+}
+void link(const std::string& bone, const std::string& child) {
+    g_bones[g_boneIx.at(util::lower(bone))].child = g_boneIx.at(util::lower(child));
+}
+void buildBones() {
+    if (!g_bones.empty()) return;
+    const V3 none{0, 0, 0}, down{0, 0, -1};
+    addBone("SKEL_Pelvis", "", vip::kPelvis, none);
+    addBone("SKEL_Spine0", "SKEL_Pelvis", 0, none);
+    addBone("SKEL_Spine1", "SKEL_Spine0", 0, none);
+    addBone("SKEL_Spine2", "SKEL_Spine1", 0, none);
+    addBone("SKEL_Neck0", "SKEL_Spine2", 0, none);
+    addBone("SKEL_Head", "SKEL_Neck0", 0, none);
+    for (int side = 0; side < 2; ++side) {
+        const std::string S = side == 0 ? "L" : "R";
+        const float x = side == 0 ? 1.f : -1.f;  // the left arm points +x in the T-pose
+        addBone("SKEL_" + S + "_Clavicle", "SKEL_Spine2", 0, none);
+        addBone("SKEL_" + S + "_UpperArm", "SKEL_" + S + "_Clavicle", vip::kAlignChild, V3{x, 0, 0});
+        addBone("SKEL_" + S + "_Forearm", "SKEL_" + S + "_UpperArm", vip::kAlignChild, V3{x, 0, 0});
+        g_hand[side] = addBone("SKEL_" + S + "_Hand", "SKEL_" + S + "_Forearm", vip::kAlignParent, none);
+        link("SKEL_" + S + "_UpperArm", "SKEL_" + S + "_Forearm");
+        link("SKEL_" + S + "_Forearm", "SKEL_" + S + "_Hand");
+    }
+    for (int side = 0; side < 2; ++side) {
+        const std::string S = side == 0 ? "L" : "R";
+        addBone("SKEL_" + S + "_Thigh", "SKEL_Pelvis", vip::kAlignChild, down);
+        addBone("SKEL_" + S + "_Calf", "SKEL_" + S + "_Thigh", vip::kAlignChild, down);
+        addBone("SKEL_" + S + "_Foot", "SKEL_" + S + "_Calf", 0, none);
+        link("SKEL_" + S + "_Thigh", "SKEL_" + S + "_Calf");
+        link("SKEL_" + S + "_Calf", "SKEL_" + S + "_Foot");
+    }
+    // fingers: GTA VI has Finger00-02 (thumb) and Finger?1-?3 (the ?0 bone sits in the palm)
+    for (int side = 0; side < 2; ++side) {
+        const std::string S = side == 0 ? "L" : "R";
+        const float x = side == 0 ? 1.f : -1.f;
+        for (int f = 0; f < 5; ++f) {
+            std::string prev = "SKEL_" + S + "_Hand";
+            for (int k = 0; k < 3; ++k) {
+                const int seg = f == 0 ? k : k + 1;
+                const std::string nm = "SKEL_" + S + "_Finger" + std::to_string(f) + std::to_string(seg);
+                const V3 d = f == 0 ? vip::norm(V3{x * 0.7f, -0.7f, 0}) : V3{x, 0, 0};
+                const int e = addBone(nm, prev, k < 2 ? vip::kAlignChild : vip::kAlignParent, k < 2 ? d : V3{0, 0, 0});
+                if (k > 0) link(prev, nm);
+                g_fingers.push_back({e, side, k, f == 0});
+                prev = nm;
+            }
+        }
+    }
+}
+
+// ---- poses: flight_anims.ini ------------------------------------------------------------------------------------
+// A bone line: turns about the body's axes, applied in the order written, from the T-pose (or from another bone's
+// turn with @BONE first). R = the body's right-hand axis (+ leans back / lifts forward, - leans forward / bends a
+// knee back), F = forward axis (+ drops the right arm, lifts the left), U = up axis (+ swings the right arm forward,
+// - the left). A bone not written follows its parent.
+struct Op { char axis; float deg; };
+struct BoneLine { int follow = -1; std::vector<Op> ops; };
+struct PoseDef {
+    std::map<int, BoneLine> lines;
+    float curl[2] = {0.25f, 0.25f};  // L, R: 0 open hand, 1 fist
+    float flutter = 0.f;             // legs flutter at speed (degrees)
+    float breathe = 1.5f;            // chest rise (degrees)
+    float sway = 0.f;                // the free arm and legs drift in the wind (degrees)
+};
+std::map<std::string, PoseDef> g_poses;
+constexpr int kAnimsVersion = 1;
+
+const char* const kDefaultAnims =
+    "# Riptide flying animation (whole body). Delete this file to get the defaults back; in the lab: hero reload.\n"
+    "version = 1\n"
+    "# A pose is written as a body standing up: the flight tilts the whole body (flight_poses.ini *.tilt).\n"
+    "# BONE = turns from the T-pose, applied in order: R (right axis: + back/up, - forward/down), F (forward axis:\n"
+    "#   + right arm down, left arm up), U (up axis: + right arm forward, - left arm forward). @BONE first: start\n"
+    "#   from that bone's turn. Bones not written follow their parent. curl = left, right (0 open, 1 fist).\n"
+    "\n"
+    "# Flying: right fist out in front, left arm along the side, right knee a little bent, toes pointed\n"
+    "fly.SKEL_Spine0 = R 3\n"
+    "fly.SKEL_Spine2 = @SKEL_Spine1, R 4\n"
+    "fly.SKEL_Neck0 = @SKEL_Spine2, R 18\n"
+    "fly.SKEL_Head = @SKEL_Neck0, R 36\n"
+    "fly.SKEL_R_UpperArm = F -96, U 90, R -6\n"
+    "fly.SKEL_L_UpperArm = F -78, R -12\n"
+    "fly.SKEL_L_Forearm = @SKEL_L_UpperArm, R 12\n"
+    "fly.SKEL_L_Thigh = F -3\n"
+    "fly.SKEL_L_Calf = @SKEL_L_Thigh, R -6\n"
+    "fly.SKEL_L_Foot = @SKEL_L_Calf, R -55\n"
+    "fly.SKEL_R_Thigh = F 3, R 8\n"
+    "fly.SKEL_R_Calf = @SKEL_R_Thigh, R -38\n"
+    "fly.SKEL_R_Foot = @SKEL_R_Calf, R -50\n"
+    "fly.curl = 0.6, 1\n"
+    "fly.flutter = 4\n"
+    "fly.sway = 3\n"
+    "\n"
+    "# Boosting: both fists out in front together, legs straight together\n"
+    "boost.SKEL_Spine0 = R 3\n"
+    "boost.SKEL_Spine2 = @SKEL_Spine1, R 4\n"
+    "boost.SKEL_Neck0 = @SKEL_Spine2, R 18\n"
+    "boost.SKEL_Head = @SKEL_Neck0, R 38\n"
+    "boost.SKEL_R_UpperArm = F -98, U 90, R -5\n"
+    "boost.SKEL_L_UpperArm = F 98, U -90, R -5\n"
+    "boost.SKEL_L_Thigh = F -3\n"
+    "boost.SKEL_L_Calf = @SKEL_L_Thigh, R -4\n"
+    "boost.SKEL_L_Foot = @SKEL_L_Calf, R -60\n"
+    "boost.SKEL_R_Thigh = F 3\n"
+    "boost.SKEL_R_Calf = @SKEL_R_Thigh, R -6\n"
+    "boost.SKEL_R_Foot = @SKEL_R_Calf, R -60\n"
+    "boost.curl = 1, 1\n"
+    "boost.flutter = 2\n"
+    "boost.sway = 1.5\n"
+    "\n"
+    "# Flying straight up: standing tall, right fist up, left arm down, head up\n"
+    "rise.SKEL_Neck0 = @SKEL_Spine2, R 6\n"
+    "rise.SKEL_Head = @SKEL_Neck0, R 14\n"
+    "rise.SKEL_R_UpperArm = F -92, U 90, R -4\n"
+    "rise.SKEL_L_UpperArm = F -80, R -8\n"
+    "rise.SKEL_L_Forearm = @SKEL_L_UpperArm, R 10\n"
+    "rise.SKEL_L_Thigh = F -3\n"
+    "rise.SKEL_L_Calf = @SKEL_L_Thigh, R -5\n"
+    "rise.SKEL_L_Foot = @SKEL_L_Calf, R -45\n"
+    "rise.SKEL_R_Thigh = F 3, R 6\n"
+    "rise.SKEL_R_Calf = @SKEL_R_Thigh, R -24\n"
+    "rise.SKEL_R_Foot = @SKEL_R_Calf, R -45\n"
+    "rise.curl = 0.6, 1\n"
+    "rise.flutter = 3\n"
+    "rise.sway = 3\n"
+    "\n"
+    "# Diving: both arms out ahead, head up toward where you're going\n"
+    "dive.SKEL_Spine0 = R 2\n"
+    "dive.SKEL_Neck0 = @SKEL_Spine2, R 20\n"
+    "dive.SKEL_Head = @SKEL_Neck0, R 40\n"
+    "dive.SKEL_R_UpperArm = F -100, U 90, R -8\n"
+    "dive.SKEL_L_UpperArm = F 100, U -90, R -8\n"
+    "dive.SKEL_L_Thigh = F -3\n"
+    "dive.SKEL_L_Calf = @SKEL_L_Thigh, R -4\n"
+    "dive.SKEL_L_Foot = @SKEL_L_Calf, R -60\n"
+    "dive.SKEL_R_Thigh = F 3\n"
+    "dive.SKEL_R_Calf = @SKEL_R_Thigh, R -4\n"
+    "dive.SKEL_R_Foot = @SKEL_R_Calf, R -60\n"
+    "dive.curl = 1, 1\n"
+    "dive.flutter = 3\n"
+    "dive.sway = 1\n"
+    "\n"
+    "# Smashing into a car: shoulder first, arms tucked in front of the chest, knees up\n"
+    "smash.SKEL_Spine0 = R -8\n"
+    "smash.SKEL_Spine2 = @SKEL_Spine1, R -6\n"
+    "smash.SKEL_Head = @SKEL_Neck0, R -10\n"
+    "smash.SKEL_R_UpperArm = F 55, U 70\n"
+    "smash.SKEL_R_Forearm = @SKEL_R_UpperArm, U 95\n"
+    "smash.SKEL_L_UpperArm = F -55, U -70\n"
+    "smash.SKEL_L_Forearm = @SKEL_L_UpperArm, U -95\n"
+    "smash.SKEL_L_Thigh = R 45\n"
+    "smash.SKEL_L_Calf = @SKEL_L_Thigh, R -85\n"
+    "smash.SKEL_L_Foot = @SKEL_L_Calf, R -30\n"
+    "smash.SKEL_R_Thigh = R 30\n"
+    "smash.SKEL_R_Calf = @SKEL_R_Thigh, R -70\n"
+    "smash.SKEL_R_Foot = @SKEL_R_Calf, R -30\n"
+    "smash.curl = 1, 1\n";
+
+std::wstring animsPath() { return util::dataDir() + L"flight_anims.ini"; }
+int g_fileVersion = 0;
+bool g_loaded = false;
+
+void parse(const std::string& text) {
+    buildBones();
+    g_poses.clear();
+    g_fileVersion = 0;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = util::trim(line.substr(0, eq)), val = util::trim(line.substr(eq + 1));
+        if (key == "version") { g_fileVersion = atoi(val.c_str()); continue; }
+        const size_t dot = key.find('.');
+        if (dot == std::string::npos) continue;
+        const std::string pose = util::lower(key.substr(0, dot)), what = util::lower(key.substr(dot + 1));
+        PoseDef& P = g_poses[pose];
+        if (what == "curl") { sscanf(val.c_str(), " %f , %f", &P.curl[0], &P.curl[1]); continue; }
+        if (what == "flutter") { P.flutter = float(atof(val.c_str())); continue; }
+        if (what == "breathe") { P.breathe = float(atof(val.c_str())); continue; }
+        if (what == "sway") { P.sway = float(atof(val.c_str())); continue; }
+        auto it = g_boneIx.find(what);
+        if (it == g_boneIx.end()) { util::log("flightpose: unknown bone '%s' in flight_anims.ini", what.c_str()); continue; }
+        BoneLine L;
+        std::stringstream parts(val);
+        std::string part;
+        while (std::getline(parts, part, ',')) {
+            part = util::trim(part);
+            if (part.empty()) continue;
+            if (part[0] == '@') {
+                auto f = g_boneIx.find(util::lower(util::trim(part.substr(1))));
+                if (f != g_boneIx.end()) L.follow = f->second;
+                continue;
+            }
+            const char ax = char(toupper(static_cast<unsigned char>(part[0])));
+            if (ax != 'R' && ax != 'F' && ax != 'U') continue;
+            L.ops.push_back({ax, float(atof(part.c_str() + 1))});
+        }
+        P.lines[it->second] = L;
+    }
+}
+
+Q axisQ(char ax, float deg) {
+    const V3 a = ax == 'R' ? V3{-1, 0, 0} : ax == 'F' ? V3{0, -1, 0} : V3{0, 0, 1};
+    const float h = deg * 0.0087266463f;
+    const float s = std::sin(h);
+    return Q{a.x * s, a.y * s, a.z * s, std::cos(h)};
+}
+
+// The world turn of every clip bone for one pose at time t (seconds), at a speed (m/s).
+void poseRow(const PoseDef& P, float t, float speed, std::vector<Q>& row) {
+    const size_t n = g_bones.size();
+    row.assign(n, Q{});
+    const float fast = std::fmin(1.f, std::fmax(0.f, (speed - 6.f) / 30.f));
+    for (size_t e = 0; e < n; ++e) {
+        auto it = P.lines.find(int(e));
+        Q base = g_bones[e].parent >= 0 ? row[g_bones[e].parent] : Q{};
+        if (it != P.lines.end()) {
+            base = it->second.follow >= 0 && it->second.follow < int(e) ? row[it->second.follow] : Q{};
+            Q local{};
+            for (const Op& o : it->second.ops) local = vip::qnorm(vip::mul(axisQ(o.axis, o.deg), local));
+            base = vip::qnorm(vip::mul(base, local));
+        }
+        // life: breathing in the chest, the legs fluttering in the wind at speed, the free arm drifting
+        const std::string& nm = g_bones[e].name;
+        Q extra{};
+        if (nm == "SKEL_Spine2") extra = axisQ('R', P.breathe * std::sin(t * 1.7f));
+        else if (nm == "SKEL_L_Calf" || nm == "SKEL_R_Calf") {
+            const float ph = nm[5] == 'L' ? 0.f : 2.1f;
+            extra = axisQ('R', -(P.flutter * fast) * (0.5f + 0.5f * std::sin(t * 7.5f + ph)));
+        } else if (nm == "SKEL_L_Thigh" || nm == "SKEL_R_Thigh") {
+            const float ph = nm[5] == 'L' ? 0.6f : 2.4f;
+            extra = axisQ('R', P.sway * std::sin(t * 1.3f + ph));
+        } else if (nm == "SKEL_L_UpperArm") {
+            extra = axisQ('R', P.sway * std::sin(t * 1.1f + 1.f));
+        }
+        if (extra.w < 0.99999f) base = vip::qnorm(vip::mul(base, extra));
+        row[e] = base;
+    }
+    // fingers: a hand from open to a fist. The T-pose palm faces down: curling turns the fingers down (left: about
+    // +y, right: about -y), each joint a little more than the one before.
+    for (const Finger& f : g_fingers) {
+        const float c = std::fmin(1.f, std::fmax(0.f, P.curl[f.side]));
+        static const float kFist[3] = {85.f, 185.f, 245.f}, kOpen[3] = {12.f, 24.f, 32.f};
+        static const float kThumbFist[3] = {25.f, 55.f, 80.f}, kThumbOpen[3] = {5.f, 10.f, 14.f};
+        const float deg = f.thumb ? kThumbOpen[f.seg] + (kThumbFist[f.seg] - kThumbOpen[f.seg]) * c
+                                  : kOpen[f.seg] + (kFist[f.seg] - kOpen[f.seg]) * c;
+        const float h = deg * 0.0087266463f * (f.side == 0 ? 1.f : -1.f);
+        const Q curl{0, std::sin(h), 0, std::cos(h)};
+        row[f.entry] = vip::qnorm(vip::mul(row[g_hand[f.side]], curl));
+    }
+}
+
+// ---- the engine ------------------------------------------------------------------------------------------------
+constexpr uint64_t kParentOfRva = 0x04DA5A50u;
+constexpr uint8_t kParentOfSig[10] = {0x4C, 0x8B, 0x41, 0x18, 0x8B, 0x81, 0xD0, 0x01, 0x00, 0x00};
+using ParentOfFn = int (*)(void* state, int bone);
+
+bool isPtr(const void* p) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    return a >= 0x10000u && a < 0x00007FFFFFFFFFFFull;
+}
+bool sehSig(uint64_t base, uint64_t rva, const uint8_t* sig, size_t len) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(base + rva), sig, len) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool sehCopy(void* to, uint64_t from, size_t n) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+// From VI Emotes (MIT): the bone count and bind pose, from the skeleton's bone groups.
+int sehBoneCount(const uint8_t* state) {
+    __try {
+        if (!isPtr(state)) return -1;
+        const uint32_t groups = *reinterpret_cast<const uint32_t*>(state + 0x14);
+        if (groups == 0 || groups > 64) return -1;
+        int n = 0;
+        for (uint32_t gi = 0; gi < groups; ++gi) {
+            const uint8_t* grp = *reinterpret_cast<uint8_t* const*>(state + 0x18 + 8 * gi);
+            if (!isPtr(grp)) return -1;
+            n += *reinterpret_cast<const uint16_t*>(grp + 0x6C);
+        }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -2;
+    }
+}
+bool sehReadBind(const uint8_t* state, int n, float* rot4, float* pos3, int* parent, ParentOfFn parentOf) {
+    __try {
+        const uint32_t groups = *reinterpret_cast<const uint32_t*>(state + 0x14);
+        int b = 0;
+        for (uint32_t gi = 0; gi < groups; ++gi) {
+            const uint8_t* grp = *reinterpret_cast<uint8_t* const*>(state + 0x18 + 8 * gi);
+            if (!isPtr(grp)) return false;
+            const int cnt = *reinterpret_cast<const uint16_t*>(grp + 0x6C);
+            const uint8_t* def = *reinterpret_cast<uint8_t* const*>(grp + 0x28);
+            if (cnt > 0 && !isPtr(def)) return false;
+            for (int i = 0; i < cnt && b < n; ++i, ++b) {
+                const float* r = reinterpret_cast<const float*>(def + 0x50 * i);
+                std::memcpy(rot4 + 4 * b, r, 16);
+                std::memcpy(pos3 + 3 * b, r + 4, 12);
+            }
+        }
+        for (int i = 0; i < n; ++i) parent[i] = parentOf(const_cast<uint8_t*>(state), i);
+        return b == n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct Engine {
+    std::mutex mtx;
+    std::atomic<uintptr_t> target{0};   // the skeleton posed
+    std::atomic<float> weight{0.f};     // how much of the body is ours
+    std::atomic<int> fault{0};
+    ParentOfFn parentOf = nullptr;
+    vip::Clip clip;
+    vip::Skeleton skel;
+    vip::Retarget rt;
+    bool prepared = false, failed = false;
+    std::vector<int> entryBone;
+    std::vector<Q> outRot;
+    std::vector<V3> outPos;
+    std::vector<Q> row;                 // the turns to show (written by the script fiber)
+    bool rowNew = false;
+    uint32_t frames = 0;
+    std::string why;                    // why it isn't running
+};
+Engine g;
+std::string g_hookWhy;                  // "" in place, else why not (once a session)
+bool g_hookTried = false;
+uint64_t g_pedObj = 0;
+
+void makeClip() {
+    vip::Clip& c = g.clip;
+    c = vip::Clip{};
+    c.version = 2, c.fps = 30.f, c.frames = 1, c.loop = true;
+    c.body = vip::from_columns({-1, 0, 0}, {0, -1, 0}, {0, 0, 1});
+    c.entries.resize(g_bones.size());
+    for (size_t e = 0; e < g_bones.size(); ++e) {
+        vip::Entry& en = c.entries[e];
+        en.tag = util::joaat(g_bones[e].name.c_str());
+        en.parent_entry = g_bones[e].parent;
+        en.child_entry = g_bones[e].child;
+        en.flags = g_bones[e].flags;
+        en.dir = g_bones[e].dir;
+    }
+    c.data.assign(c.stride(), 0.f);
+    for (size_t e = 0; e < g_bones.size(); ++e) c.data[3 + 4 * e + 3] = 1.f;
+}
+
+// Game thread, inside the pose hook (under its SEH). Our pose on top of the game's, by the weight.
+bool prepareLocked(uintptr_t skel) {
+    const uint8_t* st = reinterpret_cast<const uint8_t*>(skel);
+    const int n = sehBoneCount(st);
+    if (n <= 0 || n > 1024) { g.why = "bone count " + std::to_string(n); return false; }
+    std::vector<float> rot(4 * size_t(n)), pos(3 * size_t(n));
+    std::vector<int> parent(n);
+    if (!sehReadBind(st, n, rot.data(), pos.data(), parent.data(), g.parentOf)) { g.why = "bind pose unreadable"; return false; }
+    g.skel.parent = parent;
+    g.skel.bind_rot.resize(n);
+    g.skel.bind_pos.resize(n);
+    for (int b = 0; b < n; ++b) {
+        g.skel.bind_rot[b] = {rot[4 * b], rot[4 * b + 1], rot[4 * b + 2], rot[4 * b + 3]};
+        g.skel.bind_pos[b] = {pos[3 * b], pos[3 * b + 1], pos[3 * b + 2]};
+        if (parent[b] >= b) { g.why = "bones not parents-first"; return false; }
+    }
+    g.skel.entry_bone = g.entryBone;
+    for (int& b : g.skel.entry_bone)
+        if (b >= n) b = -1;
+    if (!g.rt.prepare(g.clip, g.skel)) { g.why = "retarget: " + g.rt.note; return false; }
+    g.rt.configure_grounding(g.clip, g.skel, {}, {}, {}, false);  // the bind pose's own facing
+    return true;
+}
+
+void stage(uintptr_t skel) {
+    if (skel == 0 || skel != g.target.load(std::memory_order_acquire) || g.fault.load()) return;
+    const float w = g.weight.load(std::memory_order_relaxed);
+    if (w < 0.002f) return;
+    std::unique_lock<std::mutex> lk(g.mtx, std::try_to_lock);
+    if (!lk.owns_lock() || g.failed) return;
+    if (!g.prepared) {
+        if (!prepareLocked(skel)) { g.failed = true; return; }
+        g.prepared = true;
+    }
+    if (g.rowNew && g.row.size() == g.clip.entries.size()) {
+        for (size_t e = 0; e < g.row.size(); ++e) {
+            float* q = &g.clip.data[3 + 4 * e];
+            q[0] = g.row[e].x, q[1] = g.row[e].y, q[2] = g.row[e].z, q[3] = g.row[e].w;
+        }
+        g.rowNew = false;
+    }
+    g.rt.evaluate(g.clip, g.skel, 0.f, g.outRot, g.outPos);
+    const uintptr_t buf = *reinterpret_cast<const uintptr_t*>(skel);
+    const int slots = *reinterpret_cast<const int32_t*>(skel + 0x1D8);
+    if (!buf || slots <= 0 || slots > 2048) return;
+    const auto* slotTab = reinterpret_cast<const int16_t*>(buf + size_t(2 * slots + 1) * 48);
+    const int nb = int(g.skel.parent.size());
+    bool wrote = false;
+    for (size_t i = 0; i < g.rt.write.size() && i < g.outRot.size(); ++i) {
+        const int b = g.rt.write[i];
+        if (b < 0 || b >= nb) continue;
+        const int slot = slotTab[b];
+        if (slot < 0 || slot >= slots) continue;
+        float* d = reinterpret_cast<float*>(buf + size_t(slot) * 48);
+        const Q cur = vip::qnorm(Q{d[0], d[1], d[2], d[3]});
+        const Q o = w >= 0.999f ? g.outRot[i] : vip::slerp(cur, g.outRot[i], w);
+        if (!std::isfinite(o.x + o.y + o.z + o.w)) continue;
+        d[0] = o.x, d[1] = o.y, d[2] = o.z, d[3] = o.w;
+        wrote = true;
+    }
+    if (wrote) {
+        bodyshape::rebuildSkeleton(skel);
+        ++g.frames;
+    }
+}
+void stageGuarded(uintptr_t skel) {
+    __try {
+        stage(skel);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g.fault.store(1);
+        g.target.store(0);
+    }
+}
+
+bool hookUp() {
+    if (g_hookTried) return g_hookWhy.empty();
+    g_hookTried = true;
+    const uint64_t base = reinterpret_cast<uint64_t>(getGameBase());
+    if (!base || !sehSig(base, kParentOfRva, kParentOfSig, sizeof kParentOfSig)) {
+        g_hookWhy = "the game's bone routine isn't what 1.0.2.1 has";
+    } else {
+        g.parentOf = reinterpret_cast<ParentOfFn>(base + kParentOfRva);
+        g_hookWhy = bodyshape::useExtraPoseStage(&stageGuarded);
+        if (!g_hookWhy.empty()) {  // what's at the pose routine (another hook's jump?) and whose module it points into
+            uint8_t b[24] = {};
+            sehCopy(b, base + 0x04DA5740u, sizeof b);
+            char hex[80] = {};
+            for (int i = 0; i < 24; ++i) snprintf(hex + i * 3, 4, "%02X ", b[i]);
+            uint64_t to = 0;
+            if (b[0] == 0xFF && b[1] == 0x25) std::memcpy(&to, b + 6, 8);
+            else if (b[0] == 0xE9) { int32_t rel; std::memcpy(&rel, b + 1, 4); to = base + 0x04DA5740u + 5 + int64_t(rel); }
+            wchar_t mod[MAX_PATH] = L"?";
+            HMODULE hm = nullptr;
+            if (to && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                         reinterpret_cast<LPCWSTR>(to), &hm))
+                GetModuleFileNameW(hm, mod, MAX_PATH);
+            util::log("flightpose: pose routine bytes %s-> %p (%ls)", hex, reinterpret_cast<void*>(to), mod);
+        }
+    }
+    util::log("flightpose: %s", g_hookWhy.empty() ? "pose stage in place" : ("off: " + g_hookWhy).c_str());
+    return g_hookWhy.empty();
+}
+
+// Points the engine at this ped's skeleton (when it changed).
+bool aim(const Ped& me) {
+    if (!hookUp() || g.fault.load()) return false;
+    const uint64_t obj = metaped::pedObject(me);
+    if (!obj) return false;
+    const uintptr_t skel = bodyshape::skeletonOf(obj);
+    if (!skel) return false;
+    if (obj == g_pedObj && skel == g.target.load()) return !g.failed;
+    std::vector<int> bones(g_bones.size(), -1);
+    for (size_t e = 0; e < g_bones.size(); ++e) bones[e] = bodyshape::boneIndexOf(skel, g_bones[e].name.c_str());
+    {
+        std::lock_guard<std::mutex> lk(g.mtx);
+        g.entryBone = bones;
+        if (g.clip.entries.size() != g_bones.size()) makeClip();
+        g.prepared = false, g.failed = false, g.frames = 0, g.why.clear();
+        g.target.store(skel, std::memory_order_release);
+    }
+    g_pedObj = obj;
+    int found = 0;
+    for (int b : bones) found += b >= 0;
+    util::log("flightpose: posing skeleton %p (%d of %zu bones found)", reinterpret_cast<void*>(skel), found, bones.size());
+    return true;
+}
+}  // namespace
+
+bool load(bool force) {
+    if (g_loaded && !force) return true;
+    buildBones();
+    std::string text;
+    {
+        std::ifstream f(animsPath(), std::ios::binary);
+        if (f) text.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    parse(text);
+    if (text.empty() || g_fileVersion < kAnimsVersion) {
+        if (!text.empty()) CopyFileW(animsPath().c_str(), (util::dataDir() + L"flight_anims.old.ini").c_str(), FALSE);
+        util::writeFile(animsPath(), kDefaultAnims);
+        parse(kDefaultAnims);
+    }
+    g_loaded = true;
+    util::log("flightpose: %zu flying animations loaded (%zu bones)", g_poses.size(), g_bones.size());
+    return true;
+}
+
+bool known(const std::string& pose) {
+    load();
+    return g_poses.count(util::lower(pose)) != 0;
+}
+
+void mix(const Ped& me, const std::vector<std::pair<std::string, float>>& weights, float master, float speed) {
+    load();
+    master = std::fmin(1.f, std::fmax(0.f, master));
+    if (master < 0.002f) {
+        g.weight.store(0.f);
+        return;
+    }
+    if (!aim(me)) {
+        g.weight.store(0.f);
+        return;
+    }
+    // the poses blended by their weights (each one slerped in by its share of what came before)
+    const float t = float(util::now());
+    std::vector<Q> acc, one;
+    float sum = 0.f;
+    for (const auto& [name, wt] : weights) {
+        if (wt < 0.001f) continue;
+        auto it = g_poses.find(util::lower(name));
+        if (it == g_poses.end()) continue;
+        poseRow(it->second, t, speed, one);
+        sum += wt;
+        if (acc.empty()) acc = one;
+        else
+            for (size_t e = 0; e < acc.size(); ++e) acc[e] = vip::slerp(acc[e], one[e], wt / sum);
+    }
+    if (acc.empty()) {
+        g.weight.store(0.f);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g.mtx);
+        g.row = std::move(acc);
+        g.rowNew = true;
+    }
+    g.weight.store(master, std::memory_order_relaxed);
+}
+
+void end() {
+    g.weight.store(0.f);
+}
+
+bool running() {
+    return g_hookWhy.empty() && g_hookTried && !g.fault.load() && !g.failed && g.target.load() != 0;
+}
+
+std::string state() {
+    char b[256];
+    snprintf(b, sizeof b, "hook %s, target %p, weight %.2f, prepared %d failed %d (%s), mapped %d, write %zu, frames %u, fault %d",
+             g_hookTried ? (g_hookWhy.empty() ? "ok" : g_hookWhy.c_str()) : "untried", reinterpret_cast<void*>(g.target.load()),
+             g.weight.load(), g.prepared ? 1 : 0, g.failed ? 1 : 0, g.why.c_str(), g.rt.mapped, g.rt.write.size(), g.frames,
+             g.fault.load());
+    return b;
+}
+
+}  // namespace flightpose

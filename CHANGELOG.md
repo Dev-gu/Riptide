@@ -1,5 +1,46 @@
 # Riptide changelog
 
+## 1.19.0 (2026-12-21)
+
+**Superhero flight, works with ForestHue's Superpowers mod, Garage Delivery, a mod manager, Hulk Limb Bursts, and
+Kerosene 0.14.2 merged.**
+
+- Superhero (Player > Superhero). Flight: take off with Caps Lock (d-pad left on a controller), or jump and press
+  Jump again in the air. You fly where the camera looks (WASD, Space / Ctrl up and down, Shift to boost), hover when
+  you let go, and land by flying down to the ground. A fast dive lands in a superhero landing that throws everything
+  round you. Flying into people and cars at speed throws them. You can't be hurt while flying.
+- Riptide's own flying poses, made from the character's bones: the take-off with a fist raised, flat Superman flight,
+  both arms forward at full boost, a floating hover and the one-knee landing. Tune them in Riptide\flight_poses.ini.
+- Heat Vision (hold B): two red beams from your eyes to the crosshair. People burn, the ground catches fire, a car
+  held in the beams blows up.
+- ForestHue's GTA VI Superpowers mod (not included: get it from its own page): with it installed, Riptide lets it do
+  the flying and adds to it (Player > Superhero > Superpowers Mod):
+  - Flight Only (on by default): only its flight, none of its other powers. Its powers come on as you take off and go
+    off once you're back on the ground, so no super speed, super jump or health changes from it on foot.
+  - Take off: jump, then press Space again in the air (controller: tap A twice in the air), or Caps Lock / d-pad left.
+    Tap Space or A twice to land. Holding A does nothing.
+  - Climb where you look: fly forward with the camera up and you climb, down and you dive. RT climbs, LT descends,
+    the left stick click boosts. Double-tap A while holding the left stick in to go faster each time (up to four).
+  - Upright Flying: you fly in Riptide's floating stance, leaning a little into the move, and only go into the flat
+    Superman pose when you boost or go really fast (Superman Pose From, 45 m/s). The two ease into each other.
+  - Quiet Its Pop-Ups: its "Superhero ON / OFF" notices and the controls panel that flashed at take-off stay off
+    screen. No Wind Lines: the white air lines it draws across the screen in flight are off too.
+- Garage Delivery (Vehicles > Garage Delivery): every car you own, read from your save, brought to you free by a
+  valet who drives it to the road nearest you, parks and walks off (or right next to you). The car ScooterBros shows
+  can be delivered too: press G while the app shows it. Cars come in their model's stock build.
+- Mod manager: every mod in the mods folder, with on, off and delete, in the game's own pause menu (Pause > Mods) and
+  in Riptide (Main Menu > Mod Manager). Off renames the file to .disabled, as VODKA's launcher does. Delete moves the
+  mod to mods\Deleted Mods.
+- Hulk Limb Bursts (Superhuman > Fighting): at Hulk strength, every other punch or kick bursts the arm or leg it hits.
+- Merged Kerosene 0.14.0 to 0.14.2: Drivetrain & Sound (manual gears, launch control, engine sound), the Mod Shop's
+  rim styles and fixes, pictures of animals, weapons, items and props, the ScooterBros card, Fill and Infinite
+  Consumables, Add All to Wardrobe, Wardrobe Anywhere, Keep Changes in Save, Freeze Time in Menu, Lock Wanted Level,
+  No Restricted Areas, Sprint Indoors, Korean and the whole menu translated, quick presses never missed.
+- New banner art: a Vice sunset with palm trees and the city skyline behind the Riptide logo.
+- ViceHook 0.28.1 replaces the old 0.3.2 build in the VODKA and darner zips (vehicle pictures and the ScooterBros card
+  now show). Updating from an older Riptide there: copy ViceHook.dll from the zip too. The LARP zip keeps 0.3.2 for now,
+  so Riptide's own flying poses and the pictures that need the newer one don't show there.
+
 ## 1.16.2 (2026-12-18)
 
 - The Workshop moved from the main menu into Settings (Settings > Workshop).

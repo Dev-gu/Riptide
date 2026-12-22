@@ -4,6 +4,7 @@
 #include "kerosene.h"
 #include "persist.h"
 #include "superhuman.h"
+#include "drivetrain.h"
 
 extern bool g_unloaded;  // main.cpp
 
@@ -278,6 +279,8 @@ void load() {
     s.x = std::max(0.f, std::min(0.75f, ini.getf("menu_x", s.x)));
     s.y = std::max(0.f, std::min(0.40f, ini.getf("menu_y", s.y)));
     s.width = std::max(0.20f, std::min(0.34f, ini.getf("menu_width", s.width)));
+    // 1.19.0: a slimmer menu and description box (the owner: "a little bit too wide"): the old default width moves to the new one.
+    if (std::fabs(s.width - 0.25f) < 0.0005f && ini.geti("menu_width_v2", 0) == 0) s.width = 0.225f;
     ui::reloadThemes();
     s.accent = std::max(0, std::min(ui::themeCount() - 1, ini.geti("accent", s.accent)));
     if (int t = ui::themeByFile(ini.get("theme_file")); t >= 0) s.accent = t;  // custom themes are kept by file name
@@ -292,6 +295,7 @@ void load() {
     s.menuSoundVolume = std::max(0, std::min(100, ini.geti("menu_sound_volume", s.menuSoundVolume)));
     s.warnings = ini.geti("warning_notifications", s.warnings) != 0;  // 0.13.1
     s.pictures = ini.geti("picture_previews", s.pictures) != 0;
+    s.scooterPreview = ini.geti("scooterbros_preview", s.scooterPreview) != 0;  // 0.14.2 (#257)
     s.padWindow = std::clamp(ini.geti("pad_combo_window", s.padWindow), 0, 400);
     s.pricedown = ini.geti("pricedown_headings", s.pricedown) != 0;
     s.textNudge = std::max(-0.3f, std::min(0.3f, ini.getf("text_nudge", s.textNudge)));
@@ -358,6 +362,7 @@ void stopEffects() {
     builder::reset();
     firstperson::off();
     hulk::reset();
+    hero::reset();
     player::reset();
     world::reset();
     sandbox::reset();
@@ -366,6 +371,7 @@ void stopEffects() {
     hitbox::reset();
     peds::reset();
     vehicles::reset();
+    drive::off();  // 0.14.0: Drivetrain & Sound
     vautodrive::reset();
     vcustom::reset();
     objects::reset();
@@ -380,6 +386,7 @@ void save() {
     ini.setf("menu_x", s.x);
     ini.setf("menu_y", s.y);
     ini.setf("menu_width", s.width);
+    ini.seti("menu_width_v2", 1);
     ini.seti("accent", s.accent);
     ini.set("theme_file", ui::themeFile(s.accent));
     ini.seti("show_logo", s.showLogo);
@@ -390,6 +397,7 @@ void save() {
     ini.seti("menu_sound_volume", s.menuSoundVolume);
     ini.seti("warning_notifications", s.warnings);
     ini.seti("picture_previews", s.pictures);
+    ini.seti("scooterbros_preview", s.scooterPreview);
     ini.seti("pad_combo_window", s.padWindow);
     ini.seti("pricedown_headings", s.pricedown);
     ini.set("language", s.language.empty() ? "en-US" : s.language);
@@ -465,9 +473,14 @@ int buildMenu() {
         .real("Position X", &s.x, 0.0f, 0.75f, 0.005f, "%.3f", "Horizontal position (0 = left edge). Saved automatically.", persist)
         .real("Position Y", &s.y, 0.0f, 0.40f, 0.005f, "%.3f", "Vertical position (0 = top edge).", persist)
         .real("Menu Width", &s.width, 0.20f, 0.34f, 0.005f, "%.3f", "Width as a fraction of the screen.", persist)
-        .toggle("Picture Previews", &s.pictures, "Shows the selected vehicle's picture from the game in a card "
-                "beside the menu. Off: no card, and nothing is read from the game's files.", persist)
+        // The picture options together (0.14.2): the menu's card, then the ScooterBros phone app's (Daniel210191's #257).
+        // Each switch works on its own.
+        .toggle("Picture Previews", &s.pictures, "Shows vehicle pictures beside the Riptide menu. "
+                "ScooterBros has its own switch.", persist)
         .markNew("0.13.0")
+        .toggle("ScooterBros Preview", &s.scooterPreview, "Shows the vehicle on the left while browsing or requesting it in "
+                "ScooterBros. Paint and upgrades may differ.", persist)
+        .markNew("0.14.2")
         .toggle("Show Logo Banner", &s.showLogo, "The Riptide banner (Riptide\\banner.png) in the header, or the drawn wordmark.", persist)
         .toggle("Pricedown Headings", &s.pricedown, "Page titles in the GTA Pricedown font. Off: the overlay's Segoe UI.", persist)
         .toggle("Snow", &s.snow, "The Christmas banner's snow, twinkling lights and stars. Off: nothing moves, so "
@@ -657,7 +670,7 @@ int buildMenu() {
         // 0.13.5: addons' own hotkeys (addon API 1.3, register_hotkey), on a page of their own: they come and go with
         // their addons
         m.link("Addon Hotkeys", input::menu(), "Hotkeys your addons add: change, clear or reset each one here (or on "
-               "the addon's own page, if it shows one). Two can't share a key or a pad combo, nor one with Kerosene's "
+               "the addon's own page, if it shows one). Two can't share a key or a pad combo, nor one with Riptide's "
                "hotkeys or Key Bindings.")
             .markNew("0.13.5");
         m.integer("Pad Combo Window", &ui::settings.padWindow, 0, 400, 10, "%d ms",
@@ -740,7 +753,7 @@ int buildMenu() {
     // docs/CREDITS.md and the changelog.
     ui::get(about)
         .info("Riptide", "An all-in-one story-mode menu for GTA VI under darner, built on the ViceHook SDK.", [] { return std::string("v" KEROSENE_VERSION_STRING); })
-        .info("Based On", "Riptide's menu engine, spawner and most features come from Kerosene by ACDevkit (MIT licence, see LICENSE). "
+        .info("Based On", "Riptide's menu engine, spawner and most features come from Riptide by ACDevkit (MIT licence, see LICENSE). "
               "Superhuman, Money & Bank, No Trackers, the Free Cam keys and Saved Outfits were folded in from the owner's own mods.",
               [] { return std::string(RIPTIDE_BASED_ON); })
         .info("Target", "", [] { return std::string(KEROSENE_GAME_BUILD_STR); })
@@ -752,7 +765,7 @@ int buildMenu() {
         .info("Aim Assist", "Silent aim inside a circle round the crosshair, its target filters and line-of-sight check: selebate "
               "(github.com/selebate), pull request #29.")
         .info("Linux", "The Linux installer and updater and their search of Wine prefixes: herabel (github.com/herabel), pull "
-              "request #42. Building Kerosene on Linux: saucecode (github.com/saucecode), pull request #118. The keys and the "
+              "request #42. Building Riptide on Linux: saucecode (github.com/saucecode), pull request #118. The keys and the "
               "leftover menu under Gamescope: To0wnn (github.com/To0wnn), issue #38. The menu on Wayland: CashKhonshu and "
               "ai-joe-git (issue #22), progsunc (issue #87).")
         .info("Wanted and Money Locks", "The Wanted Level page, 6 stars, Lock Wanted Level, Lock Cash and Lock BuckMe: Gamen0ut, "
@@ -790,14 +803,14 @@ int buildMenu() {
         .info("Police Siren", "A police siren on any car or motorbike, run with the horn, and the research behind it: Gamen0ut, "
               "pull request #70, found in game.")
         .info("Wardrobe Reports", "The 0.11.0 wardrobe and Model Changer fixes: BrianFinch-1 (#75, with the cause), Shametal (#25), "
-              "IAmZT90 (#76), xiaomingwa (#89), kleokaye-del (#40), 0x4D6174 and joe85 (#41), on github.com/ACDevkit/Kerosene.")
+              "IAmZT90 (#76), xiaomingwa (#89), kleokaye-del (#40), 0x4D6174 and joe85 (#41), on github.com/ACDevkit/Riptide.")
         .info("Fighting and Looks", "Research behind Fight Like Your Character, Wear Their Look and Match Body: VISE by letilav0 (MIT), "
               "the Protagonist Swap Mod by Sweet-Victory, VIper's Ped Shared Assets and DurtyFree's GTA VI data dumps. No code taken.")
         .info("LarpCity Controller", "The report behind the controller fix, with the setting that showed it: TreehunterAPP "
               "(Discord).")
         .info("Performance Reports", "The 0.11.1 stutter and FPS fix: nathanielpj90-ctrl (#116, with the cause, and pull "
               "request #117), GoodSmarts (pull request #124), Syarx (#66), Eisbrecher17, olegend965 and BryanHf2 (#119), "
-              "Gage97022751 (#123), PizzaTimeLOL (#135), on github.com/ACDevkit/Kerosene.")
+              "Gage97022751 (#123), PizzaTimeLOL (#135), on github.com/ACDevkit/Riptide.")
         .info("0.11.1 Fixes", "Heat during a chase: Gamen0ut, pull request #114 (issue #113). Density None that empties the "
               "streets: akarakalp, pull request #111, reported by ryleymcc (issue #52). Deleting a vehicle you sit in: "
               "akarakalp, pull request #112. The menu over a black screen: DeVerino-DVR, the cause and fix (issue #47, "

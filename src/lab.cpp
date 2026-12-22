@@ -318,7 +318,14 @@ void run(const std::vector<std::string>& lines) {
         auto arg = [&](size_t i) { return i < t.size() ? t[i] : std::string(); };
         util::log("lab: > %s", line.c_str());
         // Kept out of the long chain below (the compiler limits how deep an else-if chain can nest).
-        if (cmd == "hulk") {  // hulk [become|normal|kick|grab|stomp|transform|hold TARGET]: Hulk Mode's state, or press one of its controls
+        if (cmd == "deliver") {  // deliver [scan|MODEL [near]]: Garage Delivery: your cars, or deliver one
+            delivery::labAct(arg(1), arg(2));
+            continue;
+        }
+        if (cmd == "hero") {  // hero [fly|land|heat on|off|reload|defaults|pose NAME|turn BONE X Y Z|clear]: Superhero
+            hero::labAct(arg(1), arg(2), arg(3), arg(4), arg(5));
+            continue;
+        } else if (cmd == "hulk") {  // hulk [become|normal|kick|grab|stomp|transform|hold TARGET]: Hulk Mode's state, or press one of its controls
             if (arg(1) == "hold") hulk::labHold(entityArg(arg(2)));
             else if (!arg(1).empty()) hulk::labAct(arg(1));
             WAIT(0);
@@ -1577,10 +1584,42 @@ void run(const std::vector<std::string>& lines) {
             const Vector3 p = game::coords(game::mover());
             util::log("lab: at %.1f %.1f %.1f heading %.1f", p.x, p.y, p.z, game::heading(game::mover()));
         } else if (cmd == "bg") {
-            // bg spawn N | bg state | bg dismiss | bg enemy (an unarmed ped 12 m ahead attacks you) | bg jump M (you move M m ahead)
+            // bg spawn N | bg state | bg aim | bg esp | bg inside | bg station [wait|patrol|off] [N] | bg dismiss | bg enemy (an unarmed ped 12 m ahead attacks you) | bg jump M (you move M m ahead)
             const std::string sub = arg(1);
             if (sub == "spawn") bodyguards::spawnSquad(std::max(1, int(parseU64(arg(2)))));
             else if (sub == "state") bodyguards::logState();
+            else if (sub == "mind") bodyguards::labMindControl();
+            else if (sub == "esp") bodyguards::logEsp();
+            else if (sub == "inside") bodyguards::labInside();
+            else if (sub == "station") {
+                const std::string mode = arg(2);
+                const int m = mode == "wait" ? 1 : mode == "patrol" ? 2 : mode == "off" ? 0 : -1;
+                const int n = mode.empty() || arg(3).empty() ? -1 : int(parseU64(arg(3)));
+                bodyguards::labStation(m, n);
+            }
+            else if (sub == "arm") bodyguards::labArm();
+            else if (sub == "rearm") bodyguards::labRearm();
+            else if (sub == "path") bodyguards::labPath();
+            else if (sub == "climb") {
+                // bg climb on|off|drop N; no args dumps the settings.
+                const std::string mode = arg(2);
+                const int drop = arg(3).empty() ? -1 : int(parseU64(arg(3)));
+                if (mode.empty() || mode == "on" || mode == "off" || mode == "drop")
+                    bodyguards::labClimb(mode, drop);
+                else util::log("lab: bg climb: use on|off|drop N");
+            }
+            else if (sub == "aim") {
+                int how = 0;
+                game::aimedPed(&how, true);
+                const game::AimInfo& a = game::lastAim();
+                const auto hx = [](const Entity& e) {
+                    return util::fmt("%llX:%llX", (unsigned long long)e.a, (unsigned long long)e.b);
+                };
+                util::log("lab: bg aim: player %d free %d %s lock %d %s cone %d %s nearest %s %.1f m %.1f deg winner %d %s",
+                          game::player(), a.free ? 1 : 0, hx(a.freePed).c_str(), a.lock ? 1 : 0, hx(a.lockPed).c_str(),
+                          a.cone ? 1 : 0, hx(a.conePed).c_str(), hx(a.nearestPed).c_str(), a.nearestDist, a.nearestAngle,
+                          how, hx(a.ped).c_str());
+            }
             else if (sub == "dismiss") bodyguards::dismissAll();
             else if (sub == "enemy") {
                 // bg enemy [N] [armed]: N attackers in an arc 12-30 m ahead; "armed" gives them the Gunslinger set

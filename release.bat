@@ -8,7 +8,7 @@ rem   dist\Riptide-<version>-vodka.zip   VODKA: the same files as darner's, with
 rem   dist\Riptide-<version>-darner.zip  darner: mods\ (ViceHook.dll, Riptide.asi, Riptide\)
 rem   dist\Riptide-<version>-larp.zip    LARP (LarpCity): bin\ViceHook.dll and mods\ (Riptide.asi, Riptide\)
 rem each with its install guide, the changelog and the licences; their SHA-256 is printed (GitHub also lists it
-rem beside each release file). ViceHook is not built here: put the ViceHook.dll to ship (the 0.3.2 larp-support
+rem beside each release file). ViceHook is not built here: put the ViceHook.dll to ship (the official 0.28.1
 rem build, MIT) at build\ViceHook.dll, or set VICEHOOK_DLL to its path.
 setlocal EnableExtensions
 cd /d "%~dp0"
@@ -65,7 +65,8 @@ for %%D in ("%STAGE%" "%VSTAGE%" "%LSTAGE%") do (
 copy /y "%VICEHOOK_DLL%" "%STAGE%\mods\ViceHook.dll" >nul || goto fail
 copy /y "%VICEHOOK_DLL%" "%VSTAGE%\mods\ViceHook.dll" >nul || goto fail
 mkdir "%LSTAGE%\bin" || goto fail
-copy /y "%VICEHOOK_DLL%" "%LSTAGE%\bin\ViceHook.dll" >nul || goto fail
+rem LARP keeps its proven 0.3.2 larp-support build: 0.28.1 needs another layout there (bin\xinput1_4.dll).
+copy /y build\ViceHook-larp.dll "%LSTAGE%\bin\ViceHook.dll" >nul || goto fail
 copy /y release\INSTALL.txt "%STAGE%\INSTALL.txt" >nul || goto fail
 copy /y release\INSTALL-vodka.txt "%VSTAGE%\INSTALL.txt" >nul || goto fail
 copy /y release\INSTALL-larp.txt "%LSTAGE%\INSTALL.txt" >nul || goto fail

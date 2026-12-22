@@ -1806,7 +1806,7 @@ bool serviceName(const Addon& a, const char* what, const char* name) {
         return false;
     }
     if (!strncmp(name, "kerosene.", 9)) {
-        util::log("addon %s: %s %s: kerosene.* is Kerosene's own", a.info.id, what, name);
+        util::log("addon %s: %s %s: kerosene.* is Riptide's own", a.info.id, what, name);
         return false;
     }
     return true;
@@ -2041,7 +2041,7 @@ int32_t KEROSENE_CALL api_addon_info(void* ctx, const char* id, KeroAddonStatusV
     out->size = size;
     if (!strcmp(id, "kerosene")) {
         out->state = KEROSENE_ADDON_RUNNING;
-        snprintf(out->name, sizeof out->name, "Kerosene");
+        snprintf(out->name, sizeof out->name, "Riptide");
         snprintf(out->version, sizeof out->version, "%s", KEROSENE_VERSION_STRING);
         return KEROSENE_OK;
     }
@@ -2273,7 +2273,7 @@ Block blocker(const Addon& a) {
             continue;
         }
         if (n.id == "kerosene") {
-            if (!n.kind && !fits(n, keroseneVersion())) return {util::fmt("Needs Kerosene %s (this is %s)", versionsText(n).c_str(), KEROSENE_VERSION_STRING), ""};
+            if (!n.kind && !fits(n, keroseneVersion())) return {util::fmt("Needs Riptide %s (this is %s)", versionsText(n).c_str(), KEROSENE_VERSION_STRING), ""};
             continue;
         }
         if (const Addon* o = runningAddon(n.id)) {
@@ -2464,7 +2464,7 @@ void addonRows(ui::Menu& m, Addon* a) {
         for (const Need& n : a->needs) {
             const Addon* o = n.id == "kerosene" ? nullptr : runningAddon(n.id);
             const Addon* k = o ? o : n.id == "kerosene" ? nullptr : idleAddon(n.id);
-            const std::string have = n.id == "kerosene" ? util::fmt("Kerosene %s", KEROSENE_VERSION_STRING)
+            const std::string have = n.id == "kerosene" ? util::fmt("Riptide %s", KEROSENE_VERSION_STRING)
                                      : k ? util::fmt("%s %s, %s", k->info.name, k->info.version, i18n::tr(stateText(*k)).c_str()) : std::string("not installed");
             list += util::fmt("%s%s: %s%s", list.empty() ? "" : "\n", n.line.c_str(), have.c_str(),
                               n.kind == '?' ? " (optional)" : n.kind == '!' ? " (can't run beside it)" : "");
@@ -2591,7 +2591,7 @@ bool load(const Module& mod) {
         return false;
     }
     if (!strcmp(info.id, "kerosene")) {  // (API 1.3) "kerosene" in KEROSENE_ADDON_REQUIRES is Kerosene itself
-        util::log("addon %s: rejected, the id kerosene is Kerosene's own", mod.file.c_str());
+        util::log("addon %s: rejected, the id kerosene is Riptide's own", mod.file.c_str());
         return false;
     }
     if (info.abi_major != KEROSENE_ADDON_ABI_MAJOR || info.abi_minor > KEROSENE_ADDON_ABI_MINOR) {
@@ -2900,7 +2900,7 @@ void start() {
     g_emit = reinterpret_cast<EmitFn>(reinterpret_cast<void*>(GetProcAddress(vh, "eventEmit")));
     g_autosave = reinterpret_cast<RunningFn>(reinterpret_cast<void*>(GetProcAddress(vh, "autosaveRunning")));
     const uint32_t v = getHookVersion();
-    util::log("addons: the game's events from Kerosene's own watch%s; ViceHook's event bus: %s", g_autosave ? "" : " (no autosave events: ViceHook can't tell)",
+    util::log("addons: the game's events from Riptide's own watch%s; ViceHook's event bus: %s", g_autosave ? "" : " (no autosave events: ViceHook can't tell)",
               !g_subscribe ? "not there (ViceHook 0.12.0 and later)"
               : safeToListen() ? "events out, and in (missions, plugins and Lua mods) while an addon asks"
                                : util::fmt("events out only: listening there on ViceHook %u.%u.%u makes the game stutter (fixed in 0.14.1)",
@@ -3063,7 +3063,7 @@ int32_t send(Addon& a, const char* name, const char* json) {
     }
     const std::string n = name;
     if (reserved(n)) {
-        util::log("addon %s: emit_event: %s is the game's, ViceMenu's or Kerosene's own event", a.info.id, name);
+        util::log("addon %s: emit_event: %s is the game's, ViceMenu's or Riptide's own event", a.info.id, name);
         return KEROSENE_BAD_ARG;
     }
     std::string j = json && *json ? json : "null";

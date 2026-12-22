@@ -22,7 +22,7 @@ INSTALL (2 minutes)
 
 3. Open the "mods" folder in this zip and copy EVERYTHING in it into VODKA's mods folder:
 
-      ViceHook.dll        the script hook Riptide runs on (0.3.2, larp-support build)
+      ViceHook.dll        the script hook Riptide runs on (0.28.1)
       Riptide.asi         the menu
       Riptide\            its data folder (keep the name)
 

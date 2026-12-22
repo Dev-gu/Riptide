@@ -100,7 +100,23 @@ if errorlevel 1 (
 if defined LAB_FLAG (echo Building Riptide.asi WITH THE DEVELOPER LAB ^(not for release^)...) else echo Building Riptide.asi...
 rem /Brepro: the same source always builds the same Riptide.asi, byte for byte (no time stamps), so a build checked
 rem (or sent to an antivirus vendor) before a release is the very file the release ships.
-cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /Brepro /D_CRT_SECURE_NO_WARNINGS %LAB_FLAG% /I"%VICEHOOK_SDK%\inc" /Isrc /Fobuild\ src\*.cpp %RES% /link /Brepro /LIBPATH:"%VHLIBDIR%" ViceHook.lib user32.lib gdi32.lib /OUT:build\Riptide.asi > build\cl.log 2>&1
+rem Drivetrain & Sound (Kerosene 0.14.0, #211): its in-car audio (src\drivetrain\vehicle_audio.cpp) needs SafetyHook 0.7.0
+rem (C++23). Riptide never downloads it by itself: with build\safetyhook-0.7.0 here (tools\get_safetyhook.cmd puts it
+rem there, hash-checked) the real audio is built; without it, vehicle_audio_off.cpp, and the rest of Drivetrain works.
+set "SH=build\safetyhook-0.7.0"
+set "AUDIO=build\vehicle_audio_off.obj"
+if exist "%SH%\safetyhook.cpp" (
+  if not exist "%SH%\Zydis.obj" cl /nologo /TC /O2 /MT /Brepro /w /c /I"%SH%" /Fo"%SH%\Zydis.obj" "%SH%\Zydis.c"
+  if not exist "%SH%\safetyhook.obj" cl /nologo /std:c++latest /O2 /EHsc /MT /Brepro /utf-8 /c /D_CRT_SECURE_NO_WARNINGS /I"%SH%" /Fo"%SH%\safetyhook.obj" "%SH%\safetyhook.cpp"
+  cl /nologo /std:c++latest /O2 /EHsc /MT /Brepro /utf-8 /c /D_CRT_SECURE_NO_WARNINGS /I"%SH%" /I"%VICEHOOK_SDK%\inc" /Isrc /Fobuild\vehicle_audio.obj src\drivetrain\vehicle_audio.cpp
+  if errorlevel 1 goto fail
+  set "AUDIO=build\vehicle_audio.obj %SH%\safetyhook.obj %SH%\Zydis.obj"
+) else (
+  echo SafetyHook isn't here: Drivetrain's extra engine sound is left out ^(tools\get_safetyhook.cmd adds it^).
+  cl /nologo /std:c++17 /O2 /EHsc /MT /Brepro /utf-8 /c /D_CRT_SECURE_NO_WARNINGS /I"%VICEHOOK_SDK%\inc" /Isrc /Fobuild\vehicle_audio_off.obj src\drivetrain\vehicle_audio_off.cpp
+  if errorlevel 1 goto fail
+)
+cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /Brepro /D_CRT_SECURE_NO_WARNINGS %LAB_FLAG% /I"%VICEHOOK_SDK%\inc" /Isrc /Fobuild\ src\*.cpp %AUDIO% %RES% /link /Brepro /LIBPATH:"%VHLIBDIR%" ViceHook.lib user32.lib gdi32.lib /OUT:build\Riptide.asi > build\cl.log 2>&1
 set "CL_ERR=%errorlevel%"
 rem The compiler's output is kept in build\cl.log (what failed, for a report), and shown here as before.
 type build\cl.log

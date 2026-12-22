@@ -1409,8 +1409,10 @@ std::string hipBind(uintptr_t ped, float off) {
 
 // ---- the callbacks the stubs call --------------------------------------------------------------
 std::atomic<int> g_poseFault{0};  // 1: a fault inside the pose callback switched the pose features off
+std::atomic<void (*)(uintptr_t)> g_extraStage{nullptr};  // Riptide 1.19.0: the flying animation (flightpose.cpp), first
 void poseCallback(uintptr_t skel) {
     __try {
+        if (auto stage = g_extraStage.load(std::memory_order_acquire)) stage(skel);
         hipPose(skel);
         facePose(skel);
         bouncePose(skel);
@@ -1420,6 +1422,7 @@ void poseCallback(uintptr_t skel) {
         g_bounce.live.store(nullptr);
         g_fit.live.store(nullptr);
         g_hlOff.store(0);
+        g_extraStage.store(nullptr);
         g_poseFault.store(1);
     }
 }
@@ -2033,6 +2036,53 @@ void resetAll() {
     g_bodyDirty = g_faceDirty = g_fitDirty = g_bounceDirty = true;
     g_dirtySave = true;
     g_saveAt = util::now();
+}
+
+// Riptide 1.19.0: another pose stage (the flying animation) rides on the same pose hook. "" when it's in place.
+std::string useExtraPoseStage(void (*stage)(uintptr_t)) {
+#if defined(_WIN32) && defined(_MSC_VER)
+    if (!stage) {
+        g_extraStage.store(nullptr, std::memory_order_release);
+        return "";
+    }
+    if (!check()) return g_why.empty() ? std::string("needs game build 1.0.2.1") : g_why;
+    if (g_poseFault.load()) return "the pose hook faulted earlier this session";
+    if (!g_poseOk) {
+        const std::string why = installHook(H_POSE);
+        if (!why.empty()) return why;
+        attach(H_POSE, &poseCallback);
+        g_poseOk = true;
+    }
+    g_extraStage.store(stage, std::memory_order_release);
+    return "";
+#else
+    (void)stage;
+    return "needs the game";
+#endif
+}
+uintptr_t skeletonOf(uint64_t pedObj) {
+#if defined(_WIN32) && defined(_MSC_VER)
+    Skel s;
+    return check() && openSkel(uintptr_t(pedObj), s) ? s.obj : 0;
+#else
+    (void)pedObj;
+    return 0;
+#endif
+}
+int boneIndexOf(uintptr_t skel, const char* name) {
+#if defined(_WIN32) && defined(_MSC_VER)
+    return skel ? boneIndex(skel, name) : -1;
+#else
+    (void)skel, (void)name;
+    return -1;
+#endif
+}
+void rebuildSkeleton(uintptr_t skel) {
+#if defined(_WIN32) && defined(_MSC_VER)
+    reinterpret_cast<UpdateFn>(g_base + kSkelUpdate)(skel);
+#else
+    (void)skel;
+#endif
 }
 
 }  // namespace bodyshape

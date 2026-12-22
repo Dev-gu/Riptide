@@ -7,7 +7,7 @@
 //                               language, NEW tags, Experimental Options, the Training Levels locks and Body Shape.
 //                               Effects are switched off first (as Turn Everything Off, Body Shape's own body back),
 //                               ViceHook's Reload Plugins key goes back to Insert, then the files that hold them
-//                               (settings.ini, training.ini, bodyshape.ini, body_layers.ini) are moved into Kerosene\backup\reset-<time>\
+//                               (settings, training, body shape, body layers and drivetrain files) are moved into Kerosene\backup\reset-<time>\
 //                               and Kerosene reloads (ViceHook's plugin reload), so every module starts from the defaults
 //                               it has built in: nothing is left over from a value missed by a list of resets here.
 //                               Until the reload, writes to those files are dropped (util::holdFiles), so a module saving
@@ -24,13 +24,15 @@
 // game start (the old files stay moved aside, writes to them stay dropped meanwhile, and you're told).
 #include "kerosene.h"
 #include "superhuman.h"
+#include "drivetrain.h"
 
 #include <ctime>
 
 namespace resetkero {
 namespace {
 constexpr double kConfirm = 5.0;  // seconds to press a reset again
-const wchar_t* const kSettingsFiles[] = {L"settings.ini", L"options.ini", L"superhuman.ini", L"training.ini", L"bodyshape.ini", L"body_layers.ini"};
+const wchar_t* const kSettingsFiles[] = {L"settings.ini", L"options.ini", L"superhuman.ini", L"training.ini", L"bodyshape.ini", L"body_layers.ini",
+                                        L"drivetrain.ini", L"drivetrain_vehicles.ini"};
 
 int g_armed = -1;           // which action was pressed once (0 everything, 1 settings, 2 characters)
 double g_armedAt = 0;

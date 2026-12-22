@@ -8,13 +8,22 @@ Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) 
 Riptide is one menu for everything: spawning, building, superpowers, teleports, money, outfits, ESP and hitboxes,
 world effects and a free-cam map builder. Open it with one key (or RB + d-pad left), change what you like while you play,
 and your settings are there next time. It works with keyboard, mouse and controller, and most options explain themselves
-at the bottom of the menu. It is built on **Kerosene 0.13.0** by ACDevkit (MIT), keeps
+at the bottom of the menu. It is built on **Kerosene 0.14.2** by ACDevkit (MIT), keeps
 Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it never touches online play.
 
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
 **Community:** help, bug reports and update news on the [Riptide Fluxer server](https://fluxer.gg/EyETemWB).
+
+## What's new in 1.19
+
+- **Superhero**: fly where you look, hover, dive into a superhero landing, and use Heat Vision, with Riptide's own poses.
+- **Works with ForestHue's Superpowers mod** (separate download, not included): use only its flight, stay upright until you
+  boost, climb where the camera points, and go faster with a double-tapped A. Its pop-ups stay off screen.
+- **Garage Delivery**: every car you own, brought to you free.
+- **Mod Manager**: turn mods on and off or delete them, from the game's pause menu or from Riptide.
+- **Hulk Limb Bursts**, and everything new in **Kerosene 0.14.2**: Drivetrain & Sound, more pictures, wardrobe tools, Korean.
 
 ## What's new in 1.11
 
@@ -64,6 +73,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 | **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
 | **Camera** | Third person and first person field of view (40-250%), changed separately. |
 | **Player** | God mode, Keep Professional Profile (Criminal Profile held at Professional), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
+| **Superhero** | Flight with superhero landings, Heat Vision, and settings for the Superpowers mod's flight if you have it. |
 | **Teleport** | 1,400+ named locations, waypoint (End), Teleport to Where You Look (Home), coordinates that land on the right floor inside buildings, saved spots, Free Cam and No Clip. |
 | **Visuals** | ESP boxes fitted to each ped's skeleton and each vehicle's model; hitboxes as body-part capsules and cars on their real wheels; an aim inspector. |
 | **World & Fun** | Time, weather, traffic and ped density, clear area; meteor showers, orbital strike, black hole, tornado, earthquake, fireworks, car and ped rain, all in the game's world so they show in recordings. |

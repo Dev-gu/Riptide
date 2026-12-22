@@ -37,6 +37,7 @@ struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry;
 bool padState(Pad* out);
 double now();  // seconds, high resolution
 }
+namespace hero { bool superpowersJumps(); }  // kerosene.h: the Superpowers mod jumps or flies now
 namespace game {  // kerosene.h
 bool rayHit(Vector3 from, Vector3 to, int flags, const Entity& ignore, Entity* hitEnt, Vector3* hitAt, Vector3* normal);
 }
@@ -250,7 +251,7 @@ float g_jumpTop = 0.f;  // the highest it got
 float g_jumpFrom = 0.f;  // where it left from
 struct JumpLog { int eased = 0, notFree = 0, ragdoll = 0, falling = 0; float fastest = 0.f, touch = 0.f; } g_jl;
 void tickJump(const State& s, const Ped& p, uint64_t now) {
-    if (!s.on[mods::kJump] || g_jumpHeld) {
+    if (!s.on[mods::kJump] || g_jumpHeld || hero::superpowersJumps()) {
         g_airGuard = g_wasJumping = false;
         return;
     }
@@ -909,6 +910,65 @@ bool burstHead(const Ped& me, const Entity& e) {
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);
     return true;
 }
+
+// The same for an arm or a leg (Dev-gu, 2026-12-19): the round goes into the limb your fist or foot met. A hit on the
+// chest or belly takes the limb closest to it. It comes from the limb's outer side, so their body isn't in its way.
+const char* burstLimb(const Ped& me, const Entity& e, const Hit& hit, uint64_t now) {
+    struct Seg { const char* name; int a, b; };
+    static const Seg kSegs[] = {
+        {"left upper arm", int(joaat("skel_l_upperarm")), int(joaat("skel_l_forearm"))},
+        {"left forearm", int(joaat("skel_l_forearm")), int(joaat("skel_l_hand"))},
+        {"right upper arm", int(joaat("skel_r_upperarm")), int(joaat("skel_r_forearm"))},
+        {"right forearm", int(joaat("skel_r_forearm")), int(joaat("skel_r_hand"))},
+        {"left thigh", int(joaat("skel_l_thigh")), int(joaat("skel_l_calf"))},
+        {"left shin", int(joaat("skel_l_calf")), int(joaat("skel_l_foot"))},
+        {"right thigh", int(joaat("skel_r_thigh")), int(joaat("skel_r_calf"))},
+        {"right shin", int(joaat("skel_r_calf")), int(joaat("skel_r_foot"))},
+    };
+    static const int kHipsB = int(joaat("skel_pelvis"));
+    const Vector3 root = ENTITY::GET_ENTITY_COORDS(e, FALSE), m = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    // Where it landed: the bone the game names when that's an arm or a leg, else where your fists and feet just were.
+    Vector3 at{};
+    bool named = false;
+    if ((hit.part == kArm || hit.part == kLeg) && hit.bone) {
+        at = PED::GET_PED_BONE_COORDS(e, hit.bone, vec(0, 0, 0));
+        named = nearPed(at, root);
+    }
+    const Seg* best = nullptr;
+    Vector3 p{};
+    float bestD = 1e9f;
+    for (const Seg& s : kSegs) {
+        const Vector3 a = PED::GET_PED_BONE_COORDS(e, s.a, vec(0, 0, 0)), b = PED::GET_PED_BONE_COORDS(e, s.b, vec(0, 0, 0));
+        if (!nearPed(a, root) || !nearPed(b, root)) continue;
+        const Vector3 mid = vec((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+        float d = 1e8f;
+        if (named) {
+            d = dist2(at, mid);
+        } else {
+            for (const LimbTrail& r : g_trail) {
+                if (!r.at || now - r.at > 500) continue;
+                for (int i = 0; i < 4; ++i)
+                    if (r.ok[i]) d = std::min(d, dist2(r.p[i], mid));
+            }
+        }
+        if (d < bestD) bestD = d, best = &s, p = mid;
+    }
+    if (!best) return nullptr;
+    // Outward from their hips, and towards you.
+    const Vector3 hips = PED::GET_PED_BONE_COORDS(e, kHipsB, vec(0, 0, 0));
+    const Vector3 mid = nearPed(hips, root) ? hips : root;
+    float ox = p.x - mid.x, oy = p.y - mid.y, tx = m.x - p.x, ty = m.y - p.y;
+    const float ol = std::sqrt(ox * ox + oy * oy), tl = std::sqrt(tx * tx + ty * ty);
+    if (ol > 0.03f) ox /= ol, oy /= ol; else ox = oy = 0.f;
+    if (tl > 0.05f) tx /= tl, ty /= tl; else tx = ty = 0.f;
+    float dx = ox + tx, dy = oy + ty, l = std::sqrt(dx * dx + dy * dy);
+    if (l < 0.2f) dx = ox, dy = oy, l = std::sqrt(dx * dx + dy * dy);
+    if (l < 0.05f) return nullptr;
+    dx /= l, dy /= l;
+    const Vector3 from = vec(p.x + dx * 0.5f, p.y + dy * 0.5f, p.z), to = vec(p.x - dx * 0.2f, p.y - dy * 0.2f, p.z);
+    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);
+    return best->name;
+}
 constexpr int kHeadShare = 50;
 constexpr uint64_t kSurviveMs = 3000;
 
@@ -927,7 +987,7 @@ bool hurt(const Ped& me, const Entity& e, int lv, const Hit& hit, int preHp = -1
     const bool burst = hit.burst;
     const bool lethal = burst || (g_opt.punchesKill && (hp <= 0 || hp - bite <= 0));
     if (burst) {
-        if (g_burstLogs < 16) ++g_burstLogs, logf("strength: head burst (a Hulk punch to the face)");
+        if (part == kHead && g_burstLogs < 16) ++g_burstLogs, logf("strength: head burst (a Hulk punch to the face)");
     } else if (lethal) {
         killPed(me, e);
     } else if (hp > 0) {
@@ -1060,13 +1120,25 @@ bool gunInHand(const Ped& me) {
 // missed and two "burst" people landed alive). A fist or foot that touched their face counts as a face punch
 // too, whatever bone the game's own record names (it named the hips for a fist that met them 0.44 m up).
 void earlyBurst(const Ped& me, Fling& f, int lv, uint64_t now) {
-    if (f.hit.part < 0 || f.hit.burst || lv < 2 || !g_opt.headBursts) return;
+    if (f.hit.burst || lv < 2 || (!g_opt.headBursts && !g_opt.limbBursts)) return;
+    // A shove has no hit of its own: it counts here when a fist or foot of yours really swung.
+    const bool shove = f.hit.part < 0;
+    if (shove && (!g_opt.limbBursts || !swungLately(now, 900))) return;
     if (ENTITY::IS_ENTITY_DEAD(f.e) || ENTITY::GET_ENTITY_HEALTH(f.e) <= 0) return;
     bool face = f.hit.part == kHead;
     if (!face) limbTouch(f.e, now, 500, &face);
-    if (!face) return;
-    f.hit.part = kHead;
-    f.hit.burst = burstHead(me, f.e);
+    if (face && g_opt.headBursts) {
+        f.hit.burst = burstHead(me, f.e);
+        if (f.hit.burst || !shove) f.hit.part = kHead;
+        return;
+    }
+    if (face || !g_opt.limbBursts) return;  // a face punch with Head Bursts off: just a punch
+    if (const char* limb = burstLimb(me, f.e, f.hit, now)) {
+        f.hit.burst = true;
+        if (f.hit.part < 0 || f.hit.part == kBody) f.hit.part = std::strstr(limb, "arm") ? kArm : kLeg;
+        static int s_logs = 0;
+        if (s_logs < 40) ++s_logs, logf("strength: limb burst: the %s (%s)", limb, f.why);
+    }
 }
 
 void startFling(const Ped& me, const Entity& e, bool car, const char* why, int lv, uint64_t now, bool obj = false) {

@@ -363,7 +363,7 @@ void applyOptions(const Ped& p, int behaviour, int weapon, bool invincible) {
         }
         case 5: TASK::TASK_FLEE_PED(p, me, 0, 0); break;
         case 6:
-            if (!bodyguards::adopt(h)) util::notify("Your bodyguards are full (30 at most)");
+            if (!bodyguards::adopt(h)) util::notify("Your bodyguards are full (12 at most, or police: they can't join)");
             break;
         default: break;
     }

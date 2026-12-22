@@ -6,6 +6,7 @@
 #include "notracker.h"
 #include "persist.h"
 #include "superhuman.h"
+#include "drivetrain.h"
 
 #include <chrono>
 
@@ -94,6 +95,7 @@ void buildMenus() {
     const int home = ui::create("Main Menu", "main_menu");  // id 0: where the menu opens
     const int superM = superhuman::buildMenu();
     const int hulkM = hulk::buildMenu();
+    const int heroM = hero::buildMenu();  // 1.19.0
     const int cameraM = camfov::buildMenu();
     const int trackersM = notracker::buildMenu();
     const int wardrobeM = wardrobe::buildMenu();
@@ -109,6 +111,7 @@ void buildMenus() {
     const int objectsM = objects::buildMenu();
     const int teleportM = bookmarks::buildMenu();
     const int vspawner = vehicles::buildSpawner();
+    const int deliveryM = delivery::buildMenu();  // 1.19.0
     const int guardsM = bodyguards::buildMenu();
     const int spawnerM = ui::create("Spawn & Build", "group_spawn");
     const int timeM = world::buildTime();
@@ -123,6 +126,7 @@ void buildMenus() {
     workshop::buildMenu();                        // 0.13.5: Settings > Workshop (linked by settingsm)
     hud::buildMenu();                             // 0.13.5: Settings > HUD Widgets (linked by settingsm)
     const int settingsM = settingsm::buildMenu();
+    const int modsM = modman::buildMenu();          // 1.18.0
     const int builderM = builder::buildMenu();
     const int favoritesM = favorites::buildMenu();  // 0.13.0
     const int searchM = search::buildMenu();        // 0.13.0: last, so every page it searches exists
@@ -133,19 +137,27 @@ void buildMenus() {
     ui::get(playerM)
         .link("Superhuman", superM, "Super strength, super jump, invincibility and fast running, with every finer setting.")
         .link("Hulk Mode", hulkM, "Turn into Kyle's monster: kicks, grabbing and throwing people and cars, stomps, super stomps and super jumps.")
+        .link("Superhero", heroM, "Heat Vision laser eyes and every Superhero key.")
         .link("Camera", cameraM, "Field of view for third and first person.");
-    first(playerM, 3);
+    first(playerM, 4);
+    // 1.19.1 (the owner): flying belongs with the other powers, in Superhuman: on and off there, with its settings beside it.
+    ui::get(superM)
+        .toggle("Flight", hero::flightOn(), "Fly like Superman. " + hero::howToFly())
+        .link("Flight Settings", hero::flightMenu(), "Speed, boost, Faster and Faster, Wall Walk, poses, smashing into cars, "
+              "the superhero landing and the flight camera.");
+    first(superM, 2);
     ui::get(vehicleM)
         .link("Vehicle Spawner", vspawner, "Every vehicle by category, with police, coast guard, military and taxi "
               "versions, and a live preview you can move, turn and flip.")
+        .link("Garage Delivery", deliveryM, "Your own cars (and the one ScooterBros shows) brought to you by a valet, free.")
         .link("Trackers in Any Car", trackersM, "No tracker in any car you get into, and the car stops counting as stolen.");
-    first(vehicleM, 2);
+    first(vehicleM, 3);
     ui::get(teleportM)
         .link("Free Cam & No Clip", creator, "Fly the camera or yourself through everything; Ghost Observer; move to the camera.");
     ui::get(worldM)
         .link("Fun", funM, "Meteor showers, meteor strikes, car and ped rain, black holes, tornadoes and shockwaves.")
         .link("Sandbox", sandboxM, "24 toys for the world: Tornado, Black Hole, Vehicle Gun, Super Punch, "
-              "Telekinesis, Meteor Shower and more. By Gamen0ut (Kerosene PR #174).")
+              "Telekinesis, Meteor Shower and more. By Gamen0ut (Riptide PR #174).")
         .link("Spotify Radio", spotifyM, "Your Spotify on the WKTT radio station: on or off, song keys and volume.")
         .link("Mission", mission, "Force a mission fail.");
     ui::get(visualsM)
@@ -155,7 +167,7 @@ void buildMenus() {
     ui::get(spawnerM)
         .link("Builder Mode", builderM, "Fly a free cam and place objects, vehicles and peds; pick up and move what's already there.")
         .link("Spooner", spoonerM, "Place objects, vehicles and peds from a free camera: select, drag, turn, "
-              "edit and attach them. By Kyuhl (Kerosene PR #106).")
+              "edit and attach them. By Kyuhl (Riptide PR #106).")
         .link("Ped Spawner", peds::spawnerMenu(), "Any ped in front of you, with a live preview: story characters, police, gangs, "
               "animals, by category or by name, and dressed as you like.")
         .link("Object Spawner", objectsM, "Spawn any object in the game: copy what you aim at, scan what's around you, or type a key.")
@@ -194,6 +206,7 @@ void buildMenus() {
             .link("Visuals", visualsM, "ESP for peds and vehicles, hitboxes, waypoint marker, crosshair, minimap blips, radar and the info panel.");  // the Workshop is in Settings (1.16.2)
         if (addons::known() > 0)
             m.link("Addons", addonsM, "Pages added by other plugins that use Riptide's addon API.");
+        m.link("Mod Manager", modsM, "The mods in your mods folder: turn them on or off, or delete them. Also in the game's pause menu, under Mods.");
         m.link("Settings", settingsM, "Appearance, language, hotkeys, key bindings, Remember Options, experimental "
                "options, and turning everything off.");
     };
@@ -208,6 +221,7 @@ void uiMain() {
     }
     started = true;
     instance::waitForTurn();  // another copy of Kerosene may already run this game: then nothing below runs
+    player::initIndoorSprint(g_module);
     srand(GetTickCount());
     settingsm::load();
     superhuman::load();
@@ -228,6 +242,7 @@ void uiMain() {
     keybinds::load();
     remember::load();
     speedometer::load();
+    drive::load();
     visuals::load();
     models::load();
     bookmarks::load();
@@ -292,6 +307,8 @@ void uiMain() {
             PERF("player::tick", player::tick(now));
             PERF("superhuman::tick", superhuman::tick(now));
             PERF("hulk::tick", hulk::tick(now));
+            PERF("hero::tick", hero::tick(now, dt));
+            PERF("delivery::tick", delivery::tick());
             PERF("camfov::tick", camfov::tick(now));
             PERF("persist::tick", persist::tick(now));
             PERF("trainingMenu::tick", trainingMenu::tick(now));
@@ -300,6 +317,7 @@ void uiMain() {
             PERF("heat::tick", heat::tick(now));
             PERF("remember::tick", remember::tick(now));
             PERF("updates::tick", updates::tick(now));
+            PERF("modman::tick", modman::tick());  // the pause menu's Mods: put in place once, its messages shown
             PERF("workshop::tick", workshop::tick(now));  // the Workshop (0.13.5): its downloads' results, its start check
             PERF("weapons::tick", weapons::tick(now));
             PERF("aimassist::tick", aimassist::tick(now));  // Aim Assist (0.12.1, selebate's #29): after the menu read this frame's keys
@@ -307,6 +325,7 @@ void uiMain() {
             PERF("notracker::tick", notracker::tick(now));
             PERF("wardrobe::tick", wardrobe::tick(now));
             PERF("teleport::tick", teleport::tick(now));
+            PERF("drive::tick", drive::tick(now));
             PERF("speedometer::tick", speedometer::tick(now));
             PERF("visuals::tick", visuals::tick(now));
             PERF("peds::tick", peds::tick(now));
@@ -316,6 +335,7 @@ void uiMain() {
             PERF("npc::tick", npc::tick(now));
             PERF("bodyguards::tick", bodyguards::tick(now));
             PERF("world::tick", world::tick(now));
+            PERF("restricted::tick", restricted::tick(now));  // No Restricted Areas
             PERF("sandbox::tick", sandbox::tick(now));  // Sandbox (0.12.0, Gamen0ut's #174)
             PERF("hitbox::tick", hitbox::tick(now));
             PERF("fun::tick", fun::tick(now));
@@ -342,11 +362,15 @@ void uiMain() {
             PERF("vehicles::draw", vehicles::draw());
             PERF("fun::draw", fun::draw());
             PERF("hulk::draw", hulk::draw());
+            PERF("hero::draw", hero::draw());
             PERF("camfov::draw", camfov::draw());
             PERF("objects::draw", objects::draw());
             PERF("builder::draw", builder::draw());
             PERF("aimassist::draw", aimassist::draw());
-            PERF("speedometer::draw", speedometer::draw());
+            bool tachometer = false;  // #211: Drivetrain & Sound's tachometer takes the speedometer's place while it shows
+            PERF("drive::draw", tachometer = drive::draw());
+            if (!tachometer) PERF("speedometer::draw", speedometer::draw());
+            PERF("vpreview::drawPhone", vpreview::drawPhone(now));  // 0.14.2 (#257): the ScooterBros card
             wine::frame(now, ui::takeDrew());  // Gamescope: the overlay's last picture cleared (#38)
             perf::frameEnd(now);
             ui::draw();
@@ -371,13 +395,17 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         keyboardHandlerRegister(ui::onKeyboard);
         break;
     case DLL_PROCESS_DETACH:
+        if (!reserved) drive::detach();  // #211: the gearbox back to its own values, the exhaust hooks off (no natives)
+        hero::spUnpatch();        // the Superpowers mod's notices and drawing straight to ViceHook again (no natives)
         pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
         bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
+        restricted::shutdown(reserved != nullptr);  // No Restricted Areas: its stubs straight through, the game's bytes back (no natives)
         spooner::shutdown();      // the game window's messages stop coming to this DLL (no natives)
         ui::shutdownInput();      // the same for the text boxes' key-message guard (0.13.0)
         weatherfix::shutdown();   // Fix Game Weather's three bytes back as the game has them (0.13.0)
         weather::shutdown();      // the game's own snow cover look and snow level back (0.13.0)
         firstperson::shutdown();  // puts the game's camera call and view request back (no natives)
+        modman::shutdown(reserved != nullptr);  // the pause menu's two routines back (no natives)
         camfov::shutdown();       // the game's FOV store back as it was (no natives)
         wmods::shutdown();        // No Spread / No Recoil (Gamen0ut's #242): the game's values back (no natives)
         vpreview::shutdown();     // the vehicle pictures' thread stops (no natives)
