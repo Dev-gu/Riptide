@@ -18,8 +18,9 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 ## What's new in 1.20
 
-- **Riptide Flight**: a new way to fly, with its own animations: hover, cruise, glide sideways, boost with four speeds, banked
-  and hard turns, dives and hard stops. D-pad left (Caps Lock) takes off and lands; double-tap A (E) as you fly speeds you up.
+- **Riptide Flight**: a new way to fly, with its own animations: hover, cruise, glide sideways, seven boost speeds up to
+  2,000 mph with both arms by your sides, banked and hard turns, dives and hard stops. D-pad left (Caps Lock) takes off and
+  lands; double-tap A (E) as you fly speeds you up.
 - **Two landings**: press Land and you come down lightly on your toes, and nobody notices. Boost into the ground and you slam
   into it, with dust, cracks and a shockwave.
 - **Flight sounds**, and a Tuning page for how quick, loose and leaning the flying is.
