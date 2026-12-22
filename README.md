@@ -113,6 +113,10 @@ Everything else is in the [changelog](CHANGELOG.md).
 | ![Object preview](docs/screenshots/object-preview.jpg) | ![Fun effects](docs/screenshots/fun-effects.png) |
 | **ESP and hitboxes** | **Search** |
 | ![ESP and hitboxes](docs/screenshots/menu-esp-hitboxes.jpg) | ![Search](docs/screenshots/search.jpg) |
+| **Laser eyes at dusk** | **The Superhero page: lasers and what they do** |
+| ![Laser eyes](docs/screenshots/laser-eyes.jpg) | ![Superhero page](docs/screenshots/superhero-menu.jpg) |
+| **Flight: hovering over the city** | **Flight: boosting along the coast** |
+| ![Hovering](docs/screenshots/flight-hover.jpg) | ![Boosting](docs/screenshots/flight-boost.jpg) |
 
 ## Install
 
