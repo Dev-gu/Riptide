@@ -64,10 +64,15 @@ void camUpdate() {
     float fov = CAM::GET_FINAL_RENDERED_CAM_FOV();
     if (!(fov > 1.f && fov < 170.f)) fov = 50.f;
     const float k = game::rotIsDegrees() ? 0.01745329252f : 1.0f;
-    const float yaw = rot.z * k, pitch = rot.x * k;
+    const float yaw = rot.z * k, pitch = rot.x * k, roll = rot.y * k;
     g_cam.fwd = v3(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
     g_cam.right = v3(std::cos(yaw), std::sin(yaw), 0.f);
     g_cam.up = cross(g_cam.right, g_cam.fwd);
+    if (std::fabs(roll) > 1e-4f) {  // Riptide Flight's camera tips in turns
+        const Vector3 r = g_cam.right, u = g_cam.up;
+        g_cam.right = sub(mul(r, std::cos(roll)), mul(u, std::sin(roll)));
+        g_cam.up = add(mul(r, std::sin(roll)), mul(u, std::cos(roll)));
+    }
     g_cam.ty = std::tan(fov * 0.5f * 0.01745329252f);
     g_cam.tx = g_cam.ty * ui::winAspect();
 }

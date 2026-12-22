@@ -17,6 +17,7 @@
 //     signature-checked for game build 1.0.2.1, every read under SEH; any fault switches it off for the session and
 //     the old bone turns take over.
 #include "kerosene.h"
+#include "rflight.h"
 #include "vip_pose_core.hpp"
 
 #include <atomic>
@@ -54,10 +55,13 @@ void buildBones() {
     if (!g_bones.empty()) return;
     const V3 none{0, 0, 0}, down{0, 0, -1};
     addBone("SKEL_Pelvis", "", vip::kPelvis, none);
+    // The spine doesn't hang off the hips in this game: it has its own root next to them, which has to go where they go.
+    addBone("SKEL_Spine_Root", "SKEL_Pelvis", 0, none);
     addBone("SKEL_Spine0", "SKEL_Pelvis", 0, none);
     addBone("SKEL_Spine1", "SKEL_Spine0", 0, none);
     addBone("SKEL_Spine2", "SKEL_Spine1", 0, none);
     addBone("SKEL_Neck0", "SKEL_Spine2", 0, none);
+    addBone("SKEL_Neck1", "SKEL_Neck0", 0, none);
     addBone("SKEL_Head", "SKEL_Neck0", 0, none);
     for (int side = 0; side < 2; ++side) {
         const std::string S = side == 0 ? "L" : "R";
@@ -74,6 +78,7 @@ void buildBones() {
         addBone("SKEL_" + S + "_Thigh", "SKEL_Pelvis", vip::kAlignChild, down);
         addBone("SKEL_" + S + "_Calf", "SKEL_" + S + "_Thigh", vip::kAlignChild, down);
         addBone("SKEL_" + S + "_Foot", "SKEL_" + S + "_Calf", 0, none);
+        addBone("SKEL_" + S + "_Toe0", "SKEL_" + S + "_Foot", 0, none);
         link("SKEL_" + S + "_Thigh", "SKEL_" + S + "_Calf");
         link("SKEL_" + S + "_Calf", "SKEL_" + S + "_Foot");
     }
@@ -382,6 +387,31 @@ struct Engine {
     bool rowNew = false;
     uint32_t frames = 0;
     std::string why;                    // why it isn't running
+    // Riptide Flight (show): the hips are ours too, held at the rig's own place plus `lift` (m, up), and so is what's
+    // above them (the root), so nothing the game plays underneath shows through.
+    bool hips = false;
+    float lift = 0.f;                   // carry(): the whole skeleton higher by this (m)...
+    Q lean{};                           // ...and leaned by this about the hips (model space)
+    std::vector<int> above;             // the bones between the hips and the root, the root too
+    int spineRoot = -1;
+    std::atomic<float> faceTurn{0.f};   // turns the posed body round in the rig (deg): 180 where nothing over the hips does it
+    bool backwards = false;             // the rig was made facing the other way (its left is on the right)
+    Q round{};                          // how the game itself turns the topmost bone to face the way the character goes
+    float foot[2] = {}, toe[2] = {};    // how high the ankle and toe joints are over the sole, standing
+    float hipHeight = 0.f;              // the hips over the sole, standing
+    float hipZ = 0.f;                   // the hips over the ped's own origin
+    // the animation frame (applyFrame): which numbers in it are each bone's
+    struct Track { int bone; int rot, pos; };
+    std::vector<Track> tracks, helpers; // ours; the muscle and roll bones on the arms
+    const uint8_t* records = nullptr;   // the map `tracks` was read from
+    int prefix = 0;                     // bones of the body itself (what's worn and carried comes after)
+    std::atomic<double> framedAt{-10};  // when the pose last went into a frame
+    std::atomic<bool> rushing{false};
+    std::atomic<int> settle{0};         // cloth jobs left to start from rest (a new pose, not a swing into it)
+    uint8_t* rested[16] = {};           // the spring solvers told to, until their job is done
+    std::atomic<uint32_t> built{0}, cloth{0}, wroteRot{0}, stale{0};
+    struct Mark { uint32_t bits[4]; } marks[16] = {};  // what we last wrote, so a half-blended frame isn't blended twice
+    int markNext = 0;
 };
 Engine g;
 std::string g_hookWhy;                  // "" in place, else why not (once a session)
@@ -427,19 +457,73 @@ bool prepareLocked(uintptr_t skel) {
         if (b >= n) b = -1;
     if (!g.rt.prepare(g.clip, g.skel)) { g.why = "retarget: " + g.rt.note; return false; }
     g.rt.configure_grounding(g.clip, g.skel, {}, {}, {}, false);  // the bind pose's own facing
+    g.records = nullptr;
+    g.prefix = 0;
+    if (const uint8_t* first = *reinterpret_cast<uint8_t* const*>(st + 0x18)) sehCopy(&g.prefix, reinterpret_cast<uint64_t>(first) + 0x6C, 2);
+    g.spineRoot = g.entryBone[g_boneIx.at("skel_spine_root")];
+    g.above.clear();
+    for (int b = g.skel.parent[g.rt.pelvis], guard = 0; b >= 0 && guard < 64; b = g.skel.parent[b], ++guard) g.above.push_back(b);
+    const auto& at = g.rt.bind_world_pos;
+    const int lf = g.rt.leg_bones[2], lt = g.rt.leg_bones[3], rf = g.rt.leg_bones[6], rt = g.rt.leg_bones[7];
+    g.hipZ = at[g.rt.pelvis].z;
+    g.hipHeight = 0.f;
+    if (lf >= 0 && rf >= 0) {
+        // The toe joint sits about 2.5 cm over the sole; without one, the ankle about 9 cm.
+        const float sole = lt >= 0 && rt >= 0 ? std::fmin(at[lt].z, at[rt].z) - 0.025f : std::fmin(at[lf].z, at[rf].z) - 0.09f;
+        g.foot[0] = at[lf].z - sole, g.foot[1] = at[rf].z - sole;
+        g.toe[0] = lt >= 0 ? at[lt].z - sole : 0.f, g.toe[1] = rt >= 0 ? at[rt].z - sole : 0.f;
+        g.hipHeight = g.hipZ - sole;
+    }
+    // Which way the rig itself faces. GTA VI's is made facing backwards, and its animations turn the topmost bone round.
+    // The pose has to leave that turn where it is: made with the hips instead, easing in and out spun the whole body round,
+    // and whatever else hangs off the top bone ended up on the wrong side.
+    const int l = g.rt.leg_bones[0], r = g.rt.leg_bones[4];
+    g.backwards = l >= 0 && r >= 0 && at[l].x > at[r].x;
+    g.round = Q{};
+    float now = 0.f;
+    if (!g.above.empty()) {
+        const int top = g.above.back(), slots = *reinterpret_cast<const int32_t*>(st + 0x1D8);
+        const uintptr_t buf = *reinterpret_cast<const uintptr_t*>(st);
+        const int slot = buf && slots > 0 && slots <= 2048 ? reinterpret_cast<const int16_t*>(buf + size_t(2 * slots + 1) * 48)[top] : -1;
+        if (slot >= 0 && slot < slots) {
+            const float* d = reinterpret_cast<const float*>(buf + size_t(slot) * 48);
+            const Q by = vip::qnorm(vip::mul(vip::qnorm(Q{d[0], d[1], d[2], d[3]}), vip::conj(vip::qnorm(g.skel.bind_rot[top]))));
+            now = 2.f * std::atan2(by.z, by.w) * 57.29578f;
+            if (now > 180.f) now -= 360.f;
+            if (now < -180.f) now += 360.f;
+            if (std::fabs(now) > 90.f) g.round = Q{0, 0, 1, 0};
+        }
+    }
+    g.faceTurn.store(g.backwards && g.round.w > .5f ? 180.f : 0.f);
+    util::log("flightpose: the rig faces %s, the game has its top bone turned %.0f deg: %s", g.backwards ? "backwards" : "forwards", now,
+              g.round.w < .5f ? "kept" : g.backwards ? "the hips are turned instead" : "nothing to turn");
     return true;
 }
 
-void stage(uintptr_t skel) {
-    if (skel == 0 || skel != g.target.load(std::memory_order_acquire) || g.fault.load()) return;
-    const float w = g.weight.load(std::memory_order_relaxed);
-    if (w < 0.002f) return;
-    std::unique_lock<std::mutex> lk(g.mtx, std::try_to_lock);
-    if (!lk.owns_lock() || g.failed) return;
-    if (!g.prepared) {
-        if (!prepareLocked(skel)) { g.failed = true; return; }
-        g.prepared = true;
+// How far the lowest point of the legs is below the hips (m, below is negative), in the turns just worked out, with the
+// whole body leaning by `lean`.
+float lowestLocked(const Q& lean) {
+    static std::vector<V3> at;
+    at.assign(g.skel.parent.size(), V3{});
+    const int hips = g.rt.pelvis;
+    for (int b : g.rt.leg_chain) {
+        const int p = g.skel.parent[b];
+        if (b == hips || p < 0 || !g.rt.in_write[b]) continue;  // the hips are the middle; what's above them doesn't move
+        at[b] = at[p] + vip::rotate(g.rt.world[p], g.skel.bind_pos[b]);
     }
+    const Q all = vip::mul(lean, g.round);
+    float low = 9.f;
+    for (int s = 0; s < 2; ++s) {
+        const int calf = g.rt.leg_bones[s * 4 + 1], foot = g.rt.leg_bones[s * 4 + 2], toe = g.rt.leg_bones[s * 4 + 3];
+        if (foot >= 0) low = std::fmin(low, vip::rotate(all, at[foot]).z - g.foot[s]);
+        if (toe >= 0) low = std::fmin(low, vip::rotate(all, at[toe]).z - g.toe[s]);
+        if (calf >= 0) low = std::fmin(low, vip::rotate(all, at[calf]).z - 0.065f);  // a knee on the ground
+    }
+    return low;
+}
+
+// The pose's turns from the row, into outRot. The caller holds the lock.
+void evaluateLocked() {
     if (g.rowNew && g.row.size() == g.clip.entries.size()) {
         for (size_t e = 0; e < g.row.size(); ++e) {
             float* q = &g.clip.data[3 + 4 * e];
@@ -448,6 +532,42 @@ void stage(uintptr_t skel) {
         g.rowNew = false;
     }
     g.rt.evaluate(g.clip, g.skel, 0.f, g.outRot, g.outPos);
+}
+
+// Where the bones over the hips go, and the hips and the spine's root: the rig's own places, the topmost one carrying the
+// whole skeleton (carry). Everything the body has hangs off that one, so nothing can come apart.
+struct Place { int bone; bool turn; Q rot; V3 pos; };
+int placesLocked(Place (&out)[16]) {
+    int n = 0;
+    const int hips = g.rt.pelvis;
+    for (int b : g.above) {
+        if (n >= 13) break;
+        Place p{b, true, g.skel.bind_rot[b], g.skel.bind_pos[b]};
+        if (g.skel.parent[b] < 0) {
+            const V3 h = vip::rotate(g.round, g.rt.bind_world_pos[hips]);
+            p.rot = vip::qnorm(vip::mul(g.lean, vip::mul(g.round, p.rot)));
+            p.pos = h + vip::rotate(g.lean, vip::rotate(g.round, p.pos) - h) + V3{0, 0, g.lift};
+        }
+        out[n++] = p;
+    }
+    out[n++] = {hips, false, Q{}, g.skel.bind_pos[hips]};
+    if (g.spineRoot >= 0) out[n++] = {g.spineRoot, false, Q{}, g.skel.bind_pos[g.spineRoot]};
+    return n;
+}
+
+void stage(uintptr_t skel) {
+    if (skel == 0 || skel != g.target.load(std::memory_order_acquire) || g.fault.load()) return;
+    const float w = g.weight.load(std::memory_order_relaxed);
+    if (w < 0.002f) return;
+    std::lock_guard<std::mutex> lk(g.mtx);  // held for microseconds elsewhere; skipping a frame would flicker
+    if (g.failed) return;
+    if (!g.prepared) {
+        if (!prepareLocked(skel)) { g.failed = true; return; }
+        g.prepared = true;
+    }
+    // Half way in or out, the frame this skeleton came from has that half already.
+    if (w < 0.999f && util::now() - g.framedAt.load() < 0.1) return;
+    if (g.rowNew || !g.hips) evaluateLocked();
     const uintptr_t buf = *reinterpret_cast<const uintptr_t*>(skel);
     const int slots = *reinterpret_cast<const int32_t*>(skel + 0x1D8);
     if (!buf || slots <= 0 || slots > 2048) return;
@@ -466,6 +586,21 @@ void stage(uintptr_t skel) {
         d[0] = o.x, d[1] = o.y, d[2] = o.z, d[3] = o.w;
         wrote = true;
     }
+    if (g.hips && wrote) {
+        auto local = [&](int b, const Q* turn, V3 pos) {
+            const int slot = b >= 0 && b < nb ? slotTab[b] : -1;
+            if (slot < 0 || slot >= slots) return;
+            float* d = reinterpret_cast<float*>(buf + size_t(slot) * 48);
+            if (turn) {
+                const Q o = vip::slerp(vip::qnorm(Q{d[0], d[1], d[2], d[3]}), vip::qnorm(*turn), w);
+                if (std::isfinite(o.x + o.y + o.z + o.w)) d[0] = o.x, d[1] = o.y, d[2] = o.z, d[3] = o.w;
+            }
+            const V3 to{d[4] + (pos.x - d[4]) * w, d[5] + (pos.y - d[5]) * w, d[6] + (pos.z - d[6]) * w};
+            if (std::isfinite(to.x + to.y + to.z)) d[4] = to.x, d[5] = to.y, d[6] = to.z;
+        };
+        Place at[16];
+        for (int i = 0, n = placesLocked(at); i < n; ++i) local(at[i].bone, at[i].turn ? &at[i].rot : nullptr, at[i].pos);
+    }
     if (wrote) {
         bodyshape::rebuildSkeleton(skel);
         ++g.frames;
@@ -479,6 +614,189 @@ void stageGuarded(uintptr_t skel) {
         g.target.store(0);
     }
 }
+
+// ---- the animation frame ----------------------------------------------------------------------------------------
+// The skeleton is posed last. Hair, clothes and the bones that keep muscles and joints in shape are worked out before
+// that, from the frame of numbers the game's animation was blended into: a pose put only on the skeleton leaves all of
+// them following a body that isn't there. So the pose goes into the frame too, as soon as it's built and again before
+// hair and clothes are worked out, the way VI Emotes does it (kerosene_addon/src/pose_engine.cpp, MIT, (c) 2026 VI Emotes
+// Contributors: the jobs, where they keep their frame, and the check that a bone map belongs to it).
+constexpr uint64_t kSkelTypeRva = 0x0AB7F600u;
+struct Frame { uintptr_t skel = 0; float* at = nullptr; const uint8_t* records = nullptr; int bones = 0; size_t bytes = 0; uint8_t* solver = nullptr; };
+uint64_t mapStamp(uint64_t a, uint64_t b) {
+    constexpr uint64_t k = 0x9DDFEA08EB382D69ull;
+    uint64_t h = ((a + 0x651E95C4D06FBFB1ull) ^ b) * k;
+    h = ((h >> 47) ^ b ^ h) * k;
+    return ((h >> 47) ^ h) * k;
+}
+// Which skeleton a job is for, and its frame. Only ours are looked into further.
+bool openJob(uintptr_t job, bool cloth, uintptr_t want, Frame& f) {
+    const auto at = [](uintptr_t p) { return *reinterpret_cast<const uintptr_t*>(p); };
+    const auto ok = [](uintptr_t p) { return p >= 0x10000u && p < 0x00007FFFFFFFFFFFull && (p & 7) == 0; };
+    if (!ok(job)) return false;
+    const uintptr_t frame = at(job + 0x28), owner = at(job + (cloth ? 0x38 : 0x30));
+    if (!ok(frame) || !ok(owner)) return false;
+    const uintptr_t parts = at(owner + 0x98);
+    if (!ok(parts)) return false;
+    const uint8_t type = *reinterpret_cast<const uint8_t*>(reinterpret_cast<uint64_t>(getGameBase()) + kSkelTypeRva);
+    const uint8_t slot = *reinterpret_cast<const uint8_t*>(parts + 0xC0 + type);
+    if (slot == 0xFF) return false;
+    const uintptr_t comp = at(parts + 0x10 + size_t(slot) * 8);
+    if (!ok(comp) || at(comp + 0x60) != want) return false;
+    const uintptr_t desc = cloth ? at(job + 0x30) : owner + 8, map = at(owner + 0x88);
+    if (!ok(desc) || !ok(map)) return false;
+    f.bytes = cloth ? *reinterpret_cast<const uint32_t*>(desc + 0x34) : *reinterpret_cast<const uint16_t*>(desc + 0x34);
+    if (f.bytes < 16 || f.bytes > 0x100000) return false;
+    if (at(map) != mapStamp(at(desc + 0x28), at(want + 0x1B8))) { ++g.stale; return false; }  // the map of another layout
+    f.bones = int(*reinterpret_cast<const uint32_t*>(map + 0x18) / 12);
+    if (f.bones <= 0 || f.bones > 4096) return false;
+    f.skel = want, f.at = reinterpret_cast<float*>(frame), f.records = reinterpret_cast<const uint8_t*>(map + 0x20);
+    if (cloth) {
+        const uintptr_t s = at(job + 0x40);
+        if (ok(s) && ok(at(s + 0x60))) f.solver = reinterpret_cast<uint8_t*>(s);
+    }
+    return true;
+}
+// Where in the frame each bone's turn and place are: only numbers that are that bone's alone.
+void readTracksLocked(const Frame& f) {
+    g.records = f.records;
+    g.tracks.clear(), g.helpers.clear();
+    const int n = std::min(int(g.skel.parent.size()), f.bones);
+    const auto rec = [&](int b, int which) { return int(*reinterpret_cast<const uint16_t*>(f.records + 12 * b + which)); };
+    std::map<int, int> users[2];
+    for (int b = 0; b < f.bones; ++b) ++users[0][rec(b, 2) & 0x7FFF], ++users[1][rec(b, 0) & 0x7FFF];
+    const auto own = [&](int b, int which) {
+        const int r = rec(b, which), ix = r & 0x7FFF;
+        const bool fine = !(r & 0x8000) && (ix & 3) == 0 && ix < 0x7FFC && (size_t(ix) + 4) * 4 <= f.bytes && users[which == 0][ix] == 1;
+        return fine ? ix : -1;
+    };
+    for (int b : g.rt.write)
+        if (b < n) g.tracks.push_back({b, own(b, 2), -1});
+    for (int b : g.above)
+        if (b < n) g.tracks.push_back({b, -1, -1});
+    // The muscle and roll bones on the arms (not what's carried or worn).
+    std::vector<int> held;
+    for (const char* name : {"PH_L_Hand", "PH_R_Hand", "IK_L_Hand", "IK_R_Hand"}) held.push_back(bodyshape::boneIndexOf(f.skel, name));
+    std::vector<char> on(size_t(n), 0);
+    for (int b = 0; b < n && b < g.prefix; ++b) {
+        if (g.rt.in_write[b]) continue;
+        const int p = g.skel.parent[b];
+        bool arm = p >= 0 && on[p];
+        for (int s = 0; s < 2 && p >= 0; ++s) arm |= p == g.rt.arm_clav[s] || p == g.rt.arm_bones[s][0] || p == g.rt.arm_bones[s][1] || p == g.rt.arm_bones[s][2];
+        for (int h : held) arm &= b != h;
+        if (arm) on[b] = 1, g.helpers.push_back({b, own(b, 2), own(b, 0)});
+    }
+}
+bool empty(const float* c) {  // "the rig's own"
+    uint32_t b[4];
+    std::memcpy(b, c, 16);
+    return (b[0] & b[1] & b[2] & b[3]) == 0xFFFFFFFFu;
+}
+void putTurn(float* c, const Q& bind, Q to, float w) {
+    if (w < 0.999f) to = vip::slerp(empty(c) ? bind : vip::qnorm(Q{c[0], c[1], c[2], c[3]}), to, w);
+    if (vip::qdot(to, bind) < 0.f) to = {-to.x, -to.y, -to.z, -to.w};  // the side of the rig's own turn: helper bones read the sign
+    if (std::isfinite(to.x + to.y + to.z + to.w)) c[0] = to.x, c[1] = to.y, c[2] = to.z, c[3] = to.w;
+}
+void putPlace(float* c, const V3& bind, const V3& to, float w) {
+    const bool own = empty(c);
+    const V3 from = own ? bind : V3{c[0], c[1], c[2]}, p = from + (to - from) * w;
+    if (!std::isfinite(p.x + p.y + p.z)) return;
+    c[0] = p.x, c[1] = p.y, c[2] = p.z;
+    if (own) c[3] = 0.f;
+}
+void applyFrameLocked(const Frame& f, float w) {
+    if (g.records != f.records) readTracksLocked(f);
+    if (g.rowNew) evaluateLocked();
+    if (g.outRot.size() != g.rt.write.size()) return;
+    float* mark = nullptr;
+    for (const auto& t : g.tracks)
+        if (t.rot >= 0 && g.skel.parent[t.bone] >= 0) { mark = f.at + t.rot; break; }
+    if (!mark) return;
+    if (w < 0.999f)  // this frame, or the one it was copied from, has the blend already
+        for (const auto& m : g.marks)
+            if (std::memcmp(m.bits, mark, 16) == 0) return;
+    for (size_t i = 0; i < g.rt.write.size() && i < g.tracks.size(); ++i)
+        if (const auto& t = g.tracks[i]; t.rot >= 0) putTurn(f.at + t.rot, g.skel.bind_rot[t.bone], g.outRot[i], w);
+    if (g.hips) {
+        const int n = std::min(int(g.skel.parent.size()), f.bones);
+        Place at[16];
+        for (int i = 0, k = placesLocked(at); i < k; ++i) {
+            if (at[i].bone >= n) continue;
+            const uint16_t r = *reinterpret_cast<const uint16_t*>(f.records + 12 * at[i].bone + 2), p = *reinterpret_cast<const uint16_t*>(f.records + 12 * at[i].bone);
+            const auto fine = [&](uint16_t v) { return !(v & 0x8000) && (v & 3) == 0 && (size_t(v) + 4) * 4 <= f.bytes; };
+            if (at[i].turn && fine(r)) putTurn(f.at + r, g.skel.bind_rot[at[i].bone], at[i].rot, w);
+            if (fine(p)) putPlace(f.at + p, g.skel.bind_pos[at[i].bone], at[i].pos, w);
+        }
+    }
+    std::memcpy(g.marks[g.markNext].bits, mark, 16);
+    g.markNext = (g.markNext + 1) % 16;
+    ++g.wroteRot;
+    g.framedAt.store(util::now());
+}
+// A muscle or roll bone far from its place tears the skin: held within reach of it.
+void holdHelpersLocked(const Frame& f, float w) {
+    if (g.records != f.records) return;
+    for (const auto& t : g.helpers) {
+        if (t.rot >= 0) {
+            float* c = f.at + t.rot;
+            if (!empty(c)) {
+                const Q bind = vip::qnorm(g.skel.bind_rot[t.bone]), is = vip::qnorm(Q{c[0], c[1], c[2], c[3]});
+                const float off = 2.f * std::acos(std::fmin(1.f, std::fabs(vip::qdot(bind, is)))) * 57.29578f;
+                if (off > 75.f) putTurn(c, bind, vip::slerp(bind, is, 75.f / off), w);
+            }
+        }
+        if (t.pos >= 0) {
+            float* c = f.at + t.pos;
+            const V3 bind = g.skel.bind_pos[t.bone], off = V3{c[0], c[1], c[2]} - bind;
+            const float d = vip::len(off);
+            if (!empty(c) && d > 0.08f) putPlace(c, bind, bind + off * (0.08f / d), w);
+        }
+    }
+}
+uintptr_t mine(float* w) {
+    const uintptr_t skel = g.target.load(std::memory_order_acquire);
+    *w = g.weight.load(std::memory_order_relaxed);
+    return skel && *w >= 0.002f && !g.fault.load() ? skel : 0;
+}
+void onJob(uintptr_t job, bool cloth) {
+    float w;
+    const uintptr_t skel = mine(&w);
+    Frame f;
+    if (!skel || !openJob(job, cloth, skel, f)) return;
+    if (cloth && f.solver) {  // bit 0x10: the springs in hair and clothes start from where the body is now
+        const bool rest = (g.rushing.load() || g.settle.load() > 0) && !(f.solver[0x207] & 0x10);
+        if (g.settle.load() > 0) --g.settle;
+        if (rest) {
+            std::lock_guard<std::mutex> lk(g.mtx);
+            for (uint8_t*& s : g.rested)
+                if (!s) { s = f.solver, f.solver[0x207] |= 0x10; break; }
+        }
+    }
+    std::lock_guard<std::mutex> lk(g.mtx);
+    if (!g.prepared || g.failed) return;
+    applyFrameLocked(f, w);
+    ++(cloth ? g.cloth : g.built);
+}
+void onClothDone(uintptr_t job) {
+    float w;
+    const uintptr_t skel = mine(&w);
+    Frame f;
+    if (!skel || !openJob(job, true, skel, f)) return;
+    std::lock_guard<std::mutex> lk(g.mtx);
+    for (uint8_t*& s : g.rested)
+        if (s && s == f.solver) s[0x207] &= uint8_t(~0x10), s = nullptr;
+    if (g.prepared && !g.failed) holdHelpersLocked(f, w);
+}
+template <void (*F)(uintptr_t)> void guarded(uintptr_t job) {
+    __try {
+        F(job);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g.fault.store(2);
+        g.target.store(0);
+    }
+}
+void onBuilt(uintptr_t job) { onJob(job, false); }
+void onCloth(uintptr_t job) { onJob(job, true); }
 
 bool hookUp() {
     if (g_hookTried) return g_hookWhy.empty();
@@ -506,6 +824,10 @@ bool hookUp() {
         }
     }
     util::log("flightpose: %s", g_hookWhy.empty() ? "pose stage in place" : ("off: " + g_hookWhy).c_str());
+    if (g_hookWhy.empty()) {
+        const std::string why = bodyshape::useFrameStages(&guarded<&onBuilt>, &guarded<&onCloth>, &guarded<&onClothDone>);
+        util::log("flightpose: hair, clothes and muscles %s", why.empty() ? "follow the pose" : ("follow the game's animation, not the pose: " + why).c_str());
+    }
     return g_hookWhy.empty();
 }
 
@@ -591,12 +913,93 @@ void mix(const Ped& me, const std::vector<std::pair<std::string, float>>& weight
         std::lock_guard<std::mutex> lk(g.mtx);
         g.row = std::move(acc);
         g.rowNew = true;
+        g.hips = false;
     }
     g.weight.store(master, std::memory_order_relaxed);
 }
 
+namespace {
+
+// The app's bones (rflight::Body) in the order of g_bones, turned from the app's space (Y up, facing +Z, left +X) to the
+// clip's (right -x, forward -y, up +z): the same body, so only the axes swap names.
+void bodyRow(const rflight::Body& b, const rflight::Q& whole, std::vector<Q>& row) {
+    std::vector<const rflight::Q*> src;
+    src.reserve(g_bones.size());
+    for (const rflight::Q* q : {&b.pelvis, &b.pelvis, &b.spine[0], &b.spine[1], &b.spine[2], &b.neck, &b.neck, &b.head}) src.push_back(q);
+    for (const rflight::Side& s : b.side)
+        for (const rflight::Q* q : {&s.clavicle, &s.upperArm, &s.straight, &s.hand}) src.push_back(q);
+    for (const rflight::Side& s : b.side)
+        for (const rflight::Q* q : {&s.thigh, &s.calf, &s.foot, &s.toe}) src.push_back(q);
+    for (const rflight::Side& s : b.side)
+        for (int f = 0; f < 5; ++f)
+            for (int k = 0; k < 3; ++k) src.push_back(f == 0 ? &s.thumb[k] : &s.fingers[k]);
+    row.assign(g_bones.size(), Q{});
+    for (size_t e = 0; e < row.size() && e < src.size(); ++e) {
+        const rflight::Q q = rflight::mul(whole, *src[e]);
+        row[e] = vip::qnorm(Q{float(q.x), float(-q.z), float(q.y), float(q.w)});
+    }
+    row[6] = vip::slerp(row[5], row[7], 0.5f);  // the game's neck has two bones: the bend is shared between them
+}
+// The whole body's lean about its hips, in the model's own axes (right +x, ahead +y, up +z): bank outside, tilt inside, as
+// the app turns it.
+vip::Q leaning(double tilt, double bank) {
+    using namespace rflight;
+    const rflight::Q q = rflight::mul(axis({0, 0, 1}, -bank), axis({1, 0, 0}, tilt));
+    return vip::qnorm(vip::Q{float(-q.x), float(q.z), float(q.y), float(q.w)});
+}
+}  // namespace
+
+bool show(const Ped& me, const rflight::Body& body, double tilt, double bank, float master, Fit* fit) {
+    load();
+    if (!aim(me)) {
+        g.weight.store(0.f);
+        return false;
+    }
+    using namespace rflight;
+    const rflight::Q whole = axis({0, 1, 0}, g.faceTurn.load());
+    std::vector<vip::Q> row;
+    bodyRow(body, whole, row);
+    {
+        std::lock_guard<std::mutex> lk(g.mtx);
+        if (g.failed) return false;
+        if (!g.prepared) {
+            if (!prepareLocked(g.target.load())) {
+                g.failed = true;
+                util::log("flightpose: %s", g.why.c_str());
+                return false;
+            }
+            g.prepared = true;
+            util::log("flightpose: ready: hips %.2f m over the soles, %.2f m over the origin; up %.2f %.2f %.2f; arms and legs %.0f deg off", g.hipHeight,
+                      g.hipZ, g.rt.up_axis.x, g.rt.up_axis.y, g.rt.up_axis.z, g.rt.axes_median_deg);
+        }
+        g.row = std::move(row);
+        g.rowNew = true;
+        evaluateLocked();
+        g.hips = true;
+        if (fit) {
+            fit->low = lowestLocked(leaning(tilt, bank));
+            fit->hipHeight = g.hipHeight > 0.5f && g.hipHeight < 1.6f ? g.hipHeight : -fit->low;
+            const V3 h = vip::rotate(g.round, g.rt.bind_world_pos[g.rt.pelvis]);
+            fit->hips = game::vec(h.x, h.y, h.z);
+        }
+    }
+    if (g.weight.load() < 0.002f) g.settle.store(8);  // the first of a flight
+    g.weight.store(std::fmin(1.f, std::fmax(0.f, master)), std::memory_order_relaxed);
+    return true;
+}
+
+void carry(double tilt, double bank, float up) {
+    std::lock_guard<std::mutex> lk(g.mtx);
+    g.lean = leaning(tilt, bank);
+    g.lift = up;
+}
+void turnRound() { g.faceTurn.store(g.faceTurn.load() > 90.f ? 0.f : 180.f); }
+void rush(bool fast) { g.rushing.store(fast); }
+
+
 void end() {
     g.weight.store(0.f);
+    g.rushing.store(false);
 }
 
 bool running() {
@@ -604,11 +1007,11 @@ bool running() {
 }
 
 std::string state() {
-    char b[256];
-    snprintf(b, sizeof b, "hook %s, target %p, weight %.2f, prepared %d failed %d (%s), mapped %d, write %zu, frames %u, fault %d",
+    char b[400];
+    snprintf(b, sizeof b, "hook %s, target %p, weight %.2f, prepared %d failed %d (%s), mapped %d, write %zu, frames %u, fault %d, animation frames %u, cloth %u, written %u, other maps %u, helpers %zu",
              g_hookTried ? (g_hookWhy.empty() ? "ok" : g_hookWhy.c_str()) : "untried", reinterpret_cast<void*>(g.target.load()),
              g.weight.load(), g.prepared ? 1 : 0, g.failed ? 1 : 0, g.why.c_str(), g.rt.mapped, g.rt.write.size(), g.frames,
-             g.fault.load());
+             g.fault.load(), g.built.load(), g.cloth.load(), g.wroteRot.load(), g.stale.load(), g.helpers.size());
     return b;
 }
 

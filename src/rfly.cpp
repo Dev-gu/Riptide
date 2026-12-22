@@ -1,0 +1,683 @@
+// Riptide Flight (1.20.0): the flying of the Riptide Flight desktop app, in the game.
+//
+// rflight.h is the app's own maths (tests/rflight_test.cpp holds the two together): it says where the body goes and how
+// every bone is turned. This file is what the app's main.js is to it: the controls, the camera, the ground under you, the
+// dust and the cracks; and what only the game has: walls, cars and people, water, your own animation before and after.
+// The body is written onto the character's skeleton by flightpose.cpp; the character itself is held frozen where the
+// flight is each frame, leaning with it, so hair and clothes hang and swing from the body you see.
+//
+// It is linked to the app: its Tuning (Boost arms, Quickness, Looseness...) is read from the app's notes.json while the
+// game runs, and what you change here is written there, so the two always fly the same.
+#include "kerosene.h"
+#include "persist.h"
+#include "rflight.h"
+#include "superhuman.h"
+#include "workshop.h"
+
+#include <cmath>
+#include <fstream>
+#include <sstream>
+
+namespace rfly {
+namespace {
+using rflight::kD;
+
+// ---- settings ----
+struct Opts {
+    int speed = 100;          // % of the app's speeds
+    bool hardTurns = true;
+    int camDist = 100;        // %
+    bool camTilt = true;      // the camera tips in turns
+    bool shake = true;        // hard landings shake the camera
+    bool rumble = true;
+    bool shockwave = true;    // hero landings throw what's round you
+    bool impacts = true;      // flying into people and cars throws them
+    bool safe = true;         // nothing hurts you
+    bool linked = true;       // shares its tuning with the app
+    // the app's Tuning, %
+    int boostArms = 0, snap = 100, loose = 100, hover = 100, lean = 100, wind = 100, arms = 100, sound = 100;
+    int dust = 100;
+};
+Opts g_o;
+const Opts kDefaults{};
+
+const persist::Reg kPrefs([] {
+    persist::addInt("rflight_speed", &g_o.speed, 50, 300);
+    persist::addBool("rflight_hard_turns", &g_o.hardTurns);
+    persist::addInt("rflight_cam_dist", &g_o.camDist, 50, 250);
+    persist::addBool("rflight_cam_tilt", &g_o.camTilt);
+    persist::addBool("rflight_shake", &g_o.shake);
+    persist::addBool("rflight_rumble", &g_o.rumble);
+    persist::addBool("rflight_shockwave", &g_o.shockwave);
+    persist::addBool("rflight_impacts", &g_o.impacts);
+    persist::addBool("rflight_safe", &g_o.safe);
+    persist::addBool("rflight_linked", &g_o.linked);
+    persist::addInt("rflight_boost_arms", &g_o.boostArms, 0, 3);
+    persist::addInt("rflight_snap", &g_o.snap, 50, 180);
+    persist::addInt("rflight_loose", &g_o.loose, 0, 200);
+    persist::addInt("rflight_hover", &g_o.hover, 0, 250);
+    persist::addInt("rflight_lean", &g_o.lean, 0, 250);
+    persist::addInt("rflight_wind", &g_o.wind, 0, 300);
+    persist::addInt("rflight_arms_out", &g_o.arms, 0, 250);
+    persist::addInt("rflight_sound", &g_o.sound, 0, 200);
+    persist::addBool("rflight_rubble", &flightfx::settings().rubble);
+    persist::addInt("rflight_crack_look", &flightfx::settings().crackLook, 0, 2);
+    persist::addBool("rflight_dust", &flightfx::settings().dust);
+    persist::addInt("rflight_dust_amount", &g_o.dust, 25, 200);
+    persist::addBool("rflight_cracks", &flightfx::settings().cracks);
+});
+
+double g_now = 0;
+float clampf(float v, float a, float b) { return std::max(a, std::min(b, v)); }
+Vector3 v3(double x, double y, double z) { return game::vec(float(x), float(y), float(z)); }
+Vector3 add(Vector3 a, Vector3 b) { return game::vec(a.x + b.x, a.y + b.y, a.z + b.z); }
+Vector3 sub(Vector3 a, Vector3 b) { return game::vec(a.x - b.x, a.y - b.y, a.z - b.z); }
+Vector3 mul(Vector3 a, float k) { return game::vec(a.x * k, a.y * k, a.z * k); }
+float dot(Vector3 a, Vector3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+float len(Vector3 a) { return std::sqrt(dot(a, a)); }
+double toRad(float v) { return game::rotIsDegrees() ? v * kD : v; }
+float fromDeg(double deg) { return float(game::rotIsDegrees() ? deg : deg * kD); }
+// The app's space (Y up, facing +Z at yaw 0, left +X) and the game's (Z up, facing +Y at heading 0, left -X): yaw and
+// heading are the same number.
+Vector3 toGame(const rflight::V& v) { return v3(-v.x, v.z, v.y); }
+rflight::V toSim(Vector3 v) { return {-double(v.x), double(v.z), double(v.y)}; }
+
+// ---- the link to the app: Desktop\Riptide Flight Files\notes.json ----
+const char* const kArms[4] = {"right", "left", "both", "back"};
+std::wstring g_notes;       // the file ("" not found)
+double g_nextLook = 0;
+FILETIME g_seen{};
+bool g_heard = false;       // the app's tuning has been read at least once
+std::wstring envPath(const wchar_t* name) {
+    wchar_t b[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(name, b, MAX_PATH);
+    return n && n < MAX_PATH ? std::wstring(b, n) : std::wstring();
+}
+bool stamp(const std::wstring& f, FILETIME* t) {
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    if (!GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &d)) return false;
+    *t = d.ftLastWriteTime;
+    return true;
+}
+std::wstring findNotes() {
+    const std::wstring home = envPath(L"USERPROFILE"), one = envPath(L"OneDrive");
+    std::vector<std::wstring> desks;
+    if (!home.empty()) desks.push_back(home + L"\\Desktop"), desks.push_back(home + L"\\OneDrive\\Desktop");
+    if (!one.empty()) desks.push_back(one + L"\\Desktop");
+    for (const std::wstring& d : desks)
+        if (GetFileAttributesW((d + L"\\Riptide Flight Files").c_str()) != INVALID_FILE_ATTRIBUTES) return d + L"\\Riptide Flight Files\\notes.json";
+    return L"";
+}
+std::string readText(const std::wstring& f) {
+    std::ifstream in(f, std::ios::binary);
+    std::stringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+int percent(const json::Value& t, const char* key, int lo, int hi) {
+    const double v = t.n(key, 1.0);
+    return std::isfinite(v) ? int(std::lround(clampf(float(v) * 100.f, float(lo), float(hi)))) : 100;
+}
+void hear() {  // the app's tuning into ours, when its file has changed
+    if (!g_o.linked || g_now < g_nextLook) return;
+    g_nextLook = g_now + 2.0;
+    if (g_notes.empty()) {
+        g_notes = findNotes();
+        if (g_notes.empty()) { g_nextLook = g_now + 15.0; return; }
+    }
+    FILETIME t{};
+    if (!stamp(g_notes, &t)) return;  // no notes yet: nothing tuned in the app
+    if (t.dwLowDateTime == g_seen.dwLowDateTime && t.dwHighDateTime == g_seen.dwHighDateTime) return;
+    json::Value all;
+    if (!json::parse(readText(g_notes), &all)) return;  // being written: looked at again in 2 s
+    g_seen = t;
+    const json::Value* tunes = all.get("tune");
+    const json::Value* mine = tunes ? tunes->get(rflight::kBuild) : nullptr;
+    if (!mine && !g_heard) { g_heard = true; return; }  // never tuned there: what's set here stays
+    static const json::Value kNone = json::Value::object();
+    const json::Value& v = mine ? *mine : kNone;       // put back to the design in the app
+    const std::string arms = v.s("boost", "right");
+    for (int i = 0; i < 4; ++i) if (arms == kArms[i]) g_o.boostArms = i;
+    g_o.snap = percent(v, "snap", 50, 180), g_o.loose = percent(v, "loose", 0, 200), g_o.hover = percent(v, "hover", 0, 250);
+    g_o.lean = percent(v, "lean", 0, 250), g_o.wind = percent(v, "wind", 0, 300), g_o.arms = percent(v, "arms", 0, 250), g_o.sound = percent(v, "sound", 0, 200);
+    if (g_heard) ui::refresh();
+    g_heard = true;
+    util::log("riptide flight: tuning from the app: arms %s, quickness %d, looseness %d, hover %d, lean %d, wind %d, arms out %d", kArms[g_o.boostArms], g_o.snap,
+              g_o.loose, g_o.hover, g_o.lean, g_o.wind, g_o.arms);
+}
+void tell() {  // ours into the app's file, everything else in it kept
+    if (!g_o.linked) return;
+    if (g_notes.empty()) g_notes = findNotes();
+    if (g_notes.empty()) return;
+    FILETIME t{};
+    json::Value all = json::Value::object();
+    if (stamp(g_notes, &t) && !json::parse(readText(g_notes), &all)) return;  // never written over when it can't be read
+    json::Value tunes = json::Value::object(), mine = json::Value::object();
+    if (const json::Value* v = all.get("tune"); v && v->type == json::Value::Object) tunes = *v;
+    mine.set("boost", json::Value::string(kArms[g_o.boostArms & 3]));
+    const std::pair<const char*, int> rows[] = {{"snap", g_o.snap}, {"loose", g_o.loose}, {"hover", g_o.hover}, {"lean", g_o.lean}, {"wind", g_o.wind}, {"arms", g_o.arms}, {"sound", g_o.sound}};
+    for (const auto& r : rows) mine.set(r.first, json::Value::number(r.second / 100.0));
+    tunes.set(rflight::kBuild, mine);
+    all.set("tune", tunes);
+    const std::wstring tmp = g_notes + L".game";
+    if (!util::writeFile(tmp, json::write(all)) || !MoveFileExW(tmp.c_str(), g_notes.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    stamp(g_notes, &g_seen);
+    g_heard = true;
+}
+
+// ---- the flight ----
+enum class Phase { Off, Flying, Fading };  // Fading: on your feet again, the pose easing back into the game's own
+Phase g_phase = Phase::Off;
+bool g_broken = false;          // the skeleton can't be posed on this build: no flight
+double g_failSince = -1;
+rflight::Sim g_sim;
+rflight::Body g_body;
+flightpose::Fit g_fit;
+Ped g_me;
+Vector3 g_put{};                // where we put the body last
+float g_stand = 1.f, g_weight = 0.f, g_onGround = 1.f, g_hips = 0.f, g_outUp = 0.f;  // g_hips: the hips over the ground level of the flight
+double g_outTilt = 0, g_outBank = 0;  // g_out*: how the body was held when the game got it back, eased out of the pose
+double g_audible = -10;  // the last time the flight could be heard
+double g_yawOff = 0, g_camYawWas = 0, g_hold = 0, g_since = 0, g_landedAt = -1;
+bool g_heroLanded = false;
+int g_gear = 1;
+bool g_landing = false;         // Land was pressed
+Vector3 g_floorN{0, 0, 1};
+bool g_overWater = false;
+double g_shakeAt = -10;
+int g_cam = -1;
+float g_fov = 50.f;
+
+struct Tap {  // two presses within 0.32 s, as in the app
+    bool was = false;
+    double last = -10;
+    bool operator()(bool down, bool* edge = nullptr) {
+        const bool hit = down && !was;
+        was = down;
+        if (edge) *edge = hit;
+        if (!hit) return false;
+        if (g_now - last < 0.32) { last = -10; return true; }
+        last = g_now;
+        return false;
+    }
+};
+Tap g_tapSpace, g_tapA, g_tapE;
+
+void rumble(double strong, int ms) {
+    if (!g_o.rumble || strong <= 0 || !game::nativeOk(0xECA72F2AB74C7793ull)) return;
+    PAD::SET_CONTROL_SHAKE(0, ms, int(std::min(1.0, strong) * 255));
+}
+
+struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false, twice = false; };
+void dead(SHORT sx, SHORT sy, double* x, double* y) {
+    const double a = sx / 32767.0, b = sy / 32767.0, l = std::hypot(a, b);
+    if (l < .14) { *x = *y = 0; return; }
+    const double k = std::min(1., (l - .14) / .82) / l;
+    *x = a * k, *y = b * k;
+}
+In readInput(bool blocked) {
+    In in;
+    const bool keys = !blocked && !ui::textInputActive() && !ui::capturingKey();
+    auto k = [keys](int vk) { return keys && ui::keyDown(vk) ? 1. : 0.; };
+    util::Pad pad{};
+    if (blocked || !util::padState(&pad)) pad = util::Pad{};
+    double lx, ly;
+    dead(pad.lx, pad.ly, &lx, &ly);
+    in.x = rflight::clampd(k('D') - k('A') + lx, -1, 1), in.y = rflight::clampd(k('W') - k('S') + ly, -1, 1);
+    in.up = std::max(k(VK_SPACE), pad.rightTrigger / 255.);
+    in.down = std::max(std::max(k(VK_CONTROL), k('C')), pad.leftTrigger / 255.);
+    in.boost = k(VK_SHIFT) > 0 || (pad.buttons & 0x0040);  // a left stick click
+    const bool s2 = g_tapSpace(k(VK_SPACE) > 0), a2 = g_tapA((pad.buttons & 0x1000) != 0);
+    bool e = false;
+    g_tapE(k('E') > 0, &e);
+    in.faster = e || (in.boost && (s2 || a2));
+    in.twice = !in.boost && (s2 || a2);
+    return in;
+}
+
+// What is under the body: the ground, a roof, or the water. false: nothing near enough to matter.
+void findFloor(const Ped& me) {
+    const Vector3 at = toGame(g_sim.pos);
+    Vector3 hit{}, n{};
+    double floor = -1e5;
+    if (game::rayHit(v3(at.x, at.y, at.z + 1.1), v3(at.x, at.y, at.z - 900), 1 | 16, me, nullptr, &hit, &n)) floor = hit.z, g_floorN = n;
+    else g_floorN = v3(0, 0, 1);
+    // What the flight is about to run into from above, when it covers metres in a frame.
+    if (!g_sim.ground && g_sim.vel.y < -4) {
+        const Vector3 v = toGame(g_sim.vel), mid = v3(at.x, at.y, at.z + .3);
+        if (game::rayHit(mid, add(mid, add(mul(v, .05f), v3(0, 0, -.4))), 1 | 16, me, nullptr, &hit, &n) && n.z > .6f && hit.z > floor) floor = hit.z, g_floorN = n;
+    }
+    g_overWater = false;
+    if (game::nativeOk(0x5D9D3FC0230C96F5ull)) {
+        alignas(16) float h[4] = {};
+        if (WATER::GET_WATER_HEIGHT_NO_WAVES(v3(at.x, at.y, std::max(at.z, 0.f) + 3), reinterpret_cast<Any>(h)) && std::isfinite(h[0]) && h[0] > floor + .4 &&
+            h[0] > -20.f && h[0] < 300.f)
+            floor = h[0], g_overWater = true, g_floorN = v3(0, 0, 1);
+    }
+    g_sim.floor = floor;
+}
+
+// The way from `was` to where the flight went, stopped at walls and slid along them. Ground is the flight's own affair.
+void keepOutOfWalls(const Ped& me, Vector3 was) {
+    Vector3 step = sub(toGame(g_sim.pos), was);
+    const float all = len(step);
+    if (all < 1e-4f) return;
+    constexpr float kRoom = .55f;
+    Vector3 at = was, wall{};
+    bool hitWall = false;
+    for (int go = 0; go < 2; ++go) {
+        const float l = len(step);
+        if (l < 1e-4f) break;
+        const Vector3 dir = mul(step, 1.f / l);
+        float best = l;
+        Vector3 bn{};
+        for (float up : {.25f, 1.f, 1.7f}) {  // shins, hips, head
+            Vector3 hit{}, n{};
+            const Vector3 from = v3(at.x, at.y, at.z + up);
+            if (!game::rayHit(from, add(from, mul(dir, l + kRoom)), 1 | 16, me, nullptr, &hit, &n) || n.z > .6f) continue;
+            const float d = std::max(0.f, len(sub(hit, from)) - kRoom);
+            if (d < best) best = d, bn = n;
+        }
+        at = add(at, mul(dir, best));
+        if (best >= l - 1e-4f || len(bn) < .5f) { step = v3(0, 0, 0); break; }
+        hitWall = true, wall = mul(bn, 1.f / len(bn));
+        step = mul(dir, l - best);
+        step = sub(step, mul(wall, dot(step, wall)));
+    }
+    if (!hitWall) return;
+    const double fast = rflight::length(g_sim.vel);
+    g_sim.pos = toSim(at);
+    for (rflight::V* v : {&g_sim.vel, &g_sim.acc}) {
+        Vector3 g = toGame(*v);
+        const float in = dot(g, wall);
+        if (in < 0) g = sub(g, mul(wall, in));
+        *v = toSim(g);
+    }
+    if (fast > 35 && rflight::length(g_sim.vel) < fast * .5) g_shakeAt = g_now, rumble(.6, 200);
+}
+
+void dropCam() {
+    if (g_cam < 0) return;
+    CAM::SET_CAM_ACTIVE(g_cam, FALSE);
+    CAM::RENDER_SCRIPT_CAMS(FALSE, TRUE, 600, TRUE, FALSE, 0);
+    CAM::DESTROY_CAM(g_cam, FALSE);
+    g_cam = -1;
+}
+// The app's flying camera: it looks along your aim at a point just over the hips, backs off and widens with speed, tips
+// a little in turns.
+void camera(const Ped& me, float dt, double yaw, double pitch) {
+    const double spd = rflight::length(g_sim.vel), fast = g_sim.fl.fast, t = g_now - g_shakeAt;
+    const double shake = g_o.shake && t < 2 ? std::exp(-5 * t) : 0;
+    const Vector3 look = add(toGame(g_sim.pos), v3(0, 0, g_hips - (g_sim.ground ? .12 : .08) + .35 + fast * .35));
+    const Vector3 dir = v3(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
+    float dist = float((4.4 + fast * .5 + std::min(1., spd / 160)) * g_o.camDist / 100.);
+    Vector3 hit{}, n{};
+    if (game::rayHit(look, sub(look, mul(dir, dist + .3f)), 1 | 16, me, nullptr, &hit, &n)) dist = std::max(.5f, len(sub(hit, look)) - .3f);
+    Vector3 eye = sub(look, mul(dir, dist));
+    if (g_sim.pos.y - g_sim.floor < 60 && eye.z < g_sim.floor + .25) eye.z = float(g_sim.floor + .25);
+    const Vector3 d = sub(look, eye);  // aimed before the shake, which moves the whole view
+    const double p = std::atan2(d.z, std::hypot(d.x, d.y)), y = std::atan2(-d.x, d.y);
+    eye.z += float(std::sin(shake * 38) * shake * .09), eye.x += float(std::sin(shake * 53) * shake * .05);
+    const float want = float(50 + fast * std::min(22., spd * .16));
+    if (g_cam < 0) {
+        g_cam = CAM::CREATE_CAMERA(0x019286A9u, FALSE);
+        if (g_cam < 0) return;
+        g_fov = want;
+        CAM::SET_CAM_ACTIVE(g_cam, TRUE);
+        CAM::RENDER_SCRIPT_CAMS(TRUE, TRUE, 350, TRUE, FALSE, 0);
+    }
+    g_fov += (want - g_fov) * (1.f - std::exp(-4.f * dt));
+    CAM::SET_CAM_COORD(g_cam, eye, FALSE);
+    CAM::SET_CAM_ROT(g_cam, v3(fromDeg(p / kD), fromDeg(g_o.camTilt ? g_sim.fl.bank * .16 : 0), fromDeg(y / kD)), 2, FALSE);
+    CAM::SET_CAM_FOV(g_cam, g_fov);
+}
+
+void giveBack(const Ped& me) {  // the game has the character again
+    if (!game::exists(me)) return;
+    // Upright and on its own height; what that changes, the pose takes over at once and eases out (showBody).
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, add(toGame(g_sim.pos), v3(0, 0, g_stand)), FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_ROTATION(me, v3(0, 0, fromDeg(g_sim.yaw / kD)), 2, FALSE);
+    g_outTilt = g_sim.fl.tilt, g_outBank = g_sim.fl.bank, g_outUp = g_hips - g_stand - g_fit.hips.z;
+    flightpose::carry(g_outTilt, g_outBank, g_outUp);
+    flightpose::rush(false);
+    ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
+    PED::SET_PED_CAN_RAGDOLL(me, TRUE);
+}
+// Out of the flight. Without `landed` you're in the air (or something took you out of it): you fall, unhurt.
+void finish(bool landed) {
+    if (g_phase != Phase::Flying) return;
+    const Ped me = g_me;
+    dropCam();
+    giveBack(me);
+    if (!landed) {
+        superhuman::guardFor(6.0);
+        if (game::exists(me)) ENTITY::SET_ENTITY_VELOCITY(me, toGame(g_sim.vel));
+    }
+    g_phase = Phase::Fading;
+    util::log("riptide flight: %s", landed ? "landed" : "stopped in the air");
+}
+void stop() {  // everything off at once
+    if (g_phase == Phase::Flying) finish(false);
+    flightpose::end();
+    g_weight = 0.f;
+    g_phase = Phase::Off;
+}
+
+void begin(const Ped& me, bool air) {
+    const Vector3 at = game::coords(me);
+    const Vector3 v = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, me, FALSE);
+    g_me = me, g_put = at;
+    g_sim = rflight::Sim();
+    flightfx::ready(at);
+    g_sim.pos = toSim(v3(at.x, at.y, at.z - g_stand));
+    g_sim.yaw = toRad(ENTITY::GET_ENTITY_ROTATION(me, 2).z);
+    g_yawOff = 0, g_camYawWas = toRad(CAM::GET_GAMEPLAY_CAM_ROT(2).z);
+    g_gear = 1, g_landing = false, g_hold = 0, g_landedAt = -1, g_since = g_now, g_failSince = -1, g_shakeAt = -10;
+    g_onGround = 1.f;
+    g_hips = g_fit.hipHeight;
+    g_tapSpace = g_tapA = g_tapE = Tap{true, -10};  // the press that took you off isn't the first of the next two
+    findFloor(me);
+    if (air) {  // already in the air from a jump: the push off the ground is behind you, the launch isn't
+        g_sim.ground = false, g_sim.lift = .37;
+        g_sim.vel = toSim(v3(clampf(v.x, -13, 13), clampf(v.y, -13, 13), std::max(9.f, v.z)));
+        g_sim.fl.play(rflight::actTakeoff);
+        g_sim.fl.actT = .36;
+        g_onGround = 0.f;
+        flightsound::play(flightsound::TakeOff, .6f);
+    } else if (g_sim.floor > -1e4) g_sim.pos.y = g_sim.floor;
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
+    PED::SET_PED_CAN_RAGDOLL(me, FALSE);
+    ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
+    g_phase = Phase::Flying;
+    util::log("riptide flight: take-off%s at %.1f %.1f %.1f, facing %.0f", air ? " from the air" : "", at.x, at.y, at.z, g_sim.yaw / kD);
+}
+
+// A hit on the ground, or the push off it (only a rush of air: no dust, no bang).
+void impact() {
+    if (!g_sim.landed) return flightsound::play(flightsound::TakeOff, .6f);
+    const double k = rflight::clampd(g_sim.impact / 34, 0, 1);
+    if (g_sim.slam) flightsound::play(flightsound::Land, float(.55 + .45 * k), float(1.12 - .15 * k));
+    else flightsound::play(flightsound::Step, float(.1 + .5 * k));
+    if (!g_sim.slam) {  // a normal landing: on the toes, nothing thrown up, nobody disturbed
+        g_landedAt = g_now, g_heroLanded = false;
+        util::log("riptide flight: %s at %.1f m/s", g_overWater ? "water" : "light landing", g_sim.impact);
+        return;
+    }
+    Vector3 p = toGame(g_sim.pos);
+    p.z = float(g_sim.floor);
+    if (!g_overWater) {
+        flightfx::hit(p, g_floorN, float(k), true, g_now);
+        if (k > .4) g_shakeAt = g_now;
+    }
+    rumble(k, int(120 + 300 * k));
+    g_landedAt = g_now, g_heroLanded = true;
+    util::log("riptide flight: %s at %.1f m/s", g_overWater ? "water" : "ground slam", g_sim.impact);
+    if (g_o.shockwave && !g_overWater) hero::shockwave(p, float(g_sim.impact));
+}
+
+// A last look at which way the body faces, once a session: the line between the hips against where the flight's left is.
+bool g_faceKnown = false;
+double g_checkFace = 0;
+void checkFacing(const Ped& me, float dt) {
+    if (g_faceKnown || g_weight < .99f || std::fabs(g_sim.fl.bank) > 12 || std::fabs(g_sim.turn) > 25) return;
+    if ((g_checkFace += dt) < .4) return;
+    const Vector3 l = PED::GET_PED_BONE_COORDS(me, hero::boneTag("SKEL_L_THIGH"), v3(0, 0, 0)), r = PED::GET_PED_BONE_COORDS(me, hero::boneTag("SKEL_R_THIGH"), v3(0, 0, 0));
+    const Vector3 d = sub(l, r);
+    if (len(d) < .05f || len(d) > .6f) return;
+    const double left = g_sim.yaw + g_sim.fl.x[rflight::j_pelvisYaw] * kD, wx = -std::cos(left), wy = -std::sin(left);
+    const double off = std::atan2(wx * d.y - wy * d.x, wx * d.x + wy * d.y) / kD;
+    g_faceKnown = true;
+    if (std::fabs(off) > 120) flightpose::turnRound();
+    util::log("riptide flight: the body faces %.0f deg from the flight%s", off, std::fabs(off) > 120 ? ": turned round to it" : "");
+}
+
+void showBody(const Ped& me, float dt, float weight) {
+    rflight::solve(g_sim.fl.x, g_body);
+    if (!flightpose::show(me, g_body, g_sim.fl.tilt, g_sim.fl.bank, weight, &g_fit)) {
+        if (g_failSince < 0) g_failSince = g_now;
+        if (g_now - g_failSince > 1.0 && !g_broken) {
+            g_broken = true;
+            util::log("riptide flight: off, the skeleton can't be posed: %s", flightpose::state().c_str());
+            util::notify("Riptide Flight can't pose your character on this game version, so Flight is off");
+        }
+        return;
+    }
+    g_failSince = -1;
+    // Hips: their own height in the air, whatever the legs reach down to on the ground (body.js).
+    g_onGround += ((g_sim.ground ? 1.f : 0.f) - g_onGround) * (1.f - std::exp(-(g_sim.ground ? 30.f : 7.f) * dt));
+    const float low = g_fit.low, over = g_sim.pos.y - g_sim.floor < 5 ? float(g_sim.floor - g_sim.pos.y) - low : -9.f;
+    g_hips = g_fit.hipHeight * (1.f - g_onGround) - low * g_onGround + float(g_sim.fl.bob) * (1.f - g_onGround);
+    if (!g_sim.ground) g_hips = std::max(g_hips, over);
+}
+// Puts the character so its hips are where the flight has them, turned as the whole body leans. `w`: how much of it is the
+// flight's yet (the rest: standing as the game has it).
+void placeBody(const Ped& me, float w) {
+    using namespace rflight;
+    const Q q = rflight::mul(axis({0, 1, 0}, g_sim.yaw / kD), rflight::mul(axis({0, 0, 1}, -g_sim.fl.bank * w), axis({1, 0, 0}, g_sim.fl.tilt * w)));
+    // The character's own right, ahead and up, in the world.
+    const Vector3 right = toGame(rot(q, {-1, 0, 0})), ahead = toGame(rot(q, {0, 0, 1})), up = toGame(rot(q, {0, 1, 0}));
+    const Vector3 h = g_fit.hips, hips = add(add(rfly::mul(right, h.x), rfly::mul(ahead, h.y)), rfly::mul(up, h.z));
+    const Vector3 to = sub(add(toGame(g_sim.pos), v3(0, 0, g_hips)), hips), stand = add(toGame(g_sim.pos), v3(0, 0, g_stand));
+    g_put = add(stand, rfly::mul(sub(to, stand), w));
+    // The game's order: pitch about its right, inside roll about ahead, inside turn about up (rotation order 2).
+    const double pitch = std::asin(clampd(ahead.z, -1, 1));
+    double roll, turn;
+    if (std::fabs(ahead.z) < .9999f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
+    else roll = 0, turn = std::atan2(right.y, right.x);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
+}
+
+void fly(const Ped& me, float dt, bool landKey, bool blocked) {
+    if (!game::exists(me) || ENTITY::IS_ENTITY_DEAD(me) || !PED::IS_PED_ON_FOOT(me) || !(me == g_me)) return finish(false);
+    if (len(sub(game::coords(me), g_put)) > 8.f) {  // something else moved you (a teleport): carry on from there
+        const Vector3 at = game::coords(me);
+        g_sim.pos = toSim(v3(at.x, at.y, at.z - g_stand)), g_put = at;
+        g_sim.vel = g_sim.acc = {};
+    }
+    ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
+    if (g_o.safe) superhuman::guardFor(0.6);
+    pads::block(VH_BLOCK_KEYBOARD | (ui::isOpen() ? VH_BLOCK_PAD_NAV : 0));
+    pads::keepCameraPad(false);
+
+    // Where you look: the game's own camera turns underneath, plus what a hard turn has added. As you look round, that
+    // extra is given back a little at a time, so the game's camera is behind you again when you land.
+    const Vector3 cam = CAM::GET_GAMEPLAY_CAM_ROT(2);
+    const double camYaw = toRad(cam.z), pitch = toRad(cam.x);
+    double moved = std::remainder(camYaw - g_camYawWas, 2 * 3.14159265358979);
+    g_camYawWas = camYaw;
+    g_yawOff = std::remainder(g_yawOff, 2 * 3.14159265358979);
+    g_yawOff -= rflight::sign(g_yawOff) * std::min(std::fabs(g_yawOff), .35 * std::fabs(moved));
+
+    const In in = readInput(blocked);
+    findFloor(me);
+    rflight::Sim& s = g_sim;
+    rflight::Pilot p;
+    const double aim = rflight::clampd(pitch / kD + 8, -88, 88);
+    const bool toggle = landKey || in.twice;
+    if (toggle && s.ground) g_landedAt = -1;  // straight up again out of a landing
+    if (toggle && !s.ground && s.lift == 0) g_landing = !g_landing;
+    if (s.ground) g_landing = false;
+    if (in.up > .3 && g_landing && !toggle) g_landing = false;
+    if (!in.boost) g_gear = 1;
+    else if (in.faster && !s.ground && g_gear < 4) ++g_gear, rumble(.5, 120), flightsound::play(flightsound::Whoosh, .75f, 1.f + .1f * float(g_gear));
+    const bool boost = in.boost && !s.ground && !g_landing;
+    // Holding a turn while boosting tightens it into a hard turn.
+    g_hold = boost && g_o.hardTurns && std::fabs(in.x) > .9 ? g_hold + dt : 0;
+    if (boost) {
+        g_yawOff -= in.x * (62 + (rflight::kHard - 62) * rflight::clampd((g_hold - .2) / .35, 0, 1)) * kD * dt;
+        p.boost = g_gear, p.pitch = rflight::clampd(aim + (in.up - in.down) * 45, -88, 88), p.steer = true;
+    } else if (g_landing) p.land = true;
+    else {
+        p.f = in.y, p.s = -in.x;
+        p.u = rflight::clampd(in.up - in.down + (std::fabs(aim) > 14 ? in.y * std::sin(aim * kD) * 1.5 : 0), -1, 1);
+        p.steer = std::hypot(in.x, in.y) > .1;
+    }
+    const double yaw = camYaw + g_yawOff;
+    p.face = yaw;
+    p.jump = s.ground && g_landedAt < 0 && s.lift == 0;
+
+    s.speed = g_o.speed / 100.;
+    s.fl.tune.snap = g_o.snap / 100., s.fl.tune.loose = g_o.loose / 100., s.fl.tune.hover = g_o.hover / 100.;
+    s.fl.tune.lean = g_o.lean / 100., s.fl.tune.wind = g_o.wind / 100., s.fl.tune.arms = g_o.arms / 100., s.fl.tune.boost = g_o.boostArms;
+    const Vector3 was = toGame(s.pos);
+    const int act = s.fl.act;
+    const double hard = s.fl.hard;
+    for (double left = dt; left > 1e-6;) {
+        const double h = std::min(left, 1. / 60);
+        s.step(h, p);
+        p.jump = false;
+        left -= h;
+        if (s.impact > 0) impact();
+    }
+    if (s.fl.act == rflight::actBurst && act != rflight::actBurst) flightsound::play(flightsound::Whoosh, 1.f, .95f);
+    if (s.fl.hard > .35 && hard <= .35) flightsound::play(flightsound::Whoosh, .6f, .8f);
+    if (!s.ground) {
+        keepOutOfWalls(me, was);
+        if (s.pos.y < s.floor) s.pos.y = s.floor;  // the ground rises under a level flight
+        if (g_o.impacts) {
+            Vector3 v = toGame(s.vel);
+            const Vector3 at = toGame(s.pos);
+            hero::flyInto(me, v3(at.x, at.y, at.z + g_stand), &v);
+            s.vel = toSim(v);
+        }
+    }
+    if (g_landedAt >= 0 && g_overWater) return finish(false);  // into the water: swim
+
+    g_weight = std::min(1.f, g_weight + dt / .14f);
+    flightpose::carry(0, 0, 0);
+    flightpose::rush(rflight::length(s.vel) > 22);
+    showBody(me, dt, g_weight);
+    placeBody(me, g_weight);
+    checkFacing(me, dt);
+    if (g_broken) return stop();
+    camera(me, dt, yaw, pitch);
+
+    // On your feet: the game's own animation again once the landing has played, or sooner if you walk off.
+    if (g_landedAt >= 0) {
+        const double t = g_now - g_landedAt;
+        const bool go = std::hypot(in.x, in.y) > .4;
+        if (s.fl.act == rflight::actNone || (go && t > (g_heroLanded ? 1.5 : .45))) finish(true);
+    }
+}
+}  // namespace
+
+bool active() { return g_phase == Phase::Flying; }
+
+void tick(const Ped& me, double now, float dt, bool fly_, bool airJump, float stand, bool blocked) {
+    g_now = now;
+    hear();
+    if (!g_broken) flightsound::ready();
+    flightfx::settings().dustAmount = float(g_o.dust) / 100.f;
+    dt = clampf(dt, 0.f, .06f);
+    if (g_phase == Phase::Flying) return fly(me, dt, fly_, blocked);
+    g_stand = stand;
+    if (g_phase == Phase::Fading) {
+        g_weight -= dt / .35f;
+        if (g_weight <= 0.f || !game::exists(me) || !(me == g_me)) {
+            flightpose::end();
+            g_weight = 0.f, g_phase = Phase::Off;
+        } else {
+            rflight::Pilot p;
+            if (g_sim.ground) g_sim.step(dt, p);
+            const float e = g_weight * g_weight * (3.f - 2.f * g_weight);
+            flightpose::carry(g_outTilt, g_outBank, g_outUp);
+            showBody(me, dt, e);
+        }
+    }
+    const bool can = game::exists(me) && PED::IS_PED_ON_FOOT(me) && !ENTITY::IS_ENTITY_DEAD(me);
+    if (g_broken || !can || blocked || !(fly_ || airJump)) return;
+    begin(me, ENTITY::IS_ENTITY_IN_AIR(me) || PED::IS_PED_FALLING(me) || PED::IS_PED_JUMPING(me));
+}
+
+void afterFrame(double now) {
+    flightfx::tick(now);
+    flightsound::g_volume = float(g_o.sound) / 100.f;
+    if (g_phase != Phase::Off || now - g_audible < 1.5) {
+        if (g_phase != Phase::Off) g_audible = now;
+        const bool air = g_phase == Phase::Flying && !g_sim.ground;
+        flightsound::wind(float(rflight::length(g_sim.vel)), float(g_sim.turn), air ? 1.f : 0.f, now);
+    }
+}
+
+void reset() {
+    if (g_phase != Phase::Off) stop();
+    flightfx::clear();
+}
+
+std::string howToFly() {
+    return "Take off: double-tap Jump (Space / A), or press Fly (Caps Lock / d-pad left). Move: W A S D or the left stick; sideways is a "
+           "side cruise. Up and down: Space and Ctrl, or RT and LT. Boost: hold Shift, or hold the left stick in; you fly where you look. "
+           "Faster: E, or double-tap A, while boosting, up to 4 times. Hard turn: hold A or D (the stick all the way) while boosting. "
+           "Land: press Fly again, or double-tap Jump; from any height you come down lightly on your toes. Fly into the ground and you slam into it.";
+}
+
+int buildMenu(bool* doubleJump, int* landForce) {
+    const int id = ui::create("Riptide Flight", "hero_flight"), tuneM = ui::create("Flight Tuning", "hero_flight"), movesM = ui::create("Flight Moves", "hero_flight");
+    flightfx::Settings& fx = flightfx::settings();
+    ui::get(id)
+        .toggle("Flight", hero::flightOn(), "Double-tap Jump (Space / A), or press Fly (Caps Lock / d-pad left), to take off.")
+        .toggle("Double-Tap Jump to Fly", doubleJump, "Off: only the Fly key takes off.")
+        .info("Status", "Riptide Flight poses your character's own skeleton, which needs the game version it was made for.",
+              [] { return std::string(g_broken ? "not on this game version" : g_phase == Phase::Flying ? "flying" : flightpose::running() ? "ready" : "ready to try"); })
+        .link("Moves and Controls", movesM, "Every move, and how to do it.")
+        .link("Tuning", tuneM, "Boost arms, quickness, looseness, hover movement, lean, wind and how far out the arms are: the same sliders as in the app.")
+        .integer("Speed", &g_o.speed, 50, 300, 10, "%d%%", "100%: as in the app. Cruise 47 km/h, boost 173, then 288, 432 and 594 km/h.")
+        .toggle("Hard Turns", &g_o.hardTurns, "Holding a full left or right while boosting tightens into a hard turn, up on your edge.")
+        .toggle("Dust", &fx.dust, "Dust rolls out from under you as you slam into the ground; the harder you hit, the more.")
+        .integer("Dust Amount", &g_o.dust, 25, 200, 25, "%d%%", "How thick the dust is. 100%: as in the app.")
+        .toggle("Ground Cracks", &fx.cracks, "Slamming into the ground cracks it for 12 seconds.")
+        .list("Crack Look", &fx.crackLook, {"Dark Cracks", "Sharp Lines", "Shards Only"}, "The cracks are marks the game itself puts on the ground. Sharp Lines are thinner and cleaner, but shine in bright sun.")
+        .toggle("Broken Ground", &fx.rubble, "Pieces of the ground are pushed up along the cracks.")
+        .integer("Flight Sounds", &g_o.sound, 0, 200, 10, "%d%%", "Wind, boosts, take-offs and landings.", [] { tell(); })
+        .toggle("Landing Shake", &g_o.shake, "The camera shakes as you hit the ground hard.")
+        .toggle("Ground Slam Shockwave", &g_o.shockwave, "Flying into the ground throws people and cars round you.")
+        .integer("Shockwave Strength", landForce, 0, 400, 25, "%d%%", "How hard the ground slam throws things.")
+        .toggle("Fly Into Things", &g_o.impacts, "Fly into people and cars at speed and they're thrown.")
+        .toggle("Can't Be Hurt While Flying", &g_o.safe, "Nothing hurts you in the air.")
+        .toggle("Camera Tilts In Turns", &g_o.camTilt, "The camera tips a little as you bank.")
+        .integer("Camera Distance", &g_o.camDist, 50, 250, 10, "%d%%", "How far behind you the camera follows.")
+        .toggle("Controller Rumble", &g_o.rumble, "Ground slams and speeding up can be felt.")
+        .action("Restore Defaults", "Everything on this page and Tuning as in the app.", [doubleJump, landForce] {
+            g_o = kDefaults, *doubleJump = true, *landForce = 100;
+            flightfx::settings() = flightfx::Settings{};
+            tell();
+            ui::refresh();
+            util::notify("Riptide Flight settings restored");
+        });
+    ui::get(tuneM)
+        .toggle("Linked to the App", &g_o.linked, "Tuning changed in the Riptide Flight app shows here within two seconds, and what you change here shows in "
+                "the app.", [] { g_seen = FILETIME{}, g_nextLook = 0; })
+        .info("App", "The Riptide Flight Files folder on your desktop.", [] {
+            return std::string(!g_o.linked ? "off" : !g_notes.empty() ? "linked" : "not found on the desktop"); })
+        .list("Boost Arms", &g_o.boostArms, {"Right Fist Forward", "Left Fist Forward", "Both Fists Forward", "Arms Swept Back"}, "How you hold your arms while "
+              "boosting. At higher speeds both fists come forward.", [] { tell(); })
+        .integer("Quickness", &g_o.snap, 50, 180, 5, "%d%%", "How quickly the body follows into a new pose.", [] { tell(); })
+        .integer("Looseness", &g_o.loose, 0, 200, 5, "%d%%", "How much arms and legs swing past before they settle.", [] { tell(); })
+        .integer("Hover Movement", &g_o.hover, 0, 250, 5, "%d%%", "How much you float about while hovering.", [] { tell(); })
+        .integer("Lean When Cruising", &g_o.lean, 0, 250, 5, "%d%%", "How far you lean into flying without boost.", [] { tell(); })
+        .integer("Arms Out", &g_o.arms, 0, 250, 5, "%d%%", "How far the arms are held out from the body.", [] { tell(); })
+        .integer("Wind on the Legs", &g_o.wind, 0, 300, 5, "%d%%", "How much the wind moves your legs at speed.", [] { tell(); });
+    ui::get(movesM)
+        .info("Take Off", "Crouch, push, launch. Double-tapped in the air after a jump, you launch from there.", [] { return std::string("Space Space / D-Pad Left"); })
+        .info("Hover", "Let go of everything.", [] { return std::string("let go"); })
+        .info("Cruise", "Upright, leaning into it. Look up or down and you climb or sink as you go.", [] { return std::string("W / Left Stick"); })
+        .info("Side Cruise", "Glide left or right while you face ahead; the far arm balances.", [] { return std::string("A D / Left Stick"); })
+        .info("Back", "Fly backwards.", [] { return std::string("S / Left Stick"); })
+        .info("Up and Down", "Climb and sink slowly.", [] { return std::string("Space Ctrl / RT LT"); })
+        .info("Boost", "Coil up, then one fist out in front. You fly where you look: straight up, or head first down.", [] { return std::string("Hold Shift / L3"); })
+        .info("Faster", "While boosting, up to four speeds. Both fists come forward.", [] { return std::string("E / A A"); })
+        .info("Banked Turn", "Turn while boosting: a little left or right.", [] { return std::string("Tap A D / Stick a little"); })
+        .info("Hard Turn", "Up on your edge, the outside fist punches round the turn, the inside knee tucks.", [] { return std::string("Hold A D / Stick all the way"); })
+        .info("Hard Stop", "Let go of the boost: legs swing through, arms open.", [] { return std::string("let go of boost"); })
+        .info("Light Landing", "From any height: down slowly, toes first. Quiet, so nobody notices.", [] { return std::string("Caps Lock / D-Pad Left"); })
+        .info("Ground Slam", "Boost straight into the ground: fist down, cracks in the ground, look up, stand.", [] { return std::string("Boost into the ground"); });
+    return id;
+}
+
+void labState() {
+    util::log("lab: riptide flight: phase %d broken %d weight %.2f pos %.1f %.1f %.1f vel %.1f %.1f %.1f yaw %.0f tilt %.0f bank %.0f floor %.2f water %d gear %d low %.2f hips %.2f / %.2f",
+              int(g_phase), int(g_broken), g_weight, g_put.x, g_put.y, g_put.z, -g_sim.vel.x, g_sim.vel.z, g_sim.vel.y, g_sim.yaw / kD, g_sim.fl.tilt, g_sim.fl.bank,
+              g_sim.floor, int(g_overWater), g_gear, g_fit.low, g_fit.hipHeight, g_fit.hips.z);
+}
+}  // namespace rfly

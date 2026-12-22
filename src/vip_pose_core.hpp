@@ -697,7 +697,9 @@ struct Retarget {
 
         basis = Q{};
         if (head >= 0 && la >= 0 && ra >= 0) {
-            const V3 up = norm(bind_world_pos[head] - bind_world_pos[pelvis]);
+            V3 up = norm(bind_world_pos[head] - bind_world_pos[pelvis]);
+            if (up.z > 0.97f)  // Riptide: the head sits a little in front of the hips; straight up is still the model's own up
+                up = {0, 0, 1};
             V3 right = bind_world_pos[ra] - bind_world_pos[la];
             right = norm(right - up * dot(right, up));
             const V3 fwd = cross(up, right);

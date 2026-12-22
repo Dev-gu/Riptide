@@ -80,6 +80,7 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+namespace flightfx { extern float g_markTint; }  // flightfx.cpp
 namespace features { void labLimbs(int spinMode); void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
 
 #include <map>
@@ -138,6 +139,67 @@ alignas(16) uint64_t g_last[8] = {};  // the last inventory GUID found
 
 uint64_t g_bufs[4][64];
 uint64_t g_lastResult = 0;  // first result cell of the last `native` call, usable as $r in the next one
+
+void shot(const std::string& name);
+// ---- the game's decal types: _REQUEST_SCRIPTED_DECAL_TEXTURES looks them up in a hash table by joaat(name) ----
+std::vector<uint32_t> g_types;
+// The table is read from outside the game (flight-diag\1.20.2\table.py): walking it here with VirtualQuery held the script
+// thread for 30 s and the game closed itself (2026-12-21). This only tries the types listed in lab\types.txt (hex, one a line).
+void decalTypes() {
+    util::log("lab: game base %p", reinterpret_cast<void*>(getGameBase()));
+    g_types.clear();
+    if (FILE* f = _wfopen((util::dataDir() + L"lab\\types.txt").c_str(), L"r")) {
+        unsigned v = 0;
+        while (g_types.size() < 2000 && fscanf(f, "%x", &v) == 1) g_types.push_back(v);
+        fclose(f);
+    }
+    // Only the ones the game makes a mark of count.
+    const Vector3 a = game::offset(game::me(), 0, 4.f, -.95f);
+    std::vector<uint32_t> good;
+    int tried = 0;
+    for (uint32_t t : g_types) {
+        const int id = flightfx::mark(t, a, game::vec(0, 0, 1), game::vec(0, 1, 0), .5f, .5f, 5.f, 1.f);
+        if (id > 0) good.push_back(t), GRAPHICS::REMOVE_DECAL(id);
+        if (++tried % 8 == 0) WAIT(0);
+    }
+    util::log("lab: decal types: %d found, %d can be made", int(g_types.size()), int(good.size()));
+    g_types = good;
+    std::string line;
+    int i = 0;
+    for (uint32_t t : g_types) {
+        line += util::fmt("%d:%08X ", i++, t);
+        if (line.size() > 600) util::log("lab: types %s", line.c_str()), line.clear();
+    }
+    if (!line.empty()) util::log("lab: types %s", line.c_str());
+}
+void decalGrid(const std::string& name, int first, int count, float size, bool trail) {
+    const Ped me = game::me();
+    const float gap = size * 1.25f;
+    std::vector<int> ids;
+    const Vector3 mid = game::offset(me, 0, 3.f + gap * 1.5f, -.95f);
+    GRAPHICS::REMOVE_DECALS_IN_RANGE(mid, 8.f);
+    for (int n = 0; n < count && first + n < int(g_types.size()); ++n) {
+        const uint32_t t = g_types[size_t(first + n)];
+        const float x = (n % 5 - 2) * gap, y = 3.f + (3 - n / 5) * gap;
+        const Vector3 a = game::offset(me, x, y, -.95f), b = game::offset(me, x, y + 1.f, -.95f);
+        if (trail) {
+            GRAPHICS::START_PETROL_TRAIL_DECALS(int(t), .25f);
+            for (int k = 0; k <= 6; ++k) GRAPHICS::ADD_PETROL_TRAIL_DECAL_INFO(game::offset(me, x + (k % 2 ? .15f : -.15f) * size, y + (k / 6.f - .5f) * size, -.93f), 1.f);
+            GRAPHICS::END_PETROL_TRAIL_DECALS();
+        } else {
+            ids.push_back(flightfx::mark(t, a, game::vec(0, 0, 1), game::vec(b.x - a.x, b.y - a.y, 0), size, size, 30.f, 1.f));
+        }
+        util::log("lab: decalgrid %s row %d column %d: %d %08X id %d", name.c_str(), n / 5 + 1, n % 5 + 1, first + n, t, trail ? 0 : ids.back());
+    }
+    const Vector3 eye = game::offset(me, 0, 3.f + gap * 1.4f, gap * 3.9f);  // straight down, a touch behind so up on the picture is ahead
+    labCamLook(eye, mid, 60.f);
+    WAIT(900);
+    shot(name);
+    WAIT(100);
+    labCamOff();
+    for (int id : ids) if (id > 0) GRAPHICS::REMOVE_DECAL(id);
+    if (trail) GRAPHICS::REMOVE_DECALS_IN_RANGE(mid, 8.f);
+}
 
 uint64_t parseU64(const std::string& s) {
     if (s.empty()) return 0;
@@ -410,6 +472,43 @@ void run(const std::vector<std::string>& lines) {
                 else pfx::timed(fx, at, scale, secs);
             }
             util::log("lab: pfx %s (%08X) x%d scale %.2f %s", arg(1).c_str(), fx, n, scale, one ? "once" : "looped");
+            continue;
+        }
+        if (cmd == "decaltypes") {  // decaltypes: the game's table of ground marks (its decal types), read from memory; build 1.0.2.1
+            decalTypes();
+            continue;
+        }
+        if (cmd == "tint") {  // tint GREY: how bright the next marks and cracks are (1 as drawn, 0 black)
+            flightfx::g_markTint = float(atof(arg(1).c_str()));
+            util::log("lab: tint %.2f", flightfx::g_markTint);
+            continue;
+        }
+        if (cmd == "decalgrid") {  // decalgrid NAME FIRST COUNT SIZE [trail]: those types laid in rows of 5 in front of you, seen from above, in lab\NAME.bmp
+            decalGrid(arg(1), atoi(arg(2).c_str()), atoi(arg(3).c_str()), arg(4).empty() ? 1.3f : float(atof(arg(4).c_str())), arg(5) == "trail");
+            continue;
+        }
+        if (cmd == "decal") {  // decal TYPE W H [AHEAD]: one mark ahead of you, its side pointing the way you face
+            const uint32_t t = arg(1).substr(0, 2) == "0x" ? uint32_t(parseU64(arg(1))) : util::joaat(arg(1).c_str());
+            const float dist = arg(4).empty() ? 3.f : float(atof(arg(4).c_str()));
+            const Vector3 a = game::offset(game::me(), 0, dist, -.95f), b = game::offset(game::me(), 0, dist + 1.f, -.95f);
+            const int id = flightfx::mark(t, a, game::vec(0, 0, 1), game::vec(b.x - a.x, b.y - a.y, 0), float(atof(arg(2).c_str())), float(atof(arg(3).c_str())), 30.f, 1.f);
+            util::log("lab: decal %08X id %d", t, id);
+            continue;
+        }
+        if (cmd == "cracks") {  // cracks MODE TYPE WIDE: what a hard landing's cracks are made of (flightfx.cpp)
+            flightfx::Look& l = flightfx::look();
+            l.crackMode = atoi(arg(1).c_str());
+            l.crackType = arg(2).substr(0, 2) == "0x" ? uint32_t(parseU64(arg(2))) : util::joaat(arg(2).c_str());
+            l.crackWide = arg(3).empty() ? 1.f : float(atof(arg(3).c_str()));
+            util::log("lab: cracks mode %d type %08X wide %.2f", l.crackMode, l.crackType, l.crackWide);
+            continue;
+        }
+        if (cmd == "dust") {  // dust ROLL DIRT SIZE [once]: which particles the flight's dust is
+            flightfx::Look& l = flightfx::look();
+            l.roll = util::joaat(arg(1).c_str()), l.dirt = util::joaat(arg(2).c_str());
+            l.dustSize = arg(3).empty() ? 1.f : float(atof(arg(3).c_str()));
+            l.dustOnce = arg(4) == "once";
+            util::log("lab: dust %s %s size %.2f %s", arg(1).c_str(), arg(2).c_str(), l.dustSize, l.dustOnce ? "once" : "looped");
             continue;
         }
         if (cmd == "pfxscan") {  // pfxscan SUBSTR [MAX]: effect names in the game's memory (exp_ ent_ veh_ bul_ ...) that contain SUBSTR

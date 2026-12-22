@@ -143,8 +143,8 @@ void buildMenus() {
     // 1.19.1 (the owner): flying belongs with the other powers, in Superhuman: on and off there, with its settings beside it.
     ui::get(superM)
         .toggle("Flight", hero::flightOn(), "Fly like Superman. " + hero::howToFly())
-        .link("Flight Settings", hero::flightMenu(), "Speed, boost, Faster and Faster, Wall Walk, poses, smashing into cars, "
-              "the superhero landing and the flight camera.");
+        .link("Riptide Flight", hero::flightMenu(), "The flying from the Riptide Flight app: every move, tuning shared with the app, "
+              "dust, ground cracks, speed and camera.").markNew("1.20.0");
     first(superM, 2);
     ui::get(vehicleM)
         .link("Vehicle Spawner", vspawner, "Every vehicle by category, with police, coast guard, military and taxi "
@@ -281,6 +281,7 @@ void uiMain() {
                 fun::recoverAfterReload();
                 spooner::recoverAfterReload();
                 sandbox::recoverAfterReload();
+                flightfx::recoverAfterReload();
                 recovered = true;
             }
             PERF("pads::tick", pads::tick());       // the pad reader's log lines; the game's GameInput filter (pads.cpp)
@@ -396,7 +397,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         break;
     case DLL_PROCESS_DETACH:
         if (!reserved) drive::detach();  // #211: the gearbox back to its own values, the exhaust hooks off (no natives)
-        hero::spUnpatch();        // the Superpowers mod's notices and drawing straight to ViceHook again (no natives)
         pads::shutdown();         // the game gets every pad button back; the HID reader ends (no natives)
         bodyshape::shutdown(reserved != nullptr);  // our pose callbacks off, once no game thread is inside them (no natives)
         restricted::shutdown(reserved != nullptr);  // No Restricted Areas: its stubs straight through, the game's bytes back (no natives)

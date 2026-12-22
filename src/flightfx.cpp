@@ -1,0 +1,337 @@
+// Riptide Flight's ground effects: the dust that rolls out when you take off and land, and the cracks a hard landing
+// leaves, after the Riptide Flight app's (main.js, "landing").
+//
+// Everything here is in the game's world (1.20.1; 1.20.0 drew them over the picture). Dust: the game's own dust particles,
+// from a ring of sources sent rolling out over the ground, so what they shed hangs, drifts and is lit like any dust there.
+// Cracks: the app's eleven arms and their branches laid on the ground as the game's own marks (decals), one after another
+// so they shoot out from under you, and broken pieces of ground pushed up along them. Both are gone after 12 seconds.
+#include "kerosene.h"
+
+#include <cmath>
+#include <vector>
+
+namespace flightfx {
+namespace {
+constexpr float kPi = 3.14159265f;
+Vector3 v3(float x, float y, float z) { return game::vec(x, y, z); }
+Vector3 add(Vector3 a, Vector3 b) { return v3(a.x + b.x, a.y + b.y, a.z + b.z); }
+Vector3 sub(Vector3 a, Vector3 b) { return v3(a.x - b.x, a.y - b.y, a.z - b.z); }
+Vector3 mul(Vector3 a, float k) { return v3(a.x * k, a.y * k, a.z * k); }
+float dot(Vector3 a, Vector3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+float len(Vector3 a) { return std::sqrt(dot(a, a)); }
+float clampf(float v, float a, float b) { return std::max(a, std::min(b, v)); }
+// The app's own random numbers, so every arm and piece lands where it does there.
+double hash(double a, double b, double c) {
+    const double s = std::sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
+    return s - std::floor(s);
+}
+
+Settings g_set;
+}  // namespace
+float g_markTint = 1.f;  // how bright the marks are: 1 as drawn, 0 black (white types like the plain bar E7E5BA92 take any grey)
+namespace {
+// The lab's own choices; -1 and 0: what's below. crackMode 0: a mark for every stretch of every crack; 1: one mark, the whole picture; 2: the game's trails.
+Look g_look{-1, 0u, 1.f, 0u, 0u, 1.f, false};
+struct Hit { double at = -1e9; float k = 0; bool push = false; Vector3 p{}, right{}, ahead{}, up{}; };
+Hit g_dust, g_crack;  // the newest dust; the newest cracks (a take-off's dust leaves them lying there)
+Vector3 onGround(const Hit& h, float x, float y, float z) { return add(h.p, add(add(mul(h.right, x), mul(h.ahead, y)), mul(h.up, z))); }
+
+// ---- dust ----
+constexpr uint32_t kCore = 0xC27BFEA1u;  // joaat("core"), always loaded
+constexpr uint64_t kLoopedAt = 0x98DF1D7AC33CD18Cull;
+constexpr uint64_t kOnceAt = 0xAEF262DAD70A4BA1ull;
+struct Source { int h; float a, reach, high; double until; };
+std::vector<Source> g_sources;
+bool dustReady() {
+    if (!game::nativeOk(kLoopedAt)) return false;
+    if (STREAMING::HAS_NAMED_PTFX_ASSET_LOADED(kCore)) return true;
+    STREAMING::REQUEST_NAMED_PTFX_ASSET(kCore);
+    return false;
+}
+void letGo(Source& s) {  // stops shedding; what's in the air stays and thins out by itself
+    if (s.h > 0) GRAPHICS::STOP_PARTICLE_FX_LOOPED(s.h, FALSE);
+    s.h = 0;
+}
+Vector3 sourceAt(const Source& s, double now) {
+    const Hit& h = g_dust;
+    const float u = clampf(float(now - h.at) / 1.9f, 0.f, 1.f), e = 1.f - (1.f - u) * (1.f - u) * (1.f - u);  // the app's: fast out, then slowing
+    const float drag = h.push ? s.high * s.high : 0.f;                                                    // a take-off drags some of it up after you
+    const float r = e * 4.6f * s.reach * (.25f + h.k) * (1.f - drag * .6f);
+    return onGround(h, std::cos(s.a) * r, std::sin(s.a) * r, .12f + e * (h.push ? drag * 7.f : s.high * 1.4f * h.k));
+}
+void startDust(double now) {
+    for (Source& s : g_sources) letGo(s);
+    g_sources.clear();
+    if (!g_set.dust || g_dust.k < .02f || !dustReady()) return;
+    // Picked from pictures of the game's own effects (1.20.2): a burst of tan and grey dust along the ground, bits of concrete
+    // thrown up by a hard landing, and the thin dust wheels raise, dragged along by a take-off or a soft landing.
+    static const uint32_t kBurst = util::joaat("exp_grd_air_tank"), kBits = util::joaat("ent_dst_concrete"), kThin = util::joaat("wheel_disp_dirt_dry");
+    const bool hard = !g_dust.push && g_dust.k > .4f;
+    const uint32_t kRoll = g_look.roll ? g_look.roll : kBurst, kDirt = g_look.dirt ? g_look.dirt : hard ? kBits : kThin;
+    const int n = std::max(3, int((5 + 9 * g_dust.k) * std::sqrt(g_set.dustAmount) + .5f));
+    int made = 0;
+    for (int i = 0; i <= n; ++i) {  // the first in the middle, the others round it
+        Source s{0, float(i / double(n) * 6.283 + hash(i, 1, 2) * .4), i ? float(.55 + hash(i, 2, 2) * .8) : 0.f, i ? float(hash(i, 3, 2)) : 0.f,
+                 now + .35 + .5 * g_dust.k + .25 * hash(i, 4, 2)};
+        const float size = (.35f + g_dust.k) * (i ? .8f : 1.1f) * std::sqrt(g_set.dustAmount) * (g_look.roll ? g_look.dustSize : i % 3 == 0 && !hard ? 1.f : g_dust.push ? .35f : .45f);
+        GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+        if (g_look.roll ? g_look.dustOnce : hard || i % 3) {  // a puff that ends by itself
+            vh::invoke<int>(kOnceAt, int(i % 3 == 0 ? kDirt : kRoll), sourceAt(s, now + .25), Vector3{}, size, FALSE, FALSE, FALSE, FALSE, 0);
+            ++made;
+            continue;
+        }
+        s.h = vh::invoke<int>(kLoopedAt, int(i % 3 == 0 ? kDirt : kRoll), sourceAt(s, now), Vector3{}, size, FALSE, FALSE, FALSE, FALSE, 0);
+        made += s.h > 0;
+        g_sources.push_back(s);
+    }
+    util::log("flight effects: dust, %d of %d sources", made, n + 1);
+}
+void tickDust(double now) {
+    for (Source& s : g_sources) {
+        if (s.h <= 0) continue;
+        if (now >= s.until) letGo(s);
+        else GRAPHICS::SET_PARTICLE_FX_LOOPED_OFFSETS(s.h, sourceAt(s, now), Vector3{});
+    }
+}
+
+// ---- the cracks: the app's picture of them, laid down as trails ----
+struct Dot { float x, y, w; };  // metres on the ground, and how wide the crack is there
+std::vector<std::vector<Dot>> g_arms;
+size_t g_laid = 0;  // how many of them are down
+bool g_marked = false;
+void crackArm(double x, double y, double a, double l, double w, bool branch) {
+    constexpr double m = 4.6 / 512;  // the picture is 512 dots for 4.6 m
+    const size_t me = g_arms.size();
+    g_arms.push_back({{float((x - 256) * m), float((y - 256) * m), float((w + .6) * m)}});
+    struct Side { double x, y, a, l, w; };
+    std::vector<Side> sides;
+    for (int i = 0; i < l; ++i) {
+        const double n = std::sin(i * 7.3 + a * 91) * .55;
+        x += std::cos(a + n) * 13, y += std::sin(a + n) * 13;
+        g_arms[me].push_back({float((x - 256) * m), float((y - 256) * m), float((w * std::max(0., 1 - (i + 1) / l) + .6) * m)});
+        if (branch && i % 4 == 2) sides.push_back({x, y, a + (i % 8 < 4 ? .8 : -.8), l * .4, w * .5});
+    }
+    for (const Side& s : sides) crackArm(s.x, s.y, s.a, s.l, s.w, false);
+}
+void makeArms() {
+    if (!g_arms.empty()) return;
+    for (int i = 0; i < 11; ++i) crackArm(256, 256, i / 11. * 6.283 + hash(i, 4, 4) * .4, 9 + hash(i, 5, 4) * 9, 6, true);
+}
+std::vector<int> g_marks;  // the marks that are down
+bool trailsReady() { return game::nativeOk(0xAFB0FFCEB90DB929ull) && game::nativeOk(0x2FC2D1758CCAB049ull) && game::nativeOk(0x6CC0C4A9F1ED9551ull); }
+// The game has no mark that is a whole web of cracks, so every crack is a chain of soft dark marks, long enough to run into
+// each other (the dark part of one is about two fifths of it), with the game's black shards where the ground broke.
+constexpr uint32_t kSmudge = 0x22C8711Du, kBar = 0xE7E5BA92u, kShards = 0x29EEE4C6u;
+void layShards() {
+    const float k = .7f + .5f * g_crack.k;
+    auto one = [&](float x, float y, float turn, float size) {
+        const Vector3 along = add(mul(g_crack.right, std::cos(turn)), mul(g_crack.ahead, std::sin(turn)));
+        if (const int id = mark(kShards, onGround(g_crack, x, y, 0.f), g_crack.up, along, size, size, 12.5f, 1.f)) g_marks.push_back(id);
+    };
+    one(0, 0, float(hash(1, 12, 4)) * 6.283f, 1.7f * k);
+    for (int i = 0; i < 6; ++i) {
+        const float a = float(i / 6. * 6.283 + hash(i, 13, 4) * .7), r = float(.6 + hash(i, 14, 4) * .7) * k;
+        one(std::cos(a) * r, std::sin(a) * r, a + float(hash(i, 15, 4)) * 2.f, float(.6 + hash(i, 16, 4) * .5) * k);
+    }
+}
+void layCracks() {  // a few arms a frame
+    if (g_laid >= g_arms.size()) return;
+    const int mode = g_look.crackMode >= 0 ? g_look.crackMode : 0;
+    const uint32_t type = g_look.crackType ? g_look.crackType : g_set.crackLook == 1 ? kBar : kSmudge;
+    const float across = g_look.crackType ? g_look.crackWide : g_set.crackLook == 1 ? .9f : 2.4f, over = type == kSmudge ? 2.7f : 1.15f;
+    if (g_look.crackMode < 0 && g_laid == 0) {
+        g_markTint = 0.f;
+        layShards();
+        util::log("flight effects: %d shards", int(g_marks.size()));
+        if (g_set.crackLook == 2) { g_laid = g_arms.size(); return; }
+    }
+    if (mode == 1) {
+        if (g_laid) { g_laid = g_arms.size(); return; }
+        const float size = 4.6f * g_look.crackWide;
+        g_marks.push_back(mark(g_look.crackType, g_crack.p, g_crack.up, g_crack.ahead, size, size, 14.f, 1.f));
+        util::log("flight effects: cracks, one mark %d", g_marks.back());
+        g_laid = g_arms.size();
+        return;
+    }
+    if (mode == 0) {
+        int made = 0, tried = 0;
+        for (int n = 0; n < 4 && g_laid < g_arms.size(); ++n, ++g_laid) {
+            const auto& arm = g_arms[g_laid];
+            for (size_t i = 0; i + 1 < arm.size(); i += 2) {  // every other corner: the pieces overlap a little
+                const Dot &a = arm[i], &b = arm[std::min(i + 2, arm.size() - 1)];
+                const Vector3 p = onGround(g_crack, a.x, a.y, 0.f), q = onGround(g_crack, b.x, b.y, 0.f), d = sub(q, p);
+                const float l = len(d);
+                if (l < .02f) continue;
+                const int id = mark(type, mul(add(p, q), .5f), g_crack.up, mul(d, 1.f / l), std::max(.03f, (a.w + b.w) * .8f) * across, l * over, 12.5f, 1.f);
+                ++tried;
+                if (id) g_marks.push_back(id), ++made;
+            }
+        }
+        if (g_laid <= 4 || g_laid >= g_arms.size()) util::log("flight effects: cracks, %d of %d marks this frame, %d down", made, tried, int(g_marks.size()));
+        return;
+    }
+    if (!trailsReady()) { g_laid = g_arms.size(); return; }
+    for (int n = 0; n < 4 && g_laid < g_arms.size(); ++n, ++g_laid) {
+        const auto& arm = g_arms[g_laid];
+        GRAPHICS::START_PETROL_TRAIL_DECALS(int(g_look.crackType), arm[0].w * 1.6f);
+        for (const Dot& d : arm) GRAPHICS::ADD_PETROL_TRAIL_DECAL_INFO(onGround(g_crack, d.x, d.y, .02f), d.w * 1.6f);
+        GRAPHICS::END_PETROL_TRAIL_DECALS();
+    }
+    g_marked = true;
+}
+void wipeCracks() {
+    for (int id : g_marks) if (id) GRAPHICS::REMOVE_DECAL(id);
+    g_marks.clear();
+    if (g_marked) GRAPHICS::REMOVE_DECALS_IN_RANGE(g_crack.p, 2.6f);
+    g_marked = false, g_laid = g_arms.size();
+}
+
+// ---- broken ground: pieces made once at the first take-off, kept out of sight under you, and put in place by a landing ----
+constexpr int kPieces = 14;
+struct Piece { Object o; uint64_t model = 0; float low = 0, high = 0, wide = 0; };
+std::vector<Piece> g_pieces;
+bool g_asked = false, g_out = false;
+int g_turn = 0;  // a job from before clear() removes what it makes
+constexpr const char* kLeft = "RIPTIDE_FLIGHT_PIECES";  // for the next copy of Riptide after a reload, which removes them
+void note() {
+    std::string v;
+    for (const Piece& p : g_pieces) v += util::fmt("%llx:%llx,", (unsigned long long)p.o.a, (unsigned long long)p.o.b);
+    SetEnvironmentVariableA(kLeft, v.empty() ? nullptr : v.c_str());
+}
+void place(const Piece& p, Vector3 at, Vector3 deg) {
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p.o, at, FALSE, FALSE, FALSE, 0.f);
+    const float k = game::rotIsDegrees() ? 1.f : kPi / 180.f;
+    ENTITY::SET_ENTITY_ROTATION(p.o, v3(deg.x * k, deg.y * k, deg.z * k), 2, FALSE);
+}
+void hidePieces() {
+    if (!g_out) return;
+    for (const Piece& p : g_pieces)
+        if (game::exists(p.o)) place(p, add(g_crack.p, v3(0, 0, -25)), v3(0, 0, 0));
+    g_out = false;
+}
+// Up through the ground in a tenth of a second, tilted away from the middle; sinking back at the end.
+void tickPieces(double now) {
+    const double age = now - g_crack.at;
+    if (!g_set.rubble || g_crack.k <= .4f || age >= 12.) return hidePieces();
+    if (age > .3 && age < 10. && g_out) return;  // lying still
+    const float up = clampf(float(age / .12), 0.f, 1.f) * (1.f - clampf(float(age - 10.) / 2.f, 0.f, 1.f));
+    int i = 0;
+    for (const Piece& p : g_pieces) {
+        const int n = i++;
+        if (!game::exists(p.o)) continue;
+        const float a = float(n / double(kPieces) * 6.283 + hash(n, 6, 4) * .4), r = float(.75 + hash(n, 7, 4) * 1.35) * (.6f + .5f * g_crack.k);
+        const float tall = p.high - p.low, show = std::min(float(.03 + hash(n, 8, 4) * .06) * (.5f + g_crack.k), tall * .7f);
+        Vector3 at = onGround(g_crack, std::cos(a) * r, std::sin(a) * r, 0.f);
+        at.z += show * up - tall * (1.f - up) * .4f - p.high;
+        place(p, at, v3(float(hash(n, 9, 4) - .5) * 34.f, float(hash(n, 10, 4) - .5) * 34.f, float(hash(n, 11, 4)) * 360.f));
+    }
+    g_out = true;
+}
+void makePieces(Vector3 near_) {
+    if (g_asked || !g_set.rubble || !g_set.cracks) return;
+    const int turn = g_turn;
+    g_asked = jobs::post("Flight rubble", [near_, turn] {
+        // Concrete rubble by name; the stones Fun uses (by key) where the game doesn't have one.
+        static const char* const kNames[] = {"prop_am_rub_rubble_01a", "prop_am_rub_rubble_02a", "prop_am_rub_rubble_03a", "prop_am_rub_rubble_04a", "prop_am_rub_rubble_05a"};
+        static const uint64_t kStones[] = {0xEFC63DB957C4D5C7ull, 0x23D3738CA6ED9CB5ull, 0x02CEB89E5349CCC3ull, 0x6D422F8D6D8527EDull, 0xB3EB7717B33790D7ull};
+        std::vector<Piece> kinds;
+        auto look = [&kinds](uint64_t model, const char* name) {
+            Piece k;
+            k.model = model;
+            engine::Vec3 lo{}, hi{};
+            if (!game::loadModel(model, 1500) || !hitbox::bounds(model, &lo, &hi)) return;
+            k.low = lo.z, k.high = hi.z, k.wide = std::max(hi.x - lo.x, hi.y - lo.y);
+            util::log("flight effects: rubble %s: %.2f m wide, %.2f high", name, k.wide, k.high - k.low);
+            if (k.wide > .12f && k.wide < .75f) kinds.push_back(k);  // a piece, not a heap
+        };
+        for (const char* n : kNames) look(util::modelKey(n), n);
+        if (kinds.size() < 3) for (uint64_t s : kStones) look(s, "stone");
+        int made = 0;
+        for (int i = 0; i < kPieces && !kinds.empty() && turn == g_turn; ++i) {
+            Piece p = kinds[size_t(i) % kinds.size()];
+            if (!game::createObject(p.model, add(near_, v3(0, 0, -25)), &p.o) || !game::exists(p.o)) continue;
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p.o, TRUE, TRUE);
+            ENTITY::FREEZE_ENTITY_POSITION(p.o, TRUE);
+            ENTITY::SET_ENTITY_COLLISION(p.o, FALSE, FALSE, FALSE);
+            if (turn != g_turn) { game::deleteEntity(p.o); break; }
+            g_pieces.push_back(p), ++made;
+            note();
+        }
+        util::log("flight effects: %d pieces of rubble ready", made);
+    });
+}
+}  // namespace
+
+Settings& settings() { return g_set; }
+Look& look() { return g_look; }
+
+int mark(uint32_t type, Vector3 at, Vector3 up, Vector3 along, float width, float height, float secs, float alpha) {
+    constexpr uint64_t kAdd = 0xDB107A3FA834D989ull;  // ADD_DECAL: type, where, which way it's thrown, its side, size along that side, size across it, ? (1), red, green, blue, alpha, how long (seen in game 2026-12-22)
+    if (!type || !game::nativeOk(kAdd)) return 0;
+    return vh::invoke<int>(kAdd, int(type), at, mul(up, -1.f), along, height, width, 1.f, g_markTint, g_markTint, g_markTint, alpha, secs, FALSE, FALSE, FALSE, FALSE, FALSE);
+}
+
+void ready(Vector3 at) {
+    dustReady();
+    makePieces(at);
+}
+
+void hit(Vector3 at, Vector3 normal, float k, bool landing, double now) {
+    Hit h;
+    h.at = now, h.k = k, h.push = !landing, h.p = at;
+    const float l = len(normal);
+    h.up = l > .5f && normal.z > .4f ? mul(normal, 1.f / l) : v3(0, 0, 1);
+    // The app's sideways and forward axes (its x runs the other way from the game's), laid onto the slope.
+    const Vector3 r = v3(-1, 0, 0);
+    h.right = sub(r, mul(h.up, dot(r, h.up)));
+    h.right = mul(h.right, 1.f / std::max(len(h.right), 1e-3f));
+    const Vector3 a = v3(0, 1, 0);
+    h.ahead = sub(sub(a, mul(h.up, dot(a, h.up))), mul(h.right, dot(a, h.right)));
+    h.ahead = mul(h.ahead, 1.f / std::max(len(h.ahead), 1e-3f));
+    g_dust = h;
+    if (landing && k > .4f && g_set.cracks) {
+        wipeCracks();
+        g_crack = h;
+        makeArms();
+        g_laid = 0, g_out = false;
+    }
+    startDust(now);
+}
+
+void tick(double now) {
+    if (!g_sources.empty()) tickDust(now);
+    if (g_crack.k <= 0.f) return;
+    layCracks();
+    tickPieces(now);
+    if (now - g_crack.at >= 13.) wipeCracks(), g_crack = Hit{};
+}
+
+void clear() {
+    for (Source& s : g_sources) letGo(s);
+    g_sources.clear();
+    wipeCracks();
+    g_dust = g_crack = Hit{};
+    ++g_turn, g_asked = g_out = false;
+    for (Piece& p : g_pieces)
+        if (game::exists(p.o)) game::deleteEntity(p.o);
+    g_pieces.clear();
+    note();
+}
+
+void recoverAfterReload() {
+    char was[4096];
+    const DWORD n = GetEnvironmentVariableA(kLeft, was, sizeof was);
+    SetEnvironmentVariableA(kLeft, nullptr);
+    if (!n || n >= sizeof was) return;
+    for (const char* p = was; *p;) {
+        unsigned long long a = 0, b = 0;
+        if (sscanf(p, "%llx:%llx", &a, &b) != 2) break;
+        Object o;
+        o.a = a, o.b = b;
+        if (game::exists(o)) game::deleteEntity(o);
+        p = strchr(p, ',');
+        if (!p) break;
+        ++p;
+    }
+}
+}  // namespace flightfx

@@ -623,14 +623,17 @@ void labState();    // lab: Hulk Mode's state
 void labAct(const std::string& action);  // lab: kick, grab, stomp, become, normal
 void labHold(const Entity& e);           // lab: grab this car or person
 }  // namespace hulk
-// Superhero (1.19.0): Superman flight with Riptide's own bone-made poses, and Heat Vision (hero.cpp).
+// Superhero: Heat Vision, the Fly key and what flying into things does (hero.cpp); the flying is rfly.
 namespace hero {
 int buildMenu();
 void tick(double now, float dt);
 void draw();
 bool flying();
 bool superpowersJumps();  // the Superpowers mod jumps or flies now: Superhuman's Super Jump waits
-void spUnpatch();        // DllMain detach: the Superpowers mod's import table back (no natives)
+int boneTag(const std::string& name);  // a SKEL_ name -> the game's bone tag
+// Flying into people and cars at *vel (m/s) from `at`: they're thrown, and a car slows you a little.
+void flyInto(const Ped& me, Vector3 at, Vector3* vel);
+void shockwave(Vector3 ground, float speed);  // the superhero landing's: everything round you thrown out
 bool* flightOn();        // Superhuman's Flight toggle (1.19.1: flight lives in Player > Superhuman)
 int flightMenu();        // the Flight Settings page
 std::string howToFly();
@@ -638,6 +641,40 @@ void reset();
 void labState();
 void labAct(const std::string& a, const std::string& b, const std::string& c, const std::string& d, const std::string& e);
 }  // namespace hero
+// Riptide Flight (1.20.0, rfly.cpp): the flying of the Riptide Flight desktop app, in the game: its animations, speeds,
+// turns, landings, controls and camera (rflight.h), and its dust and ground cracks
+// (flightfx.cpp) and sounds (flightsound.cpp).
+namespace rfly {
+bool active();             // you're flying, or landing, with it
+// Every frame. fly: the Fly key went down. airJump: Jump was tapped twice, the second time in the air. stand: how far a
+// standing ped's position is above the ground. blocked: the menu, typing or Builder Mode has the keys.
+void tick(const Ped& me, double now, float dt, bool fly, bool airJump, float stand, bool blocked);
+void afterFrame(double now);
+void reset();
+int buildMenu(bool* doubleJump, int* landForce);  // the Riptide Flight page
+std::string howToFly();
+void labState();
+}  // namespace rfly
+namespace flightfx {
+struct Settings { bool dust = true, cracks = true, rubble = true; float dustAmount = 1.f; int crackLook = 0; };  // crackLook: 0 soft dark cracks, 1 sharp lines, 2 shards only
+Settings& settings();
+void ready(Vector3 at);    // a take-off: what a landing needs is loaded and made, out of sight
+void hit(Vector3 at, Vector3 normal, float k, bool landing, double now);  // dust, and cracks from a landing over .4
+void tick(double now);
+void clear();
+void recoverAfterReload();  // the pieces of ground the copy before an Insert reload left
+// A mark the game itself projects onto the ground: `along` is which way its picture's up points. 0: not made.
+int mark(uint32_t type, Vector3 at, Vector3 up, Vector3 along, float width, float height, float secs, float alpha);
+struct Look { int crackMode; uint32_t crackType; float crackWide; uint32_t roll, dirt; float dustSize; bool dustOnce; };
+Look& look();               // which of the game's marks and particles are used (the lab changes them)
+}  // namespace flightfx
+namespace flightsound {
+enum Sound { Whoosh, TakeOff, Land, Step, kSounds };
+extern float g_volume;      // 0-2, the menu's Flight Sounds
+void ready();               // starts the player, once, in the background
+void play(Sound which, float volume, float rate = 1.f);
+void wind(float speed, float turn, float air, double now);  // every frame while it should be heard
+}  // namespace flightsound
 // Camera: field of view for third and first person, and a fisheye lens (camfov.cpp).
 namespace modman {
 int buildMenu();             // the mod manager (modman.cpp, 1.18.0): Main Menu > Mod Manager, and Pause > Mods
@@ -1132,10 +1169,14 @@ void shutdown(bool processExit);       // DllMain detach: our pose callbacks off
 void simSet(bool on, int who);         // the simulator only: the menu acts as if the game were there (who 0 Jason, 1 Lucia)
 // Riptide 1.19.0 (flightpose.cpp): a pose stage on the same pose hook, run on game threads before the body shape stages.
 std::string useExtraPoseStage(void (*stage)(uintptr_t skel));  // "" when in place; nullptr takes it off
+// Riptide 1.20.1: called on game threads after a character's animation frame is built, and before and after hair, clothes
+// and the helper bones are worked out from one (each gets the game's job). "" when in place.
+std::string useFrameStages(void (*built)(uintptr_t job), void (*beforeCloth)(uintptr_t job), void (*afterCloth)(uintptr_t job));
 uintptr_t skeletonOf(uint64_t pedObj);                  // the ped's skeleton object (the pose routine's first argument)
 int boneIndexOf(uintptr_t skel, const char* name);      // SKEL_ name -> bone index, -1 when absent
 void rebuildSkeleton(uintptr_t skel);                   // object-space transforms from the locals (after writing them)
 }  // namespace bodyshape
+namespace rflight { struct Body; }
 namespace flightpose {
 // Riptide 1.19.0: whole-body flying animation, written into the skeleton like the game's own animation (not on top of
 // it). Poses in flight_anims.ini. Script fiber only.
@@ -1143,6 +1184,20 @@ bool load(bool force = false);         // flight_anims.ini (written with the def
 bool known(const std::string& pose);   // that pose is in flight_anims.ini
 // weights per pose name (0..1, eased by the caller); master = how much of the whole body it takes (0 gives it back)
 void mix(const Ped& me, const std::vector<std::pair<std::string, float>>& weights, float master, float speed);
+// Riptide Flight: one ready-made body (rflight.h). false: the game's skeleton can't be posed (state() says why). The lean
+// of the whole body (tilt and bank, degrees) is the caller's to put on the ped's own rotation; here it only tells how low
+// the legs reach. fit: what this pose needs to stand right.
+struct Fit {
+    float low = -0.95f;                // the lowest point of the legs, from the hips (m, below is negative)
+    float hipHeight = 0.95f;           // the hips over the soles, standing
+    Vector3 hips{};                    // the hips from the ped's own position, in the body's own axes (right, ahead, up)
+};
+bool show(const Ped& me, const rflight::Body& body, double tilt, double bank, float master, Fit* fit);
+// The whole skeleton moved as one from the ped's own place: leaned about the hips and set `up` metres higher. For the
+// moment the game has the ped again and the pose is still easing out; zeros while flying.
+void carry(double tilt, double bank, float up);
+void turnRound();                      // the body was seen facing backwards after all
+void rush(bool fast);                  // hair and clothes hold to the body instead of swinging (far too fast for them)
 void end();                            // given back at once
 bool running();                        // the stage is in place and posing this ped
 std::string state();                   // for the log

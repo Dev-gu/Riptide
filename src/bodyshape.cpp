@@ -353,6 +353,10 @@ const Sig kPoseSigs[] = {
 // The hooked routines' first whole instructions (what the stub runs before jumping on).
 const Sig kPoseRoutine = {kSkelPose, 19, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x28, 0x01, 0x00, 0x00}};
 const Sig kCopyRoutine = {kCopyJob, 16, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38}};
+// Riptide 1.20.1: the job that builds a character's animation frame, and the one that works out hair, clothes and the
+// muscle and roll bones from it (found by VI Emotes, MIT, github.com/skicarver522/VI-Emotes, pose_engine.cpp).
+const Sig kMotionRoutine = {0x0435EC20u, 12, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC}};
+const Sig kClothRoutine = {0x048B0590u, 12, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53}};
 const Sig kPoseJobRoutine = {kPoseJob, 15, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x41, 0x40}};
 
 uintptr_t g_base = 0;
@@ -517,6 +521,8 @@ float sizeNow(uintptr_t ped) {
 constexpr uint64_t kPoseMagic = 0x3145534F504F524Bull;     // "KROPOSE1"
 constexpr uint64_t kCopyMagic = 0x3259504F434F524Bull;     // "KROCOPY2"
 constexpr uint64_t kPoseJobMagic = 0x33424F4A504F524Bull;  // "KROPJOB3"
+constexpr uint64_t kMotionMagic = 0x314E544F4D504952ull;   // "RIPMOTN1"
+constexpr uint64_t kClothMagic = 0x3148544C43504952ull;    // "RIPCLTH1"
 struct Hook {
     uint64_t magic;
     uint64_t target;
@@ -529,14 +535,19 @@ struct Hook {
     uint8_t unwind[12];
     uint8_t stub[0x60];
     uint8_t trampCode[0x40];
+    void* volatile pre;         // void (*)(uintptr_t first argument) before the routine (job hooks only), or null
 };
-struct HookSite { const char* what; const char* env; uint64_t magic; const Sig* sig; Hook* h; };
-HookSite g_sites[3] = {
+// `patch`: bytes replaced by the jump; 0 = the whole signature (a 14-byte absolute jump). The two job hooks replace only
+// the first three pushes (6 bytes) with a near jump, so their stubs live within 2 GB of the game's code.
+struct HookSite { const char* what; const char* env; uint64_t magic; const Sig* sig; Hook* h; size_t patch = 0; };
+HookSite g_sites[5] = {
     {"pose", "KEROSENE_POSE_HOOK", kPoseMagic, &kPoseRoutine, nullptr},
     {"copy job", "KEROSENE_COPY_HOOK", kCopyMagic, &kCopyRoutine, nullptr},
     {"pose job", "KEROSENE_POSEJOB_HOOK", kPoseJobMagic, &kPoseJobRoutine, nullptr},
+    {"motion job", "RIPTIDE_MOTIONJOB_HOOK", kMotionMagic, &kMotionRoutine, nullptr, 6},
+    {"cloth job", "RIPTIDE_CLOTHJOB_HOOK", kClothMagic, &kClothRoutine, nullptr, 6},
 };
-enum { H_POSE, H_COPY, H_POSEJOB };
+enum { H_POSE, H_COPY, H_POSEJOB, H_MOTION, H_CLOTH };
 
 void emit(uint8_t*& p, std::initializer_list<uint8_t> b) { for (uint8_t x : b) *p++ = x; }
 void rel32(uint8_t*& p, const volatile void* target) {
@@ -547,7 +558,7 @@ void rel32(uint8_t*& p, const volatile void* target) {
 // The stub: push rbx; push rsi; sub rsp,28h; mov rbx,rcx; call [tramp] (the routine's first bytes, then on into it);
 // mov rsi,rax; lock inc [busy]; mov rax,[cb]; if rax: mov rcx,rbx; call rax; lock dec [busy]; mov rax,rsi; return.
 // rdx, r8 and r9 reach the routine untouched (it takes no stack arguments: checked in the executable).
-void buildHook(Hook* h, uintptr_t target, size_t patch, uint64_t magic) {
+void buildHook(Hook* h, uintptr_t target, size_t patch, uint64_t magic, bool job) {
     memset(h, 0, sizeof *h);
     h->magic = magic;
     h->target = target;
@@ -561,10 +572,20 @@ void buildHook(Hook* h, uintptr_t target, size_t patch, uint64_t magic) {
     h->tramp = reinterpret_cast<uint64_t>(h->trampCode);
     uint8_t* p = h->stub;
     emit(p, {0x53, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCB});
+    if (job) {  // lock inc [busy]; mov rax,[pre]; if rax: mov rcx,rbx; call rax; mov rcx,rbx (a job takes one argument)
+        emit(p, {0xF0, 0xFF, 0x05});
+        rel32(p, &h->busy);
+        emit(p, {0x48, 0x8B, 0x05});
+        rel32(p, &h->pre);
+        emit(p, {0x48, 0x85, 0xC0, 0x74, 0x05, 0x48, 0x89, 0xD9, 0xFF, 0xD0, 0x48, 0x89, 0xD9});
+    }
     emit(p, {0xFF, 0x15});
     rel32(p, &h->tramp);
-    emit(p, {0x48, 0x89, 0xC6, 0xF0, 0xFF, 0x05});
-    rel32(p, &h->busy);
+    emit(p, {0x48, 0x89, 0xC6});
+    if (!job) {
+        emit(p, {0xF0, 0xFF, 0x05});
+        rel32(p, &h->busy);
+    }
     emit(p, {0x48, 0x8B, 0x05});
     rel32(p, &h->cb);
     emit(p, {0x48, 0x85, 0xC0, 0x74, 0x05, 0x48, 0x89, 0xD9, 0xFF, 0xD0});
@@ -631,9 +652,31 @@ Hook* findHook(const HookSite& s) {
         return nullptr;
     return reinterpret_cast<Hook*>(a);
 }
-// Our jump: jmp [rip+0] to the stub, the rest nops.
+// A page within 2 GB of the game's code, for a stub reached by a near jump.
+void* pageNear(uintptr_t target) {
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    const uintptr_t step = std::max<uintptr_t>(si.dwAllocationGranularity, 0x10000);
+    for (uintptr_t d = step; d < 0x70000000ull; d += step)
+        for (int side = 0; side < 2; ++side) {
+            if (side && target < d + step) continue;
+            const uintptr_t at = (side ? target - d : target + d) & ~(step - 1);
+            MEMORY_BASIC_INFORMATION mi{};
+            if (!VirtualQuery(reinterpret_cast<const void*>(at), &mi, sizeof mi) || mi.State != MEM_FREE) continue;
+            if (void* p = VirtualAlloc(reinterpret_cast<void*>(at), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE)) return p;
+        }
+    return nullptr;
+}
+// Our jump: jmp [rip+0] to the stub (or a near jump, when only a few bytes are replaced), the rest nops.
 void jumpBytes(const Hook* h, uint8_t* out, size_t n) {
     memset(out, 0x90, n);
+    if (n < 14) {
+        const int64_t r = int64_t(reinterpret_cast<uintptr_t>(h->stub)) - int64_t(h->target + 5);
+        const int32_t r32 = int32_t(r);
+        out[0] = 0xE9;
+        memcpy(out + 1, &r32, 4);
+        return;
+    }
     out[0] = 0xFF, out[1] = 0x25;
     out[2] = out[3] = out[4] = out[5] = 0;
     const uint64_t to = reinterpret_cast<uint64_t>(h->stub);
@@ -644,17 +687,18 @@ std::string installHook(int which) {
     HookSite& s = g_sites[which];
     if (!s.h) s.h = findHook(s);
     const uintptr_t target = g_base + s.sig->rva;
+    const size_t patch = s.patch ? s.patch : s.sig->n;
     if (s.h && s.h->installed) {
         uint8_t want[24], now[24] = {};
-        jumpBytes(s.h, want, s.sig->n);
-        if (peek(target, now, s.sig->n) && memcmp(now, want, s.sig->n) == 0) return "";
+        jumpBytes(s.h, want, patch);
+        if (peek(target, now, patch) && memcmp(now, want, patch) == 0) return "";
         return std::string("the game's ") + s.what + " routine was changed by something else";
     }
     if (!sigOk(*s.sig)) return std::string("the game's ") + s.what + " routine isn't what 1.0.2.1 has (another mod may hook it)";
     if (!s.h) {
-        auto* h = static_cast<Hook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        auto* h = static_cast<Hook*>(s.patch ? pageNear(target) : VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
         if (!h) return "no memory for the stub";
-        buildHook(h, target, s.sig->n, s.magic);
+        buildHook(h, target, patch, s.magic, s.patch != 0);
         FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
         if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h))) util::log("bodyshape: %s stub: unwind data not registered (continuing)", s.what);
         char v[40];
@@ -663,9 +707,9 @@ std::string installHook(int which) {
         s.h = h;
     }
     uint8_t jmp[24];
-    jumpBytes(s.h, jmp, s.sig->n);
+    jumpBytes(s.h, jmp, patch);
     int r = -2;
-    for (int tries = 0; tries < 20 && r == -2; ++tries) r = patchCode(target, jmp, s.sig->n, s.sig->n);
+    for (int tries = 0; tries < 20 && r == -2; ++tries) r = patchCode(target, jmp, patch, patch);
     if (r < 0) return r == -1 ? "could not list the game's threads" : r == -2 ? "a game thread stayed inside the routine" : "the game's code can't be changed";
     s.h->installed = 1;
     util::log("bodyshape: %s hook in place at %p (stub %p, %d threads held for the write)", s.what, reinterpret_cast<void*>(target), static_cast<void*>(s.h->stub), r);
@@ -679,6 +723,7 @@ void detachAll(bool wait) {
     for (HookSite& s : g_sites) {
         if (!s.h) s.h = findHook(s);
         if (s.h) InterlockedExchangePointer(&s.h->cb, nullptr);
+        if (s.h && s.patch) InterlockedExchangePointer(&s.h->pre, nullptr);
     }
     if (!wait) return;
     for (HookSite& s : g_sites)
@@ -2057,6 +2102,24 @@ std::string useExtraPoseStage(void (*stage)(uintptr_t)) {
     return "";
 #else
     (void)stage;
+    return "needs the game";
+#endif
+}
+// Riptide 1.20.1: called on the game's threads after it has built a character's animation frame (`built`), and before
+// and after it works out hair, clothes and helper bones from one. "" when both are in place.
+std::string useFrameStages(void (*built)(uintptr_t), void (*beforeCloth)(uintptr_t), void (*afterCloth)(uintptr_t)) {
+#if defined(_WIN32) && defined(_MSC_VER)
+    if (!check()) return g_why.empty() ? std::string("needs game build 1.0.2.1") : g_why;
+    for (int which : {H_MOTION, H_CLOTH}) {
+        const std::string why = installHook(which);
+        if (!why.empty()) return why;
+    }
+    attach(H_MOTION, built);
+    InterlockedExchangePointer(&g_sites[H_CLOTH].h->pre, reinterpret_cast<void*>(beforeCloth));
+    attach(H_CLOTH, afterCloth);
+    return "";
+#else
+    (void)built, (void)beforeCloth, (void)afterCloth;
     return "needs the game";
 #endif
 }

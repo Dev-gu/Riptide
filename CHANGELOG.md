@@ -1,5 +1,67 @@
 # Riptide changelog
 
+## 1.20.4 (2026-12-22)
+
+**Riptide Flight is the flight: one way to fly, clean sound, and both fists up from the first speed boost.**
+
+- Riptide Flight is the only flight now. Flight Style, Classic Flight and the Superpowers Mod page are gone. If you have
+  the Superpowers mod, its powers wait while Riptide's Flight is on and are yours again when it's off.
+- Taking off has no burst of dust, thump or rumble any more, just a rush of air.
+- Double-Tap Jump to Fly and Shockwave Strength moved to the Riptide Flight page.
+- Fixed: the flight's sounds crackling. Several at once were louder than the output can play; they now leave each other
+  room, a slow frame no longer cuts the wind, and the falling bits in the slam's sound are softer.
+- Fixed: at the first speed boost the left arm stopped halfway, pointing down. Both fists go all the way forward at once.
+
+## 1.20.3 (2026-12-22)
+
+**Riptide Flight: normal landings are light and quiet; only flying into the ground slams.**
+
+- New light landing: press Land at any height and you come down, slower and slower, onto one set of toes, then the other
+  foot and the heels. No dust, cracks, shake, rumble or shockwave, and only a soft step, so nobody around you reacts.
+  Sinking to the ground yourself lands the same way.
+- The slam (fist down, dust, cracks, shockwave) now happens only when you fly into the ground. The menu calls it Ground
+  Slam.
+
+## 1.20.2 (2026-12-22)
+
+**Riptide Flight: dust and cracks you can see, in the game's world.**
+
+- Dust: a hard landing bursts a ring of tan and grey dust and bits of concrete out of the ground; take-offs and soft
+  landings raise a lighter one. 1.20.1's was mostly blowing leaves.
+- Cracks: made with the game's own ground marks, spreading out from under you, with black shards where the ground broke.
+  1.20.1's didn't show at all. Crack Look now has Dark Cracks, Sharp Lines and Shards Only.
+- Fixed: the body could still turn round for a moment at take-off when the character happened to stand twisted.
+
+## 1.20.1 (2026-12-22)
+
+**Riptide Flight: the body stays in one piece, hair and clothes follow it, real dust and cracks, and sound.**
+
+- Fixed: the body stretching (worst in landings), a bent spine, and the torso spinning round. The spine has its own root
+  in this game, which the hips used to be moved away from; and the whole body's lean is now the character's own.
+- Fixed: hair, clothes and muscles tearing about in the air. The pose now goes into the game's animation before they are
+  worked out from it, and at boost speed they hold to the body instead of being thrown round.
+- Dust is the game's own dust in the world, and cracks are marks the game puts on the ground, with broken pieces of it
+  pushed up along them. Neither is drawn over the picture any more. Crack Look and Broken Ground are in the menu.
+- Sounds: wind that grows with your speed, the roar and whoosh of a boost, take-offs and landings (Flight Sounds).
+- Arms are held further out from the body in every move and drift, lag and settle more like real ones (Tuning > Arms
+  Out). The desktop app has all of this too.
+
+## 1.20.0 (2026-12-22)
+
+**Riptide Flight: the flying of the Riptide Flight desktop app, in the game.**
+
+- Riptide Flight (Player > Superhuman > Riptide Flight), on by default: hover, cruise, side cruise left and right,
+  flying back, climbing and sinking, boost with four speeds, banked turns, hard left and hard right, straight up, dives,
+  hard stops, take-off, soft landings and hero landings, with the app's speeds, controls and camera. It poses the
+  character's own skeleton, from the same numbers as the app (tests/rflight_test.cpp compares the two).
+- Dust rolls out from under you as you take off and land, and a hard landing cracks the ground for 12 seconds.
+- Tuning (boost arms, quickness, looseness, hover movement, lean, wind) is shared with the app, both ways, while the
+  game runs.
+- Keyboard and controller: double-tap Jump or the Fly key takes off and lands; Shift / left stick click boosts; E or
+  double-tap A goes faster; holding A / D or the stick all the way while boosting is a hard turn.
+- Flight Style: Classic keeps what flew before (the Superpowers mod when it's installed, or Riptide's first flight).
+- Hitboxes and everything else drawn in the world stays in place when the camera tips.
+
 ## 1.19.0 (2026-12-21)
 
 **Superhero flight, works with ForestHue's Superpowers mod, Garage Delivery, a mod manager, Hulk Limb Bursts, and

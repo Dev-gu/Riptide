@@ -36,3 +36,11 @@ BEGIN
         VALUE "Translation", 0x0409, 1200
     END
 END
+
+// Riptide Flight's sounds (flightsound.cpp: the numbers), from tools/gen_flight_sounds.py. 10: RCDATA.
+2001 10 "sounds/wind.wav"
+2002 10 "sounds/rush.wav"
+2003 10 "sounds/whoosh.wav"
+2004 10 "sounds/takeoff.wav"
+2005 10 "sounds/land.wav"
+2006 10 "sounds/step.wav"
