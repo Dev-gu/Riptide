@@ -22,6 +22,7 @@ struct Options {
     bool shoves = true;       // a melee move that meets someone without a hit still throws them
     bool noDisarms = true;    // people right next to you put their weapon away: punches and kicks only
     bool fistsOnly = true;    // guns that join you in a fight are removed
+    bool unbreakableGrab = false;  // the game's own grab (grab.cpp): nobody pushes you off, choke and slam at once
     bool ownHitGuard = true;  // your own hits (and the dent blast) can't knock you down
     // Super Jump
     bool jumpNoDamage = true;  // no damage until you've landed

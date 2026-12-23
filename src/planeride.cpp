@@ -210,6 +210,8 @@ Carried g_plane;
 std::vector<Carried> g_wrecks;    // blown up and left behind
 std::shared_ptr<Search> g_search;
 uint64_t g_model = 0;
+bool g_checked = false;           // the hold was looked at again from close by
+int g_wrong = 0;                  // how often it was not where it should be
 bool g_found = false, g_none = false;  // its holds are known; there are none
 int g_way = 1;                    // on top of something: 1 facing its nose, -1 its tail (on a hood)
 double g_side = 1, g_k = 1, g_left = 0, g_burnt = 0, g_fuse = 0, g_after = 0, g_held = -1, g_caught = -1;
@@ -478,11 +480,37 @@ void letFly(Carried& p) {  // the game has it back
     ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(reinterpret_cast<Any>(&e));
 }
 bool g_wet = false;  // what worldHit met last was water
+Entity g_rides, g_other;  // the plane you are on or watch falling, and its double: no world ray stops at them
+#ifdef KEROSENE_LAB
+double g_ownSaid = 0;
+bool g_nameIt = false;
+#endif
 bool worldHit(const Entity& but, const V& from, const V& to, V* at, V* n) {
     Vector3 h, m;
     // Not loose things (16): the blast throws the plane's own pieces ahead of it.
-    const bool hit = game::rayHit(toGame(from), toGame(to), 1, but, nullptr, &h, &m);
-    if (hit) *at = toSim(h), *n = toSim(m);
+    // Nor the plane itself, its double or any other vehicle: a big plane's inside can answer such a ray too.
+    // An airliner has parts that are things of their own and fall along with it: what moves or hangs on something isn't ground.
+    bool hit = false;
+    V a = from;
+    for (int i = 0; i < 6; ++i) {
+        Entity e;
+        if (!game::rayHit(toGame(a), toGame(to), 1, but, &e, &h, &m)) break;
+        const V on = toSim(h);
+        const bool own = e.a && (e == g_rides || e == g_other || (game::exists(e) && (ENTITY::IS_ENTITY_A_VEHICLE(e) ||
+                                 (ENTITY::GET_ENTITY_TYPE(e) == 3 && (ENTITY::IS_ENTITY_ATTACHED(e) || ENTITY::GET_ENTITY_SPEED(e) > 3)))));
+#ifdef KEROSENE_LAB
+        if (own && g_now > g_ownSaid) g_ownSaid = g_now + 1, util::log("lab: a world ray met %s, %.1f m from its start: passed", e == g_rides ? "the plane you see" : e == g_other ? "the double" : "a vehicle", length(sub(on, from)));
+#endif
+#ifdef KEROSENE_LAB
+        if (!own && g_nameIt) util::log("lab: that ray met %llX:%llX, exists %d, type %d, model %llX, at %.1f of %.1f m, facing %.2f %.2f %.2f", (unsigned long long)e.a, (unsigned long long)e.b, int(game::exists(e)),
+                                        game::exists(e) ? ENTITY::GET_ENTITY_TYPE(e) : -1, (unsigned long long)(game::exists(e) ? game::modelOf(e) : 0), length(sub(on, from)), length(sub(to, from)), m.x, m.y, m.z);
+#endif
+        if (!own) { hit = true, *at = on, *n = toSim(m); break; }
+        const V left = sub(to, on);
+        const double l = length(left);
+        if (l < .06) break;
+        a = on + left * (.05 / l);
+    }
     g_wet = false;
     double w;  // Rays go through water.
     if (from.y > to.y && waterAt(to, &w) && to.y < w && from.y > w - 6 && (!hit || at->y < w)) *at = from + sub(to, from) * clampd((from.y - w) / (from.y - to.y), 0, 1), *n = {0, 1, 0}, g_wet = true;
@@ -585,6 +613,7 @@ bool fall(Carried& p, double dt, V* at, V* n) {
     p.t += dt;
     read(p, body);
     g_apart = p.e, g_apartUntil = g_now + 2;
+    g_rides = p.e, g_other = p.doubled ? g_double.e : Entity{};
     if (p.looks < 3 && length(p.vel) < length(p.was) * .5) {  // let go of this very frame: the speed it had hasn't reached it yet
         ENTITY::SET_ENTITY_VELOCITY(body, toGame(p.was));
         p.vel = p.was, p.v = length(p.vel);
@@ -603,7 +632,6 @@ bool fall(Carried& p, double dt, V* at, V* n) {
     // --- has it hit? Its hull does, not the box round it: nose, tail, belly, back and half the wings, from where each of
     // them was at the last look to where it is now. The game keeps it out of the ground, so a little further than that.
     const Axes a = p.axes();
-    const V mid = a.out((p.high + p.low) * .5);
     g_wet = false;
     bool met = false;
     if (t - p.dead > .12) {
@@ -617,10 +645,13 @@ bool fall(Carried& p, double dt, V* at, V* n) {
         double w;
         for (int k = 0; k < 8 && !met; ++k) {
             const V& q = hull[k];
-            const V now = a.out(q), out = unit(sub(now, mid)), from = p.has0 ? p.at0.out(q) : now;
+            const V now = a.out(q), from = p.has0 ? p.at0.out(q) : now;
             const V way = length(sub(now, from)) > .05 ? unit(sub(now, from)) : V{0, -1, 0};
             if (waterAt(now, &w) && now.y < w && now.y > w - 30) { *at = {now.x, w, now.z}, *n = {0, 1, 0}, met = g_wet = true; }
-            else if (worldHit(body, mid, now + out * more, at, n) || (p.has0 && worldHit(body, from, now + way * more, at, n)) || (bumped && worldHit(body, now + V{0, .5, 0}, now + V{0, -more, 0}, at, n))) met = true;
+            else if ((p.has0 && worldHit(body, from, now + way * more, at, n)) || (bumped && worldHit(body, now + V{0, .5, 0}, now + V{0, -more, 0}, at, n))) met = true;
+#ifdef KEROSENE_LAB
+            if (met) { V x, y; const bool wet = g_wet; g_nameIt = true, worldHit(body, from, now + way * more, &x, &y), worldHit(body, now + V{0, .5, 0}, now + V{0, -more, 0}, &x, &y), g_nameIt = false, g_wet = wet; }
+#endif
             if (met) p.touched = util::fmt("%s, %s, facing up %.2f, speed %.0f to %.0f m/s", kPart[k], bumped ? "touching" : "no touch felt", n->y, length(before), length(p.vel));
         }
         p.still = length(p.vel) < 1.5 && length(p.turning) < .5 ? p.still + dt : 0;
@@ -841,6 +872,20 @@ double usualYaw() {  // from the outside and a little behind
 }
 double usualPitch() { return (lying(g_plane.kind) ? -15 : g_hold.top ? -20 : -9) * kD; }
 double usualBack() { return g_hold.big ? 5.6 : 4.8; }
+// The last look before you catch on: from outside to where the hold is. The hull there has to be where the hold says.
+bool outside(const Entity& plane, const Ped& me) {
+    const Axes h = holdAxes(g_plane);
+    double most = 0;
+    int met = 0;
+    for (const V& at : {V{0, 0, 0}, V{.2, -.1, 0}, V{-.2, -.1, 0}, V{0, -.35, 0}}) {
+        V p, n;
+        if (!lineHit(plane, me, h.out(at + V{0, 0, -2.2}), h.out(at + V{0, 0, .8}), &p, &n)) continue;
+        ++met, most = std::max(most, -h.in(sub(p, h.o)).z);  // how far the skin is outside of the hold
+    }
+    if (met && most < .4) return true;
+    util::log("plane ride: the hold is wrong (%d of 4 rays met the hull, up to %.2f m outside of it), looking again", met, most);
+    return false;
+}
 void viewpoint(const Ped& me) {  // round a wing or a strut, if one is in the way
     const Axes h = holdAxes(g_plane);
     const V at = h.o + h.dir(g_hold.rest * g_k) + V{0, .3, 0};
@@ -861,6 +906,15 @@ void viewpoint(const Ped& me) {  // round a wing or a strut, if one is in the wa
         }
 }
 void look(const Ped& me) {  // for the holds
+    if (g_found && !g_checked && length(sub(g_pos, holdAxes(g_plane).o)) < 14) {
+        g_checked = outside(g_plane.e, me);
+        if (!g_checked) {
+            g_known.erase({g_model, slot()});
+            g_found = false, g_retry = g_t;
+            if (++g_wrong > 3) { g_none = true; return; }  // rather none than one inside of it
+            provisional();
+        }
+    }
     if (g_found || (!g_search && g_t < g_retry)) return;
     if (!g_search) {
         if (const auto it = g_known.find({g_model, slot()}); it != g_known.end() && std::fabs(it->second.k - g_k) < .005) {
@@ -888,6 +942,16 @@ void look(const Ped& me) {  // for the holds
     }
     if (!serve(*g_search, g_plane.e, me, 2.2)) return;
     Known n{g_k, g_search->ok, g_search->holds};
+    const double way_ = length(sub(g_pos, g_plane.axes().out(g_eye)));
+    // From far away the game has only a rough shape for it, or half of one: a hold found on that can lie inside the hull, and it
+    // would be kept for every plane of its kind. And nobody lies on top of a fighter with the pilot's head well above him.
+    const bool rough = g_search->met * 6 < g_search->rays, sunk = n.ok && n.holds.top && !lying(g_plane.kind) && n.holds.o.y < g_eye.y - .7;
+    if (n.ok && ((rough && way_ > 25) || sunk) && g_t < 6) {
+        util::log("plane ride: a hold seen from %.0f m isn't good enough (%d of %d rays met it, height %.2f), looking again closer by", way_, g_search->met, g_search->rays, n.holds.o.y);
+        g_search.reset(), g_retry = g_t + .15;
+        return;
+    }
+    if (sunk) n.ok = false;
     if (const double far_ = length(sub(g_pos, g_plane.axes().out(g_eye))); !n.ok && (far_ > 30 || !g_search->met || (far_ > 12 && g_search->met * 8 < g_search->rays)) && g_t < 6) {  // too far away the game has no shape for it yet (a car's can come as late as 20 m)
         util::log("plane ride: no hold seen from %.0f m (%d of %d rays met it), looking again closer by", far_, g_search->met, g_search->rays);
         g_search.reset(), g_retry = g_t + .15;
@@ -962,7 +1026,7 @@ bool lock(const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hi
     g_side = fighter(g_model) || lying(kind) || from_.x >= 0 ? 1 : -1;
     g_way = lying(kind) && from_.z > g_eye.z ? -1 : 1;  // from the front: on the hood
     take(g_plane, e, g_side);
-    g_stage = Stage::In, g_t = 0, g_found = g_none = false, g_locked = false, g_free = g_keep = false, g_after = 0, g_burnt = 0, g_fuse = 0, g_burning = false;
+    g_stage = Stage::In, g_t = 0, g_found = g_none = g_checked = false, g_wrong = 0, g_locked = false, g_free = g_keep = false, g_after = 0, g_burnt = 0, g_fuse = 0, g_burning = false;
     g_hits = g_asked = 0, g_lastMove = -1, g_held = -1, g_was = true, g_caught = -1, g_shake = 0, g_retry = 0, g_seeYaw = g_seePitch = 0;
     static const int kFew[] = {1, 2, 2, 3, 3}, kMore[] = {1, 2, 3, 3, 4, 5};
     g_blows = features::strengthLevel() >= 2 ? kFew[roll(5)] : kMore[roll(6)];

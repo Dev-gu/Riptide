@@ -80,6 +80,8 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+#include "grab.h"
+#include "sh_powers.h"
 namespace labhull { void run(const std::vector<std::string>& t); }  // lab_hull.cpp
 namespace flightfx { extern float g_markTint; }  // flightfx.cpp
 namespace features { void labLimbs(int spinMode); void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
@@ -1183,6 +1185,9 @@ void run(const std::vector<std::string>& lines) {
                 WAIT(500);
                 report("after");
             }
+        } else if (cmd == "grab") {  // grab watch 0|1: logs every step of the game's own grab
+            if (arg(1) == "set") features::options().unbreakableGrab = arg(2) != "0";  // grab set 0|1: the setting itself, not saved
+            else grab::labWatch(arg(2) != "0");
         } else if (cmd == "native") {
             // native 0xID args...: raw native call. me = player ped, veh = your vehicle (2 cells each), $r = the last result, &N = zeroed 256-byte buffer N, -N / 0xN / N = one cell
             nativeInit(parseU64(arg(1)));

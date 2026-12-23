@@ -23,6 +23,8 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 - **A steady grip**: hold on to a plane or helicopter as it falls and you no longer shake or slide off it.
 - **The menu's buttons never make you fly**: opening or closing the menu with the controller doesn't take off or land any more.
 - **Garage Delivery** gives cars their right paint, and the parts of the special version they were bought as.
+- **Unbreakable Grab** (1.22.1, off by default): nobody pushes you off in the game's own grab. Choke and slam people at once,
+  also with several people around you.
 
 ## What's new in 1.21
 

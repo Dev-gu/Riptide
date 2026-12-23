@@ -1,5 +1,19 @@
 # Riptide changelog
 
+## 1.22.1 (2026-12-23)
+
+**You no longer end up inside a jet, and a new option: nobody pushes you off when you grab them.**
+
+- Fixed: landing on a jet could put you inside it, with a broken pose. From far away Riptide could take a spot inside the
+  hull for a place to hold on to. It now looks again closer by, checks every hold from the outside, and forgets a bad one.
+- Fixed: an airliner that blew up could count as crashed while still high in the air, because of its own falling parts. You
+  now stay on it until it really hits.
+- New: Player > Superhuman > Fighting > Unbreakable Grab, off by default. It works with the game's own grab (hold R, or the
+  right trigger), with Super Strength off. Nobody pushes you off any more. Keep holding to choke them at once, let go to drop
+  them, left click or X to slam them and hold them down. It also works on police and in fights with several people: a held
+  button always grabs, their friends' punches don't hurt you while you hold someone, and if a punch knocks you out of a choke
+  you go straight back into it. Bullets, cars and falls still count.
+
 ## 1.22.0 (2026-12-23)
 
 **All new sounds, a steady grip on falling planes, and the menu's buttons never make you fly.**

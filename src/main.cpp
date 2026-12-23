@@ -2,6 +2,7 @@
 // waits; the worker fiber (jobs.cpp) runs anything that has to wait for the game. Only one copy of Riptide runs a
 // game (instance.cpp): any other copy's UI fiber waits in instance::waitForTurn and does nothing.
 #include "kerosene.h"
+#include "grab.h"
 #include "money.h"
 #include "notracker.h"
 #include "persist.h"
@@ -315,6 +316,7 @@ void uiMain() {
             PERF("game::trackAim", game::trackAim(now));
             PERF("player::tick", player::tick(now));
             PERF("superhuman::tick", superhuman::tick(now));
+            PERF("grab::tick", grab::tick(now));
             PERF("hulk::tick", hulk::tick(now));
             PERF("hero::tick", hero::tick(now, dt));
             PERF("delivery::tick", delivery::tick());

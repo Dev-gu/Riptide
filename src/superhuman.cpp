@@ -51,6 +51,8 @@ const Flag kFlags[] = {
     {"head_bursts", "Hulk Head Bursts", &features::Options::headBursts, kFighting, "At Hulk strength, every punch to the face bursts the person's head (it kills them)."},
     {"limb_bursts", "Hulk Limb Bursts", &features::Options::limbBursts, kFighting, "At Hulk strength, every other punch or kick bursts the arm or leg it hits, or the one closest to it (it kills them)."},
     {"punches_kill", "Punches Can Kill", &features::Options::punchesKill, kFighting, "No one-hit kills: every punch throws them, and about the third (the second to the head) kills. Off: never kills."},
+    {"unbreakable_grab", "Unbreakable Grab", &features::Options::unbreakableGrab, kFighting,
+     "The game's own grab (hold R or the right trigger): nobody pushes you off, even mid-fight. Keep holding to choke, left click or X to slam them. Works with Super Strength off: its punches use the same buttons."},
     {"heavy", "Heavy Body", &features::Options::heavy, kBody, "You weigh several times a normal person (Advanced > Body Weight)."},
     {"jump_no_damage", "Super Jump: No Landing Damage", &features::Options::jumpNoDamage, kBody,
      "Nothing hurts you from take-off to landing."},
@@ -183,7 +185,7 @@ int buildMenu() {
         m.list(p.levelName, &g_s.level[p.f], lv, std::string("How strong ") + p.name + " is. Takes effect at once.", persist);
     }
     m.link("Throwing & Cars", pages[kThrowing], "What Super Strength throws, pushes and dents.")
-        .link("Fighting", pages[kFighting], "Blood, killing punches, head and limb bursts.")
+        .link("Fighting", pages[kFighting], "Blood, killing punches, head and limb bursts, and a grab nobody breaks.")
         .link("Body, Jump & Run", pages[kBody], "Heavy body, jump safety, endless stamina.")
         .link("Advanced", adv, "Body weight, throw forces, dent size, and jump power.")
         .action("Restore Defaults", "Every Superhuman setting back to how the mod first played (Super Strength and Invincibility on).", [] {
