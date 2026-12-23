@@ -336,6 +336,9 @@ void fit(const Vehicle& v, uint32_t slot, uint32_t item, bool anyPart);
 void beginBatch(const std::string& what);
 void endBatch();
 void forgetCar();  // read the car's mod component again (after a preset changed its kit)
+// 1.21.0, Garage Delivery: the same fit with no check queued and no notification (the caller reads it back itself).
+bool fitNow(const Vehicle& v, uint32_t slot, uint32_t item);  // false: the slot can't be changed at all
+bool hasPart(const Vehicle& v, uint32_t slot, uint32_t item);  // read back: in its slot, or on the car's part list
 // Spawn by Hash (0.12.0): a part by its item hash.
 uint32_t slotOf(uint32_t item);  // the slot the game puts it in (0: not a mod part, or unknown off build 1.0.2.1)
 bool named(uint32_t item);       // vehicle_parts.txt names it
@@ -579,8 +582,11 @@ namespace weatherfix { void addItems(int timeMenu); void tick(double now); bool 
                        void testUseImage(void* base); void holdSeason(int rank);
                        int missionNow(); }  // 0.13.1: 1 a mission or activity runs, 0 none, -1 can't tell (not 1.0.2.1)
 // No Restricted Areas (World > Restricted Areas, EXP): the neighbourhood's limits on you lifted (src/restricted.cpp)
-namespace restricted { void addItems(int worldMenu); void tick(double now); void off(); void shutdown(bool processExit); }
-namespace world     { int buildWorld(int timeM); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags); }
+namespace restricted { void addItems(int worldMenu); void tick(double now); void off(); void shutdown(bool processExit);
+void ownInputs(bool melee, bool jump); }  // Riptide's own moves hold the attack (and jump) buttons back: don't lift that
+namespace world     { int buildWorld(int timeM); int buildTime(); int buildMission(); void tick(double now); void reset(); void labArea(float r, uint32_t flags);
+float speed();                 // how fast the game's time runs right now (1: normal)
+void holdSpeed(float speed); }  // another speed for as long as it isn't 0 (the fight scene's slow motion)
 namespace freecam {
 int buildMenu();
 void ghostRow(ui::Menu& m);   // Ghost Observer Mode (after the No Clip rows in Free Cam & No Clip)
@@ -629,11 +635,14 @@ int buildMenu();
 void tick(double now, float dt);
 void draw();
 bool flying();
+int laserPower();         // % Laser Damage; -1: the laser eyes are switched off
+bool laserAim(Vector3* dir);  // locked on to something: the way your eyes burn (false: where the camera looks)
 bool sideCamera();        // the camera moves to the side while the laser eyes burn in flight
 bool superpowersJumps();  // the Superpowers mod jumps or flies now: Superhuman's Super Jump waits
 int boneTag(const std::string& name);  // a SKEL_ name -> the game's bone tag
 // Flying into people and cars at *vel (m/s) from `at`: they're thrown, and a car slows you a little.
 void flyInto(const Ped& me, Vector3 at, Vector3* vel);
+void throwAt(const Entity& e, Vector3 v, Vector3 turn = {});  // a person or car sent off at v (m/s), turning over (rad/s)
 void shockwave(Vector3 ground, float speed);  // the superhero landing's: everything round you thrown out
 bool* flightOn();        // Superhuman's Flight toggle (1.19.1: flight lives in Player > Superhuman)
 int flightMenu();        // the Flight Settings page
@@ -645,8 +654,20 @@ void labAct(const std::string& a, const std::string& b, const std::string& c, co
 // Riptide Flight (1.20.0, rfly.cpp): the flying of the Riptide Flight desktop app, in the game: its animations, speeds,
 // turns, landings, controls and camera (rflight.h), and its dust and ground cracks
 // (flightfx.cpp) and sounds (flightsound.cpp).
+// Riptide Motion, the animation engine under the flight and the fighting (1.21.0): poses of Riptide's own, written into the
+// character's skeleton (flightpose), played by rfly (flying) and strike (punches, kicks and abilities with Super Strength).
+namespace strike {
+// Every frame, before the flight. stand: as rfly's. flying: the flight has the body, or is about to.
+void tick(const Ped& me, double now, float dt, float stand, bool flying, bool blocked);
+bool active();             // a move is playing
+uint32_t hiddenButtons();  // the pad's buttons that are a move now, kept from the game (XInput bits)
+void reset();
+int buildMenu();           // the Fighting Moves page
+void labMove(const std::string& name);
+}  // namespace strike
 namespace rfly {
 bool active();             // you're flying, or landing, with it
+bool busy();               // it has the body: flying, or the pose still easing out
 // Every frame. fly: the Fly key went down. stand: how far a
 // standing ped's position is above the ground. blocked: the menu, typing or Builder Mode has the keys.
 void tick(const Ped& me, double now, float dt, bool fly, float stand, bool blocked);
@@ -660,17 +681,23 @@ std::string howToFly();
 void labState();
 }  // namespace rfly
 namespace flightfx {
-struct Settings { bool dust = true, cracks = true, rubble = true; float dustAmount = 1.f; int crackLook = 0; };  // crackLook: 0 soft dark cracks, 1 sharp lines, 2 shards only
+struct Settings { bool dust = true, cracks = true, rubble = true; bool spray = true; float dustAmount = 1.f; int crackLook = 0; };  // crackLook: 0 soft dark cracks, 1 sharp lines, 2 shards only
 Settings& settings();
-void ready(Vector3 at);    // a take-off: what a landing needs is loaded and made, out of sight
-void hit(Vector3 at, Vector3 normal, float k, bool landing, double now);  // dust, and cracks from a landing over .4
+void ready(Vector3 at);    // a take-off, or a fight: what a landing needs is loaded and made, out of sight
+void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float crack = -1);  // dust, and cracks from a landing over .4
 void tick(double now);
+// Every frame of the flight. me: your feet; water: how high it stands under you (under -1e4: there is none).
+void overWater(const Vector3& me, const Vector3& vel, float water, double now, float dt);
 void clear();
 void recoverAfterReload();  // the pieces of ground the copy before an Insert reload left
 // A mark the game itself projects onto the ground: `along` is which way its picture's up points. 0: not made.
 int mark(uint32_t type, Vector3 at, Vector3 up, Vector3 along, float width, float height, float secs, float alpha);
 void scorch(Vector3 at, Vector3 normal, Vector3 along, float size, float secs);  // a dark burn
 struct Look { int crackMode; uint32_t crackType; float crackWide; uint32_t roll, dirt; float dustSize; bool dustOnce; };
+// The ring of dust round a ground smash or a clap (hit() with a crack of 0 or more): `waves` waves of `puffs` bursts from
+// `first` to `last` (s), size and alpha against the app's, colour, and how far ahead of its time a wave goes off.
+struct Ring { int waves = 6, puffs = 9; float first = .02f, last = .45f, lead = .3f, size = .3f, alpha = .45f, r = .9f, g = .78f, b = .62f; uint32_t type = 0; };
+Ring& ring();               // the lab changes it
 Look& look();               // which of the game's marks and particles are used (the lab changes them)
 }  // namespace flightfx
 namespace laser {           // the laser eyes' beams (laser.cpp): light of Riptide's own in the game's picture, behind what hides it
@@ -683,17 +710,29 @@ struct Look {
     bool debug = false;     // a metre grid on the world instead
 };
 Look& look();
-void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt);
+// along: what they burn moves with you (the plane you hold on to), so it is drawn where it was when the frame's eyes were.
+// The ring round what the laser eyes are locked on to. Every frame before tick(); seen: 0 to 1, 0 is none.
+struct Ring {
+    Vector3 at{};               // its middle
+    float wide = 1, high = 1;   // m from there to its edge, as the camera sees it
+    float room = 0;             // m the target itself may stand out in front of its middle
+    float heat = 0;             // 0 to 1: how much of it is filled
+    float seen = 0, flash = 0;
+};
+void ring(const Ring& r);
+void ring(const Vector3& at, float radius, float fill);  // the same for anything else, for this frame: it fades out once this is no longer called
+void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt, bool along = false);
 void burn(Vector3 hit, Vector3 normal, double now);  // every frame they burn what doesn't move
 void clear();
 std::string state();
 void labDump();
 }  // namespace laser
 namespace flightsound {
-enum Sound { Whoosh, TakeOff, Land, Step, kSounds };
+enum Sound { Whoosh, TakeOff, Land, Step, Punch, Punch2, Punch3, Metal, Metal2, Clap, Glass, Glass2, Blast, kSounds };
 extern float g_volume;      // 0-2, the menu's Flight Sounds
 void ready();               // starts the player, once, in the background
-void play(Sound which, float volume, float rate = 1.f);
+void play(Sound which, float volume, float rate = 1.f);  // your own: always near
+void playAt(Sound which, const Vector3& at, float volume = 1.f, float rate = 1.f);  // out in the world: quieter, duller and later the further off
 void wind(float speed, float turn, float air, double now);  // every frame while it should be heard
 void laser(bool on, double now);  // the laser eyes' hum
 }  // namespace flightsound
@@ -965,6 +1004,8 @@ void shutdown();    // DllMain detach: its thread stops (no natives)
 void drawPhone(double now);  // 0.14.2 (#257): the ScooterBros card, every frame on the UI fiber (game build 1.0.2.1)
 uint64_t scooterShown();     // 1.19.0: the model ScooterBros highlights now (0: none), for Garage Delivery
 uint64_t scooterLast();      // 1.19.0: the last one it highlighted this session
+struct ScooterCar { uint64_t model = 0; uint32_t record = 0, variant = 0, saveKey = 0; };  // 1.21.0: the very car, not just its model
+ScooterCar scooterCar();     // the one highlighted now, else the last one
 }
 // Garage Delivery (delivery.cpp, 1.19.0): the cars you own (your save's garage items), brought to you free.
 namespace delivery {
@@ -1199,6 +1240,7 @@ int boneIndexOf(uintptr_t skel, const char* name);      // SKEL_ name -> bone in
 void rebuildSkeleton(uintptr_t skel);                   // object-space transforms from the locals (after writing them)
 }  // namespace bodyshape
 namespace rflight { struct Body; }
+namespace rfight { struct Rig; }
 namespace flightpose {
 // Riptide 1.19.0: whole-body flying animation, written into the skeleton like the game's own animation (not on top of
 // it). Poses in flight_anims.ini. Script fiber only.
@@ -1218,6 +1260,7 @@ bool show(const Ped& me, const rflight::Body& body, double tilt, double bank, fl
 // The whole skeleton moved as one from the ped's own place: leaned about the hips and set `up` metres higher. For the
 // moment the game has the ped again and the pose is still easing out; zeros while flying.
 void carry(double tilt, double bank, float up);
+bool rig(const Ped& me, rfight::Rig* out);  // where this body's joints sit, for rfight.h; false: can't tell
 void turnRound();                      // the body was seen facing backwards after all
 void wind(bool on, Vector3 v);          // hair and clothes move as if the body went at v (m/s), whatever its real speed
 void end();                            // given back at once

@@ -1,5 +1,54 @@
 # Riptide changelog
 
+## 1.21.0 (2026-12-22)
+
+**Riptide Motion: Super Strength fights with moves of its own, and has three new abilities.**
+
+- The animation engine under the flight is called Riptide Motion now, because it does more than fly. Player > Superhuman >
+  Riptide Motion has Flight and the new Fighting Moves.
+- With Super Strength on and nothing in your hands, attacking plays Riptide's own punches and kicks: cross, hook, uppercut
+  and kick, in a random order. Tap for one after another, or hold to keep going; each move starts from wherever the last one
+  left your feet. A planted foot never slides, the weight comes from the legs and hips, and the fist or foot lands exactly on
+  the head, chest or car door it is for.
+- Every move stays on its target until it lands, also when they walk or drive off. A hook sends them sideways, an uppercut up.
+- The game's own melee moves no longer play then, so there are no disarms and no guns snatched. The switches for that (No
+  Disarms, No Guns From Fights, Shoves Throw Too, Your Hits Can't Knock You Down) are gone: it's always so.
+- Three abilities are mixed in by themselves, with no extra buttons, when they suit the fight. Ground Smash puts both fists
+  into the ground, breaks it and throws everything round you. Thunderclap blows away everyone and everything in front of
+  you. Dash Punch rushes at a person or car that is out of reach.
+- Each ability has a switch in Fighting Moves.
+- Arms, hands and fingers trail behind a swing and settle after it, chest and head feel every stop and start, and the wrist
+  stays in line with the forearm as a punch lands, on an arm that is almost straight.
+- New sounds, all of them knocks and cracks without a bass note: a faster-than-sound punch on a body, a heavy, dull crunch
+  for a fist on a vehicle, the thunderclap, and concrete breaking with rubble coming down for Ground Smash and for flying into the ground.
+- Laser eyes blow up a car in about a third of a second, a plane or helicopter in half of one and a truck or bus in 0.6 s (it
+  was over a second for all), and it smokes at once. Laser Damage now sets that speed too; at 0% vehicles come to no harm.
+- Grab planes in flight: look at one and press X. You fly up to it, take hold of it next to the cockpit and hang on, hair and
+  clothes in the wind. Every X is another blow at the cockpit (a straight punch, a hammer fist or a swing on one hand, never
+  the same twice); after one to five of them both fists blow it up. Hold X and your laser eyes burn it until it does. You
+  stay on it while it goes down in flames and jump off with Space or A, or by yourself just before it hits the ground.
+- That works on every plane: Riptide finds its shape and takes hold behind the cockpit of small planes and jets, by the nose
+  of an airliner and on top of a fighter. Player > Superhuman > Riptide Motion > Flight > Grab Vehicles switches it off.
+- The same goes for helicopters, boats, cars, trucks and buses. You hold on to a helicopter next to its door; blown up, it
+  spins down with you. On a car or boat you land on the hood in front of the windshield, or on the roof when you come from
+  behind. A car brakes under you, nods on its springs under your fists and is thrown up when it blows; a boat keeps going.
+- Laser eyes lock on by themselves. While you hold the key the beams go for the best target in front of you that you can see
+  (people, cars, planes, helicopters, boats) and stay on it as it moves, also through short cover. When it is done they
+  swing over to the next one. Look clearly away to let go, or straight at another one to switch.
+- A thin red ring goes round what they are locked on to: it snaps on, turns slowly, and fills up until the target blows. It
+  is drawn inside the game's picture like the beams, so things in front hide it, and it needs DLSS on too. Auto Lock and
+  Lock Indicator on the Superhero page switch them off.
+- Riptide's own sounds have a place in the world now: the further away, the quieter, the duller and the later they reach
+  you, from the side they come from. A plane that comes down far away is a distant thud.
+- Fly low and fast over water and the air you push along tears spray off it: two rows that open into a V behind you, with a
+  plume in the middle when you are very low. Flight > Water Spray switches it off.
+- A punch the game still starts by itself with Super Strength on is replaced by one of Riptide's, or hits as hard as one.
+- Garage Delivery lists every garage and storage, with each car on its own row, also when you have two of the same. Delivered
+  cars come with their own paint, wheels and tuning parts, next to you, by valet, or from Scooter Bros.
+- Garage Delivery's changes are new and not yet tested in the game. Known limits: a few parts may not go on, and Riptide then
+  tells you how many did. If the save lists no body color, you get the car's standard look. 26 vehicle types have no model in
+  this game version, so they're listed but can't be delivered.
+
 ## 1.20.6 (2026-12-22)
 
 **Laser eyes of Riptide's own, and they blow up cars and people, near or far.**

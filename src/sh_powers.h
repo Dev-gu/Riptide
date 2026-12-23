@@ -49,6 +49,15 @@ void guardFor(uint64_t ms);
 
 // `now` is GetTickCount64(). Applies what `s` asks for and undoes what was switched off since the last call.
 void tick(const mods::State& s, uint64_t now);
+// Riptide Motion's fighting (strike.cpp): while it's on (say so every frame) every punch and kick of yours is one of its
+// moves, and what the game would call a hit of yours isn't looked for. strike(): its blow meets `e`, thrown the way (dx,
+// dy) as Super Strength throws, dented, hurt or burst like any other. false: nothing came of it.
+struct Blow { float dx = 0, dy = 1, power = 1, up = 0.35f, height = 1.6f; int part = 0; float turnX = 0, turnY = 0, turnZ = 0; };  // part: 0 body, 1 head; height: where it lands (m); turn: how it turns over (rad/s, world)
+void ownMoves(bool on);
+bool strike(const Ped& me, const Entity& e, const Blow& b);
+bool thrown(const Entity& e);       // already on its way
+bool bareHanded(const Ped& me);     // nothing in your hands, not even a bat
+int strengthLevel();                // 0 Strong, 1 Super, 2 Hulk
 void labLimbs(int spinMode);  // the lab: how fast your fists and feet went since last asked; how a punched body is turned (-1: as it is)
 void labLaunch(int level);  // the lab: a super jump's launch right now, as if you had just jumped
 

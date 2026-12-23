@@ -46,19 +46,11 @@ const Flag kFlags[] = {
     {"throw_cars", "Throw Cars", &features::Options::throwCars, kThrowing, "A Super Strength hit sends cars flying."},
     {"throw_objects", "Throw Objects", &features::Options::throwObjects, kThrowing, "Bins, cones, signs and the rest fly too."},
     {"push_cars", "Push Parked Cars", &features::Options::pushCars, kThrowing, "Walking into a parked car pushes it away."},
-    {"shoves", "Shoves Throw Too", &features::Options::shoves, kThrowing,
-     "A punch or kick that meets someone without a clean hit still throws them."},
     {"dents", "Car Dents", &features::Options::dents, kThrowing, "A punched car dents where you hit it."},
     {"blood", "Blood", &features::Options::blood, kFighting, "Hits leave blood."},
     {"head_bursts", "Hulk Head Bursts", &features::Options::headBursts, kFighting, "At Hulk strength, every punch to the face bursts the person's head (it kills them)."},
     {"limb_bursts", "Hulk Limb Bursts", &features::Options::limbBursts, kFighting, "At Hulk strength, every other punch or kick bursts the arm or leg it hits, or the one closest to it (it kills them)."},
     {"punches_kill", "Punches Can Kill", &features::Options::punchesKill, kFighting, "No one-hit kills: every punch throws them, and about the third (the second to the head) kills. Off: never kills."},
-    {"no_disarms", "No Disarms (Punches and Kicks Only)", &features::Options::noDisarms, kFighting,
-     "People right next to you put their weapon away, so fights stay punches and kicks."},
-    {"fists_only", "No Guns From Fights", &features::Options::fistsOnly, kFighting,
-     "Guns that land in your hands during a fight are taken away again. Your own guns stay usable."},
-    {"own_hit_guard", "Your Hits Can't Knock You Down", &features::Options::ownHitGuard, kFighting,
-     "Your own punches, throws and dents never hurt or floor you."},
     {"heavy", "Heavy Body", &features::Options::heavy, kBody, "You weigh several times a normal person (Advanced > Body Weight)."},
     {"jump_no_damage", "Super Jump: No Landing Damage", &features::Options::jumpNoDamage, kBody,
      "Nothing hurts you from take-off to landing."},
@@ -84,9 +76,6 @@ const Num kNums[] = {
     {"hits_to_explode", "Car Hits to Explode", 0, 20, 1, &features::Options::hitsToExplode, "%d",
      "Punch the same car this many times (with no 30 s break) and it blows up. 0: never."},
     {"jump_power", "Super Jump Power", 50, 300, 10, &features::Options::jumpPct, "%d%%", "Scales every Jump Height."},
-    {"no_disarm_m", "No-Disarm Distance", 1, 6, 1, &features::Options::noDisarmM, "%d m", "How close people have to be to put their weapon away."},
-    {"fight_tail", "Fight Ends After", 0, 30, 1, &features::Options::fightTailS, "%d s",
-     "How long No Guns From Fights keeps watching after your last hit."},
 };
 
 std::wstring path() { return util::dataDir() + L"superhuman.ini"; }
@@ -152,6 +141,7 @@ void save() {
 
 void guardFor(double secs) { features::guardFor(uint64_t(secs * 1000.0)); }
 
+bool strengthOn() { return g_loaded && g_s.on[mods::kStrength]; }
 bool jumpOn() { return g_s.on[mods::kJump]; }
 bool fastRunOn() { return g_s.on[mods::kFastRun]; }
 
@@ -192,9 +182,9 @@ int buildMenu() {
         m.list(p.levelName, &g_s.level[p.f], lv, std::string("How strong ") + p.name + " is. Takes effect at once.", persist);
     }
     m.link("Throwing & Cars", pages[kThrowing], "What Super Strength throws, pushes and dents.")
-        .link("Fighting", pages[kFighting], "Blood, killing punches, no disarms, no guns from fights.")
+        .link("Fighting", pages[kFighting], "Blood, killing punches, head and limb bursts.")
         .link("Body, Jump & Run", pages[kBody], "Heavy body, jump safety, endless stamina.")
-        .link("Advanced", adv, "Body weight, throw forces, dent size, jump power and fight timing.")
+        .link("Advanced", adv, "Body weight, throw forces, dent size, and jump power.")
         .action("Restore Defaults", "Every Superhuman setting back to how the mod first played (Super Strength and Invincibility on).", [] {
             defaults();
             applyGod(true);

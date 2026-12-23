@@ -532,6 +532,8 @@ void drawPhoneVehicle(uint64_t key) {
 uint64_t g_scooterShown = 0, g_scooterLast = 0;
 uint64_t scooterShown() { return g_scooterShown; }
 uint64_t scooterLast() { return g_scooterLast; }
+ScooterCar g_scooterCar;
+ScooterCar scooterCar() { return g_scooterCar; }
 // UI fiber, every frame: the vehicle highlighted in ScooterBros (its list, or the request screen), and its card. Off
 // while the menu is open, during a character switch or a fade, and on other game builds.
 void drawPhone(double now) {
@@ -554,7 +556,11 @@ void drawPhone(double now) {
     const uint64_t key = focus.poll(storyArena(now), readStory, now, up);
     wake = now + ((up || focus.bound()) ? 0 : .055);
     g_scooterShown = key;  // 1.19.0: Garage Delivery delivers it
-    if (key) g_scooterLast = key;
+    if (key) {
+        g_scooterLast = key;
+        const scooter::Identity id = focus.identity();
+        g_scooterCar = {key, id.serial, id.variant, id.saveKey};
+    }
     if (key != previous) {
         const auto* m = key ? models::find(models::VEHICLES, key) : nullptr;
         util::log("ScooterBros: %s", m ? m->name.c_str() : (key ? "unknown model" : "hidden"));

@@ -60,18 +60,7 @@ x = t(.95)  # whoosh: into a boost, up a gear, round a hard turn
 save("whoosh.wav", sweep(len(x), 260, 1500, .55, .7) * np.sin(np.pi * np.minimum(1, x / .95) ** .6) ** 2 + .5 * sweep(len(x), 90, 300, .5) * np.exp(-((x - .3) / .2) ** 2), .85)
 x = t(1.5)  # take-off: only the air (no thump off the ground: it sounded like an explosion)
 save("takeoff.wav", sweep(len(x), 180, 1100, .6, .6) * np.sin(np.pi / 2 * np.minimum(1, x / .28)) ** 2 * np.exp(-np.maximum(0, x - .28) / .34) * np.minimum(1, (1.5 - x) / .2), .7)
-x = t(2.4)  # hero landing: a deep blow, the ground breaking, bits coming down
-blow = np.sin(2 * np.pi * np.cumsum(47 + 110 * np.exp(-x / .045)) / SR) * np.exp(-x / .42)
-crack = sweep(len(x), 3200, 180, 1.0, .5) * np.exp(-x / .11) + .5 * sweep(len(x), 700, 120, .8) * np.exp(-x / .38)
-bits = np.zeros(len(x))
-for k in range(46):
-    at, long_ = .09 + 1.7 * rng.random() ** 1.7, .006 + .022 * rng.random()
-    i, m = int(at * SR), int(long_ * 6 * SR)
-    y = np.arange(m) / SR
-    tick = (np.sin(2 * np.pi * (700 + 2600 * rng.random()) * y) * .4 + rng.standard_normal(m) * .6) * np.exp(-y / long_)
-    m = min(m, len(x) - i)
-    bits[i:i + m] += tick[:m] * (.05 + .2 * rng.random()) * np.exp(-at / .8)
-save("land.wav", np.minimum(1, x / .003) * (.95 * blow + 1.35 * crack + .4 * np.convolve(bits, np.hanning(24) / np.hanning(24).sum(), "same")), .92)
+# land.wav, the ground breaking under a slam: gen_fight_sounds.py
 x = t(.45)  # soft landing: two feet
 step = lambda at, k: k * np.where(x >= at, (np.sin(2 * np.pi * np.cumsum(55 + 70 * np.exp(-np.maximum(0, x - at) / .015)) / SR) + .5 * sweep(len(x), 900, 250, .8)) * np.exp(-np.maximum(0, x - at) / .05) * np.clip((x - at) / .004, 0, 1), 0)
 save("step.wav", step(.002, 1) + step(.077, .7), .8)

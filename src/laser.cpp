@@ -35,7 +35,7 @@ float len(Vector3 a) { return std::sqrt(dot(a, a)); }
 struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 constexpr int kTrail = 64;
 struct Numbers {
-    F4 right, up, fwd, size, grid, eye[2], hit, normal, look, cloud, count, trail[kTrail];
+    F4 right, up, fwd, size, grid, eye[2], hit, normal, look, cloud, count, ring, ringSize, ringMore, trail[kTrail];
 };
 F4 f4(Vector3 v, float w) { return {v.x, v.y, v.z, w}; }
 
@@ -322,11 +322,19 @@ std::vector<Spot> g_line;  // where they burned, oldest first
 Vector3 g_burnAt{}, g_markAt{};
 double g_burnLast = -10;
 constexpr double kCools = 5.;
-Vector3 g_eyes[3][2];      // the last ticks' eyes, newest first
+Vector3 g_eyes[3][2], g_hits[3];  // the last ticks' eyes, and what they burnt, newest first
 int g_seen = 0;
+Ring g_ring, g_rings[3];                      // the target's ring: the next tick's, and the last ones'
+Ring g_asked;                                 // the one asked for a frame at a time
+bool g_askedNow = false;
 }  // namespace
 
 Look& look() { return g_look; }
+void ring(const Ring& r) { g_ring = r; }
+void ring(const Vector3& at, float radius, float fill) {
+    if (g_asked.seen <= 0.f) g_asked.flash = 1.f;  // a new one snaps on
+    g_asked.at = at, g_asked.wide = g_asked.high = radius, g_asked.room = radius * .6f, g_asked.heat = std::max(0.f, std::min(1.f, fill)), g_askedNow = true;
+}
 
 void clear() {
     {
@@ -336,13 +344,18 @@ void clear() {
     pfx::stop(g_sparks);
     g_line.clear();
     g_power = g_reach = 0, g_seen = 0;
+    for (Ring& r : g_rings) r = Ring{};
+    g_ring = g_asked = Ring{};
 }
 
 // Every frame. on: they burn now, from the two eyes to `hit` (`solid`: something is there, facing `normal`).
-void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt) {
+void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt, bool along) {
     hook(now);
-    for (int i = 2; i > 0; --i) g_eyes[i][0] = g_eyes[i - 1][0], g_eyes[i][1] = g_eyes[i - 1][1];
-    g_eyes[0][0] = eyeL, g_eyes[0][1] = eyeR;
+    for (int i = 2; i > 0; --i) g_eyes[i][0] = g_eyes[i - 1][0], g_eyes[i][1] = g_eyes[i - 1][1], g_hits[i] = g_hits[i - 1], g_rings[i] = g_rings[i - 1];
+    g_eyes[0][0] = eyeL, g_eyes[0][1] = eyeR, g_hits[0] = hit, g_rings[0] = g_ring;
+    g_asked.seen = g_askedNow ? 1.f - (1.f - g_asked.seen) * std::exp(-25.f * dt) : g_asked.seen < .01f ? 0.f : g_asked.seen * std::exp(-9.f * dt);
+    g_asked.flash *= std::exp(-7.f * dt), g_askedNow = false;
+    if (g_asked.seen > g_ring.seen) g_rings[0] = g_asked, g_rings[0].wide *= 1.f + .6f * g_asked.flash * g_asked.flash, g_rings[0].high = g_rings[0].wide;
     g_seen = std::min(g_seen + 1, 3);
     while (!g_line.empty() && now - g_line.front().at > kCools) g_line.erase(g_line.begin());
     const bool was = g_power > 0.f;
@@ -356,16 +369,20 @@ void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool
 
     // For the shader: everything round the camera of the frame the game is drawing.
     Frame f{};
-    const bool any = g_power > 0.f || !g_line.empty() || g_look.debug;
+    const bool any = g_power > 0.f || !g_line.empty() || g_look.debug || g_rings[0].seen > .002f || g_rings[1].seen > .002f;
     if (any && frame(&f)) {
         const Vector3 cam = v3(f.m[12], f.m[13], f.m[14]);
-        const auto& eyes = g_eyes[std::max(0, std::min({g_look.lag, g_seen - 1, 2}))];
+        const int then = std::max(0, std::min({g_look.lag, g_seen - 1, 2}));
+        const auto& eyes = g_eyes[then];
+        const Vector3 end = along ? g_hits[then] : hit;
         Numbers n;
         n.right = f4(v3(f.m[0], f.m[1], f.m[2]), 0), n.fwd = f4(v3(f.m[4], f.m[5], f.m[6]), f.near_), n.up = f4(v3(f.m[8], f.m[9], f.m[10]), std::tan(f.fov * .5f * .01745329252f));
         n.size.z = f.far_, n.grid.z = g_look.debug ? 1.f : 0.f, n.grid.w = float(std::fmod(now, 600.));
         n.eye[0] = f4(sub(eyes[0], cam), got), n.eye[1] = f4(sub(eyes[1], cam), got);
-        n.hit = f4(sub(hit, cam), solid ? 1.f : 0.f), n.normal = f4(normal, g_power);
+        n.hit = f4(sub(end, cam), solid ? 1.f : 0.f), n.normal = f4(normal, g_power);
         n.look = {.0055f * float(g_look.width) / 100.f, 24.f * g_look.bright, float(g_look.glow) / 100.f, 14.f * float(g_look.light) / 100.f / 2.f};
+        const Ring& r = g_rings[then];  // it goes with the target, which is drawn where it was then
+        n.ring = f4(sub(r.at, cam), r.seen), n.ringSize = {std::max(r.wide, .05f), std::max(r.high, .05f), r.room, r.heat}, n.ringMore.x = r.flash;
         n.count.y = std::fmod(cam.x, 1.f), n.count.z = std::fmod(cam.y, 1.f), n.count.w = std::fmod(cam.z, 1.f);
         const size_t from = g_line.size() > size_t(kTrail) ? g_line.size() - kTrail : 0;
         Vector3 lo = v3(1e9f, 1e9f, 1e9f), hi = v3(-1e9f, -1e9f, -1e9f);

@@ -10,6 +10,7 @@
 // game runs, and what you change here is written there, so the two always fly the same.
 #include "kerosene.h"
 #include "persist.h"
+#include "planeride.h"
 #include "rflight.h"
 #include "superhuman.h"
 #include "workshop.h"
@@ -64,6 +65,8 @@ const persist::Reg kPrefs([] {
     persist::addBool("rflight_rubble", &flightfx::settings().rubble);
     persist::addInt("rflight_crack_look", &flightfx::settings().crackLook, 0, 2);
     persist::addBool("rflight_dust", &flightfx::settings().dust);
+    persist::addBool("rflight_grab_planes", &planeride::on());
+    persist::addBool("rflight_spray", &flightfx::settings().spray);
     persist::addInt("rflight_dust_amount", &g_o.dust, 25, 200);
     persist::addBool("rflight_cracks", &flightfx::settings().cracks);
 });
@@ -208,13 +211,16 @@ struct Tap {  // two presses within 0.32 s, as in the app
     }
 };
 Tap g_tapSpace, g_tapA, g_tapE;
+bool g_grabWas = true, g_jumpWas = true;   // X, and A or Space, last frame
+double g_pitchOff = 0, g_byItself = 0;     // on a plane: how far the camera looks up or down from the aim; how much it still turns there by itself
+float g_back = 0, g_open = 0;              // on a plane: how far the camera is behind you, and may be
 
 void rumble(double strong, int ms) {
     if (!g_o.rumble || strong <= 0 || !game::nativeOk(0xECA72F2AB74C7793ull)) return;
     PAD::SET_CONTROL_SHAKE(0, ms, int(std::min(1.0, strong) * 255));
 }
 
-struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false; };
+struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false, grab = false, hit = false, jump = false; };
 void dead(SHORT sx, SHORT sy, double* x, double* y) {
     const double a = sx / 32767.0, b = sy / 32767.0, l = std::hypot(a, b);
     if (l < .14) { *x = *y = 0; return; }
@@ -237,6 +243,14 @@ In readInput(bool blocked) {
     bool e = false;
     g_tapE(k('E') > 0, &e);
     in.faster = e || s2 || a2;
+    in.hit = k('X') > 0 || (pad.buttons & 0x4000);  // on a plane: a blow, held: the laser eyes
+#ifdef KEROSENE_LAB
+    const planeride::Buttons lab = planeride::labButtons();
+    in.hit |= lab.hit, in.jump |= lab.jump;
+#endif
+    in.grab = in.hit && !g_grabWas, g_grabWas = in.hit;
+    const bool j = k(VK_SPACE) > 0 || (pad.buttons & 0x1000);
+    in.jump |= j && !g_jumpWas, g_jumpWas = j;
     return in;
 }
 
@@ -352,11 +366,40 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
     CAM::SET_CAM_FOV(g_cam, g_fov);
 }
 
+// On a plane: round you, along your aim, turning along with the plane. As you grab hold it goes to where you are best seen
+// from, unless you look round yourself.
+void rideCamera(const Ped& me, float dt, double yaw, double pitch, const planeride::View& v, const Vector3& hips) {
+    if (v.shake > 0 && g_o.shake) g_shakeAt = g_now - std::max(0., -std::log(std::min(1., v.shake)) / 5);
+    const double t = g_now - g_shakeAt, shake = g_o.shake && t < 2 ? std::exp(-5 * t) : 0;
+    const Vector3 dir = v3(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
+    Vector3 look = add(hips, v3(0, 0, .3f)), hit{}, n{};
+    g_back += (float(v.back) * g_o.camDist / 100.f - g_back) * (1.f - std::exp(-3.f * dt));
+    // The plane itself in the way: the camera comes nearer, but not at every twitch, and it takes its time going back.
+    float open = 99;
+    if (game::rayHit(look, sub(look, mul(dir, g_back + .3f)), 2, me, nullptr, &hit, &n)) open = std::max(1.4f, len(sub(hit, look)) - .3f);
+    open = std::min(open, g_back);
+    g_open += (open - g_open) * (1.f - std::exp(-(open < g_open ? 6.f : 2.5f) * dt));
+    float dist = std::min(g_back, g_open);
+    if (game::rayHit(look, sub(look, mul(dir, g_back + .3f)), 1, me, nullptr, &hit, &n)) dist = std::min(dist, std::max(1.f, len(sub(hit, look)) - .3f));
+    Vector3 eye = sub(look, mul(dir, dist));
+    if (eye.z < g_sim.floor + 1.2 && g_sim.pos.y - g_sim.floor < 60) eye.z = float(g_sim.floor + 1.2);
+    const Vector3 d = sub(look, eye);
+    const double p = std::atan2(d.z, std::hypot(d.x, d.y)), y = std::atan2(-d.x, d.y);
+    eye.z += float(std::sin(shake * 38) * shake * .09), eye.x += float(std::sin(shake * 53) * shake * .05);
+    g_eye = eye, g_dir = mul(d, 1.f / std::max(len(d), 1e-3f));
+    if (g_cam < 0) return;
+    g_fov += (52.f - g_fov) * (1.f - std::exp(-4.f * dt));
+    CAM::SET_CAM_COORD(g_cam, eye, FALSE);
+    CAM::SET_CAM_ROT(g_cam, v3(fromDeg(p / kD), 0, fromDeg(y / kD)), 2, FALSE);
+    CAM::SET_CAM_FOV(g_cam, g_fov);
+}
+
 void giveBack(const Ped& me) {  // the game has the character again
     if (!game::exists(me)) return;
     // Upright and on its own height; what that changes, the pose takes over at once and eases out (showBody).
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, add(toGame(g_sim.pos), v3(0, 0, g_stand)), FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(me, v3(0, 0, fromDeg(g_sim.yaw / kD)), 2, FALSE);
+    planeride::reset();
     g_outTilt = g_sim.fl.tilt, g_outBank = g_sim.fl.bank, g_outUp = g_hips - g_stand - g_fit.hips.z;
     flightpose::carry(g_outTilt, g_outBank, g_outUp);
     flightpose::wind(false, {});
@@ -408,6 +451,7 @@ void begin(const Ped& me, bool air) {
     TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
     PED::SET_PED_CAN_RAGDOLL(me, FALSE);
     ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
+    g_grabWas = g_jumpWas = true, g_pitchOff = 0;
     g_phase = Phase::Flying;
     util::log("riptide flight: take-off%s at %.1f %.1f %.1f, facing %.0f", air ? " from the air" : "", at.x, at.y, at.z, g_sim.yaw / kD);
 }
@@ -457,7 +501,9 @@ void turnHead(float dt) {
     g_aimIn += ((g_aiming ? 1.f : 0.f) - g_aimIn) * (1.f - std::exp(-12.f * dt));
     if (g_aimIn < .003f) { g_faceOff = 180; return; }
     const Q q = rflight::mul(axis({0, 1, 0}, g_sim.yaw / kD), rflight::mul(axis({0, 0, 1}, -g_sim.fl.bank), axis({1, 0, 0}, g_sim.fl.tilt)));
-    const V to = rot(conj(q), toSim(g_dir)), at = rot(g_body.head, V{0, 0, 1});
+    Vector3 aim = g_dir;
+    hero::laserAim(&aim);  // locked on to something: at that
+    const V to = rot(conj(q), toSim(aim)), at = rot(g_body.head, V{0, 0, 1});
     const V c = cross(at, to);
     const double l = length(c), off = std::atan2(l, rflight::dot(at, to)) / kD;
     const double turn = std::min(off, 65.) * g_aimIn;
@@ -474,7 +520,7 @@ void showBody(const Ped& me, float dt, float weight) {
         if (g_now - g_failSince > 1.0 && !g_broken) {
             g_broken = true;
             util::log("riptide flight: off, the skeleton can't be posed: %s", flightpose::state().c_str());
-            util::notify("Riptide Flight can't pose your character on this game version, so Flight is off");
+            util::notify("Riptide Motion can't pose your character on this game version, so Flight is off");
         }
         return;
     }
@@ -500,6 +546,22 @@ void placeBody(const Ped& me, float w) {
     double roll, turn;
     if (std::fabs(ahead.z) < .9999f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
     else roll = 0, turn = std::atan2(right.y, right.x);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
+}
+
+// A body of planeride's: how the whole of it is turned goes on the character, so hair and clothes hang from the body you see.
+void showRide(const Ped& me, float dt, const planeride::Show& s) {
+    g_body = s.body;
+    turnHead(dt);
+    if (!flightpose::show(me, g_body, 0, 0, g_weight, &g_fit)) return;
+    g_onGround = 0;
+    const Vector3 right = toGame(rflight::rot(s.turn, {-1, 0, 0})), ahead = toGame(rflight::rot(s.turn, {0, 0, 1})), up = toGame(rflight::rot(s.turn, {0, 1, 0})), h = g_fit.hips;
+    g_put = sub(toGame(s.hips), add(add(mul(right, h.x), mul(ahead, h.y)), mul(up, h.z)));
+    const double pitch = std::asin(rflight::clampd(ahead.z, -1, 1));
+    double roll = 0, turn = 0;
+    if (std::fabs(ahead.z) < .9999f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
+    else turn = std::atan2(right.y, right.x);
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
 }
@@ -545,6 +607,26 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     const In in = readInput(blocked);
     findFloor(me);
     rflight::Sim& s = g_sim;
+    if (in.grab && !planeride::active() && !s.ground && !g_landing && planeride::lock(me, g_eye, g_dir, s, g_hips)) g_byItself = 1, g_back = g_open = 4.4f, g_rush = false, g_gear = 1;
+    if (planeride::active()) {
+        planeride::Show show;
+        planeride::View view;
+        const planeride::Buttons b{in.hit, in.jump || landKey};
+        if (planeride::tick(me, g_now, dt, b, s, g_hips, &show, &view)) {
+            g_weight = std::min(1.f, g_weight + dt / .14f), g_landedAt = -1;
+            flightpose::carry(0, 0, 0);
+            clothesWind(dt);
+            showRide(me, dt, show);
+            // Looking round yourself is the end of its turning by itself.
+            g_byItself = std::max(0., g_byItself - std::fabs(moved) * 6 - dt * (planeride::holding() ? .45 : 0));
+            const double k = (1 - std::exp(-2.6 * dt)) * std::min(1., g_byItself * 2);
+            g_yawOff += view.yawAlong + std::remainder(view.yaw - camYaw - g_yawOff - view.yawAlong, 2 * 3.14159265358979) * k;
+            g_pitchOff += (view.pitch - pitch - g_pitchOff) * k;
+            rideCamera(me, dt, camYaw + g_yawOff, rflight::clampd(pitch + g_pitchOff, -1.45, 1.45), view, toGame(show.hips));
+            return;
+        }
+    }
+    g_pitchOff *= std::exp(-4 * dt);
     rflight::Pilot p;
     const double aim = rflight::clampd(pitch / kD + 8, -88, 88);
     const bool toggle = landKey;
@@ -603,6 +685,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
             s.vel = toSim(v);
         }
     }
+    flightfx::overWater(toGame(s.pos), toGame(s.vel), g_overWater && !s.ground ? float(s.floor) : -1e5f, g_now, dt);
     if (g_landedAt >= 0 && g_overWater) return finish(false);  // into the water: swim
 
     g_weight = std::min(1.f, g_weight + dt / .14f);
@@ -612,7 +695,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     placeBody(me, g_weight);
     checkFacing(me, dt);
     if (g_broken) return stop();
-    camera(me, dt, yaw, pitch);
+    camera(me, dt, yaw, pitch + g_pitchOff);
 
     // On your feet: the game's own animation again once the landing has played, or sooner if you walk off.
     if (g_landedAt >= 0) {
@@ -624,6 +707,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
 }  // namespace
 
 bool active() { return g_phase == Phase::Flying; }
+bool busy() { return g_phase != Phase::Off; }
 void aiming(bool on) { g_aiming = on; }
 bool facing() { return g_faceOff < 40; }
 bool view(Vector3* eye, Vector3* dir) {
@@ -677,22 +761,25 @@ std::string howToFly() {
     return "Take off: d-pad left, or Caps Lock. Move: W A S D or the left stick; sideways is a "
            "side cruise. Up and down: Space and Ctrl, or RT and LT. Boost: double-tap A as you fly (E on the keyboard), or hold the left stick in (Shift); you fly where you look. "
            "Faster: the same again, up to seven speeds and 2,000 mph. Hard turn: hold A or D (the stick all the way) while boosting. "
-           "Land: d-pad left or Caps Lock again; from any height you come down lightly on your toes. Fly into the ground and you slam into it.";
+           "Land: d-pad left or Caps Lock again; from any height you come down lightly on your toes. Fly into the ground and you slam into it. "
+           "Grab a plane, helicopter, boat, car or truck: X as you look at one; then X to hit it, hold X to burn it, Space or A to jump off.";
 }
 
 int buildMenu(int* landForce) {
-    const int id = ui::create("Riptide Flight", "hero_flight"), tuneM = ui::create("Flight Tuning", "hero_flight"), movesM = ui::create("Flight Moves", "hero_flight");
+    const int id = ui::create("Flight", "hero_flight"), tuneM = ui::create("Flight Tuning", "hero_flight"), movesM = ui::create("Flight Moves", "hero_flight");
     flightfx::Settings& fx = flightfx::settings();
     ui::get(id)
         .toggle("Flight", hero::flightOn(), "Press Fly (d-pad left / Caps Lock) to take off, and again to land.")
-        .info("Status", "Riptide Flight poses your character's own skeleton, which needs the game version it was made for.",
+        .info("Status", "Riptide Motion poses your character's own skeleton, which needs the game version it was made for.",
               [] { return std::string(g_broken ? "not on this game version" : g_phase == Phase::Flying ? "flying" : flightpose::running() ? "ready" : "ready to try"); })
         .link("Moves and Controls", movesM, "Every move, and how to do it.")
         .link("Tuning", tuneM, "Boost arms, quickness, looseness, hover movement, lean, wind and how far out the arms are: the same sliders as in the app.")
         .integer("Speed", &g_o.speed, 50, 300, 10, "%d%%", "100%: as in the app. Cruise 47 km/h, boost 173, then 288, 432, 594, 1,008, 1,609 (1,000 mph) and 3,218 km/h (2,000 mph), the most there is.")
         .toggle("Hard Turns", &g_o.hardTurns, "Holding a full left or right while boosting tightens into a hard turn, up on your edge.")
+        .toggle("Grab Vehicles", &planeride::on(), "X as you fly locks on to the plane, helicopter, boat, car or truck you look at: you fly up and hold on to it. Then every X is a blow until it blows up, holding X burns it with your laser eyes, and Space or A jumps off.")
         .toggle("Dust", &fx.dust, "Dust rolls out from under you as you slam into the ground; the harder you hit, the more.")
         .integer("Dust Amount", &g_o.dust, 25, 200, 25, "%d%%", "How thick the dust is. 100%: as in the app.")
+        .toggle("Water Spray", &fx.spray, "Fly low and fast over water and the air you push along tears spray off it, in two rows that open behind you. The lower and faster, the more.")
         .toggle("Ground Cracks", &fx.cracks, "Slamming into the ground cracks it for 12 seconds.")
         .list("Crack Look", &fx.crackLook, {"Dark Cracks", "Sharp Lines", "Shards Only"}, "The cracks are marks the game itself puts on the ground. Sharp Lines are thinner and cleaner, but shine in bright sun.")
         .toggle("Broken Ground", &fx.rubble, "Pieces of the ground are pushed up along the cracks.")
@@ -710,7 +797,7 @@ int buildMenu(int* landForce) {
             flightfx::settings() = flightfx::Settings{};
             tell();
             ui::refresh();
-            util::notify("Riptide Flight settings restored");
+            util::notify("Flight settings restored");
         });
     ui::get(tuneM)
         .toggle("Linked to the App", &g_o.linked, "Tuning changed in the Riptide Flight app shows here within two seconds, and what you change here shows in "
@@ -738,6 +825,11 @@ int buildMenu(int* landForce) {
         .info("Banked Turn", "Turn while boosting: a little left or right.", [] { return std::string("Tap A D / Stick a little"); })
         .info("Hard Turn", "Up on your edge, arms in, the inside knee tucked.", [] { return std::string("Hold A D / Stick all the way"); })
         .info("Hard Stop", "Let go of the boost: legs swing through, arms open.", [] { return std::string("let go of boost"); })
+        .info("Grab a Plane", "Look at a plane or helicopter and press X: you fly up, grab it next to the cockpit and hold on. Fighters from on top, airliners by the nose.", [] { return std::string("X / X"); })
+        .info("Grab a Car or Boat", "The same as you fly past one. From the front you land on the hood, from behind on the roof. A car brakes under you, a boat keeps going.", [] { return std::string("X / X"); })
+        .info("Hit It", "Every press is another blow; after one to five of them it blows up, and you ride it down.", [] { return std::string("X / X"); })
+        .info("Burn It", "Your laser eyes at the cockpit until it blows up.", [] { return std::string("Hold X / Hold X"); })
+        .info("Jump Off", "Off it and flying again. Just before a plane hits the ground you do that by yourself.", [] { return std::string("Space / A"); })
         .info("Light Landing", "From any height: down slowly, toes first. Quiet, so nobody notices.", [] { return std::string("Caps Lock / D-Pad Left"); })
         .info("Ground Slam", "Boost straight into the ground: fist down, cracks in the ground, look up, stand.", [] { return std::string("Boost into the ground"); });
     return id;

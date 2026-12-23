@@ -1,5 +1,6 @@
 // Riptide Flight's sounds (1.20.1): wind that grows with your speed, the roar of a boost, and the take-off, whoosh and
-// landings. The same recordings as in the desktop app (src/sounds, made by tools/gen_flight_sounds.py), played by the same
+// landings; and Superhuman's blows. The same recordings as in the desktop app (src/sounds, made by tools/gen_flight_sounds.py
+// and gen_fight_sounds.py), played by the same
 // rules (its sound.js), through XAudio2 next to the game's own sound.
 //
 // The wind is handed over a tenth of a second at a time from tick(), kSlices ahead so a slow frame leaves no gap in it:
@@ -11,6 +12,8 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
+#include <iterator>
 #include <thread>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -27,6 +30,9 @@ Clip g_clip[3 + kSounds];  // wind, rush, the Sound list, the laser eyes' hum
 IXAudio2* g_engine = nullptr;
 struct Loop { IXAudio2SourceVoice* v = nullptr; uint32_t at = 0; float vol = 0, rate = 1; } g_loop[3];
 IXAudio2SourceVoice* g_once[8] = {};
+UINT32 g_outs = 2;           // the output's channels, and how a sound in the middle goes to them
+float g_middle[XAUDIO2_MAX_AUDIO_CHANNELS] = {};
+int16_t g_still[kRate / 4];  // silence, for the time a far-off sound needs to get here
 float g_back = 0;  // 1 as a sound starts, then fading: how far the wind has stepped back
 std::atomic<int> g_state{0};  // 0 not asked for, 1 starting, 2 ready, 3 no sound here
 double g_was = 0;
@@ -63,8 +69,9 @@ bool load(int i) {
     return true;
 }
 bool start() {
-    for (int i = 0; i < 3 + kSounds; ++i)
+    for (int i = 0; i < 3 + kSounds; ++i) {
         if (!load(i)) return false;
+    }
     using Create = HRESULT(WINAPI*)(IXAudio2**, UINT32, XAUDIO2_PROCESSOR);
     const HMODULE dll = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto create = dll ? reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(dll, "XAudio2Create"))) : nullptr;
@@ -72,12 +79,16 @@ bool start() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // this thread is only for this
     IXAudio2MasteringVoice* out = nullptr;
     if (FAILED(create(&g_engine, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(g_engine->CreateMasteringVoice(&out)) || FAILED(out->SetVolume(kRoom))) return false;
+    XAUDIO2_VOICE_DETAILS od{};
+    out->GetVoiceDetails(&od);
+    g_outs = std::min<UINT32>(od.InputChannels, XAUDIO2_MAX_AUDIO_CHANNELS);
     WAVEFORMATEX f{};
     f.wFormatTag = WAVE_FORMAT_PCM, f.nChannels = 1, f.nSamplesPerSec = kRate, f.wBitsPerSample = 16, f.nBlockAlign = 2, f.nAvgBytesPerSec = kRate * 2;
     for (Loop& l : g_loop)
         if (FAILED(g_engine->CreateSourceVoice(&l.v, &f, 0, 4.f)) || FAILED(l.v->Start())) return false;
     for (auto& v : g_once)
-        if (FAILED(g_engine->CreateSourceVoice(&v, &f, 0, 4.f))) return false;
+        if (FAILED(g_engine->CreateSourceVoice(&v, &f, XAUDIO2_VOICE_USEFILTER, 4.f))) return false;
+    g_once[0]->GetOutputMatrix(nullptr, 1, g_outs, g_middle);
     return true;
 }
 float ramp(float a, float b, float v) {
@@ -114,7 +125,11 @@ void ready() {
     }).detach();
 }
 
-void play(Sound which, float volume, float rate) {
+namespace {
+// How a sound arrives: how loud and dull it has become on the way, from which side, and how much later.
+struct Way { float loud = 1, cut = 1, side = 0, late = 0; };
+void start(Sound which, float volume, float rate, const Way& way) {
+    volume = std::fmin(volume, 1.f) * way.loud;
     if (g_state.load() != 2 || g_volume <= 0.f || volume <= .01f) return;
     IXAudio2SourceVoice* v = nullptr;  // one that has finished: cutting a sound off is a click
     int others = 0;
@@ -124,11 +139,51 @@ void play(Sound which, float volume, float rate) {
     }
     if (!v) return;
     const Clip& c = g_clip[2 + int(which)];
+    v->SetVolume(volume * master(g_volume) / (1.f + kTogether * float(others)));
+    v->SetFrequencyRatio(rate);
+    const XAUDIO2_FILTER_PARAMETERS dull{LowPassFilter, way.cut, 1.f};  // at 1 it lets everything through
+    v->SetFilterParameters(&dull);
+    float m[XAUDIO2_MAX_AUDIO_CHANNELS];
+    std::memcpy(m, g_middle, sizeof m);
+    if (g_outs >= 2) m[0] *= std::fmin(1.f, 1.f - way.side), m[1] *= std::fmin(1.f, 1.f + way.side);
+    v->SetOutputMatrix(nullptr, 1, g_outs, m);
+    if (const uint32_t wait = uint32_t(way.late * rate * kRate); wait > 64) {
+        const uint32_t times = wait / uint32_t(std::size(g_still)) + 1;
+        XAUDIO2_BUFFER q{};
+        q.AudioBytes = wait / times * 2, q.pAudioData = reinterpret_cast<const BYTE*>(g_still), q.LoopCount = times - 1;
+        v->SubmitSourceBuffer(&q);
+    }
     XAUDIO2_BUFFER b{};
     b.Flags = XAUDIO2_END_OF_STREAM, b.AudioBytes = c.n * 2, b.pAudioData = reinterpret_cast<const BYTE*>(c.at);
-    v->SetVolume(std::fmin(volume, 1.f) * master(g_volume) / (1.f + kTogether * float(others)));
-    v->SetFrequencyRatio(rate);
-    if (SUCCEEDED(v->SubmitSourceBuffer(&b))) v->Start(), g_back = 1.f;
+    if (SUCCEEDED(v->SubmitSourceBuffer(&b))) v->Start(), g_back = std::fmax(g_back, way.loud);
+#ifdef KEROSENE_LAB
+    static const char* const kName[] = {"Whoosh", "TakeOff", "Land", "Step", "Punch", "Punch2", "Punch3", "Metal", "Metal2", "Clap", "Glass", "Glass2", "Blast"};
+    util::log("lab: sound %s at %.2f, rate %.2f, side %.2f, dull %.2f, %.2f s late", kName[which], volume, rate, way.side, way.cut, way.late);
+#endif
+}
+}  // namespace
+
+void play(Sound which, float volume, float rate) { start(which, volume, rate, {}); }
+
+// A sound out in the world, heard from the camera: all of it within 8 m, a fifth of it at 50 m, nothing past 500 m. A blast
+// carries twice as far. The further off, the duller and the later it comes.
+void playAt(Sound which, const Vector3& at, float volume, float rate) {
+    Vector3 ear, dir;
+    if (!rfly::view(&ear, &dir)) ear = CAM::GET_FINAL_RENDERED_CAM_COORD(), dir = game::rotToDir(CAM::GET_FINAL_RENDERED_CAM_ROT(2));
+    const float x = at.x - ear.x, y = at.y - ear.y, z = at.z - ear.z, far_ = std::sqrt(x * x + y * y + z * z);
+    if (!std::isfinite(far_)) return;
+    const float d = which == Blast ? far_ * .5f : far_;
+    if (d >= 500.f) return;
+    Way way;
+    if (d > 8.f) {
+        way.loud = std::pow(8.f / d, .85f) * (1.f - ramp(300, 500, d));
+        const float hz = 16000.f * std::pow(8.f / d, .75f);  // 4 kHz at 50 m, 1.4 kHz at 200 m
+        way.cut = std::fmin(1.f, 2.f * std::sin(3.14159265f * std::fmin(hz, kRate / 6.f) / kRate));
+        way.late = far_ / 343.f;
+    }
+    const float flat = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+    if (flat > .05f) way.side = (x * dir.y - y * dir.x) / flat / std::fmax(far_, 1.f) * .7f * ramp(1, 12, far_);
+    start(which, volume, rate, way);
 }
 
 // speed: m/s. turn: deg/s. air: 1 flying, 0 on the ground.

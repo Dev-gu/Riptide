@@ -309,6 +309,7 @@ void revealMap() {
 
 // ---- time & weather ----
 float g_speed = 1.0f;
+float g_held = 0.f, g_nowSpeed = 1.f;  // holdSpeed(); what the game runs at
 int g_speedPreset = 0;
 const float kSpeeds[] = {1.0f, 0.5f, 0.25f, 0.1f};
 const char* const kSpeedNames[] = {"1.0x (normal)", "0.5x", "0.25x", "0.1x"};
@@ -345,7 +346,11 @@ template <typename T>
 std::vector<std::string> names(const T& arr) { return std::vector<std::string>(std::begin(arr), std::end(arr)); }
 }  // namespace
 
+float speed() { return g_nowSpeed; }
+void holdSpeed(float speed) { g_held = speed; }
+
 void reset() {
+    g_held = 0.f, g_nowSpeed = 1.f;
     unfreezeAll();
     stopRiot();
     g_freeze = g_riot = g_flee = g_keepClear = false;
@@ -503,7 +508,8 @@ void tick(double now) {
 
     // Every frame. SET_TIME_SCALE is held while slowed (as ViceMenu does) and set back to 1.0 once. While the menu is
     // open, Freeze Time In Menu takes over the game speed.
-    const float scale = ui::isOpen() && g_menuSpeed > 0 ? kMenuSpeeds[g_menuSpeed] : g_speed;
+    const float scale = g_held > 0.f ? g_held : ui::isOpen() && g_menuSpeed > 0 ? kMenuSpeeds[g_menuSpeed] : g_speed;
+    g_nowSpeed = scale;
     if (std::fabs(scale - 1.f) > 0.001f) { MISC::SET_TIME_SCALE(scale); g_slowed = true; }
     else if (g_slowed) { MISC::SET_TIME_SCALE(1.0f); g_slowed = false; }
 

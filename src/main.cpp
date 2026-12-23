@@ -141,10 +141,13 @@ void buildMenus() {
         .link("Camera", cameraM, "Field of view for third and first person.");
     first(playerM, 4);
     // 1.19.1 (the owner): flying belongs with the other powers, in Superhuman: on and off there, with its settings beside it.
+    const int motionM = ui::create("Riptide Motion", "riptide_motion"), movesM = strike::buildMenu();
+    ui::get(motionM)
+        .link("Fighting Moves", movesM, "Super Strength's own punches, kicks and abilities, mixed at random as you attack.").markNew("1.21.0")
+        .link("Flight", hero::flightMenu(), "Every flying move, tuning shared with the desktop app, dust, ground cracks, speed and camera.");
     ui::get(superM)
         .toggle("Flight", hero::flightOn(), "Fly like Superman. " + hero::howToFly())
-        .link("Riptide Flight", hero::flightMenu(), "The flying from the Riptide Flight app: every move, tuning shared with the app, "
-              "dust, ground cracks, speed and camera.").markNew("1.20.0");
+        .link("Riptide Motion", motionM, "Riptide's own animations: flight, and the punches, kicks and abilities of Super Strength.").markNew("1.21.0");
     first(superM, 2);
     ui::get(vehicleM)
         .link("Vehicle Spawner", vspawner, "Every vehicle by category, with police, coast guard, military and taxi "

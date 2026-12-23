@@ -37,7 +37,8 @@ struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry;
 bool padState(Pad* out);
 double now();  // seconds, high resolution
 }
-namespace hero { bool superpowersJumps(); }  // kerosene.h: the Superpowers mod jumps or flies now
+namespace hero { bool superpowersJumps(); bool flying(); }  // kerosene.h: the Superpowers mod jumps or flies now; Riptide's flight has you
+namespace strike { bool active(); }  // kerosene.h: one of Riptide's own moves is playing
 namespace game {  // kerosene.h
 bool rayHit(Vector3 from, Vector3 to, int flags, const Entity& ignore, Entity* hitEnt, Vector3* hitAt, Vector3* normal);
 }
@@ -874,7 +875,12 @@ void blood(const Entity& e, bool lots) {
 // A punch with the force of the level wears a person down (see hurt: no one-hit kills since 2026-12-08).
 // Where the punch landed is read at once (the game's last-damage record changes), what it does waits until the
 // person is flying: in 1.3.1's play a killed person (head hits) never went loose and wasn't flung.
+const Hit* g_ownHit = nullptr;  // where a move of Riptide Motion's lands: it knows, the game doesn't
+bool g_own = false;             // the punches and kicks are Riptide Motion's now (ownMoves)
+bool g_ownNow = false;          // and one of them is playing, or just did: a punch of the game's own that slips in between still counts
+int g_level = 1;
 Hit readHit(const Entity& e) {
+    if (g_ownHit) return *g_ownHit;
     Hit hit;
     hit.part = partHit(e, &hit.bone, &hit.h);
     return hit;
@@ -1126,7 +1132,7 @@ void earlyBurst(const Ped& me, Fling& f, int lv, uint64_t now) {
     if (shove && (!g_opt.limbBursts || !swungLately(now, 900))) return;
     if (ENTITY::IS_ENTITY_DEAD(f.e) || ENTITY::GET_ENTITY_HEALTH(f.e) <= 0) return;
     bool face = f.hit.part == kHead;
-    if (!face) limbTouch(f.e, now, 500, &face);
+    if (!face && !g_ownHit) limbTouch(f.e, now, 500, &face);
     if (face && g_opt.headBursts) {
         f.hit.burst = burstHead(me, f.e);
         if (f.hit.burst || !shove) f.hit.part = kHead;
@@ -1298,6 +1304,7 @@ void tickFlings(const Ped& me, int level) {
                 if (f.frame == 0 || sp < T * 0.8f) {
                     if (f.frame % 2 == 0) vh::invoke<void>(kActivatePhysics, f.e);
                     ENTITY::SET_ENTITY_VELOCITY(f.e, v);
+                    if (f.frame < 2 && (f.spin.x || f.spin.y || f.spin.z)) ENTITY::SET_ENTITY_ANGULAR_VELOCITY(f.e, f.spin);
                     ++f.velocitySets;
                 }
             }
@@ -1403,6 +1410,7 @@ Entity carContact(const Ped& me, uint64_t now) {
 
 // The press being followed (g_pressAt): once kPressWait is over and it threw nothing, what it should have hit.
 Entity followPress(const Ped& me, const Vector3& at, uint64_t now, bool melee, bool shot, bool vehicleUse) {
+    if (g_ownNow) return g_pressAt = 0, g_pressDown = true, Entity{};
     const bool down = attackPressed() || closePressed();
     if (down && !g_pressDown && !g_pressAt) g_pressAt = now, g_pressMelee = false, g_pressClose = closePressed();
     g_pressDown = down;
@@ -1610,7 +1618,10 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         tickShielded(UINT64_MAX);
         return;
     }
-    const int lv = std::clamp(s.level[mods::kStrength], 0, 2);
+    const int lv = g_level = std::clamp(s.level[mods::kStrength], 0, 2);
+    static uint64_t ownAt = 0;
+    if (strike::active() || hero::flying()) ownAt = now;
+    g_ownNow = g_own && ownAt && now - ownAt < 500;
     if (PED::IS_PED_SHOOTING(me)) g_lastShot = now;
     if (!PED::IS_PED_ON_FOOT(me)) g_vehicleUseAt = now;  // driving or riding: the calm after getting out starts here
     if (PED::IS_PED_ON_FOOT(me)) {
@@ -1638,8 +1649,9 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         // or in one (a bus).
         // Shoves need an attack you pressed (Dev-gu, 2026-12-08: two people thrown in a club with no button pressed;
         // the game runs melee moves by itself there, pushing through the crowd). A punch that does damage doesn't.
-        if (attackPressed()) g_attackAt = now;
-        if (PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me)) g_closeAt = 0;
+        if (g_ownNow) g_attackAt = 0;
+        else if (attackPressed()) g_attackAt = now;
+        if (g_ownNow || PED::IS_PED_JUMPING(me) || ENTITY::IS_ENTITY_IN_AIR(me)) g_closeAt = 0;
         else if (closePressed()) g_closeAt = now;  // 1.6.3: running too (a punch on the run was refused)
         const bool pressed = g_attackAt && now - g_attackAt < kAttackWindow;
         const bool swing = melee && now - g_swingAt < kSwing && pressed;
@@ -2263,6 +2275,32 @@ void tick(const State& s, uint64_t now) {
         tickStrength(s, p, now);
     }
     if (s.on[mods::kStrength] && g_opt.fistsOnly) noSnatching(p, now);
+}
+
+void ownMoves(bool on) { g_own = on; }
+bool thrown(const Entity& e) { return flinging(e); }
+int strengthLevel() { return g_level; }
+bool bareHanded(const Ped& me) {
+    alignas(8) uint64_t cell = 0;
+    WEAPON::GET_CURRENT_PED_WEAPON(me, reinterpret_cast<Any>(&cell), 0, TRUE);
+    const Hash h = Hash(cell & 0xFFFFFFFFull);
+    return h == 0 || h == 0x5595784Fu || h == fistHash(me);
+}
+bool strike(const Ped& me, const Entity& e, const Blow& b) {
+    if (!ENTITY::DOES_ENTITY_EXIST(e) || flinging(e)) return false;
+    const uint64_t now = GetTickCount64();
+    const bool ped = ENTITY::IS_ENTITY_A_PED(e) != FALSE, veh = !ped && ENTITY::IS_ENTITY_A_VEHICLE(e) != FALSE;
+    Hit at;
+    at.part = b.part ? kHead : kBody, at.h = b.height;
+    if (ped && PED::IS_PED_RAGDOLL(e)) at.part = kBody, at.h = 1.f;  // already down
+    const int hp = ped ? ENTITY::GET_ENTITY_HEALTH(e) : -1;
+    g_ownHit = &at;
+    startFling(me, e, !ped, "punch (Riptide Motion)", g_level, now, !ped && (!veh || ENTITY::IS_ENTITY_DEAD(e)));
+    g_ownHit = nullptr;
+    ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(e);
+    for (Fling& f : g_flings)
+        if (f.e == e) f.dx = b.dx, f.dy = b.dy, f.power = b.power, f.up = b.up, f.preHp = hp, f.spin = vec(b.turnX * float(g_opt.spinPct) / 100.f, b.turnY * float(g_opt.spinPct) / 100.f, b.turnZ * float(g_opt.spinPct) / 100.f);
+    return true;
 }
 
 void labLaunch(int level) { g_labLaunch = std::clamp(level, 0, 2); }

@@ -17,6 +17,7 @@
 //     signature-checked for game build 1.0.2.1, every read under SEH; any fault switches it off for the session and
 //     the old bone turns take over.
 #include "kerosene.h"
+#include "rfight.h"
 #include "rflight.h"
 #include "vip_pose_core.hpp"
 
@@ -69,7 +70,7 @@ void buildBones() {
         addBone("SKEL_" + S + "_Clavicle", "SKEL_Spine2", 0, none);
         addBone("SKEL_" + S + "_UpperArm", "SKEL_" + S + "_Clavicle", vip::kAlignChild, V3{x, 0, 0});
         addBone("SKEL_" + S + "_Forearm", "SKEL_" + S + "_UpperArm", vip::kAlignChild, V3{x, 0, 0});
-        g_hand[side] = addBone("SKEL_" + S + "_Hand", "SKEL_" + S + "_Forearm", vip::kAlignParent, none);
+        g_hand[side] = addBone("SKEL_" + S + "_Hand", "SKEL_" + S + "_Forearm", vip::kAlignChild, V3{x, 0, 0});
         link("SKEL_" + S + "_UpperArm", "SKEL_" + S + "_Forearm");
         link("SKEL_" + S + "_Forearm", "SKEL_" + S + "_Hand");
     }
@@ -98,6 +99,7 @@ void buildBones() {
                 prev = nm;
             }
         }
+        link("SKEL_" + S + "_Hand", "SKEL_" + S + "_Finger21");  // the hand itself goes on from the forearm, not only its joint
     }
 }
 
@@ -401,6 +403,8 @@ struct Engine {
     float foot[2] = {}, toe[2] = {};    // how high the ankle and toe joints are over the sole, standing
     float hipHeight = 0.f;              // the hips over the sole, standing
     float hipZ = 0.f;                   // the hips over the ped's own origin
+    rfight::Rig rig{};                  // where the joints sit from each other, for moves that plant feet and land fists
+    bool measured = false;
     // the animation frame (applyFrame): which numbers in it are each bone's
     struct Track { int bone; int rot, pos; };
     std::vector<Track> tracks, helpers; // ours; the muscle and roll bones on the arms
@@ -438,6 +442,51 @@ void makeClip() {
     }
     c.data.assign(c.stride(), 0.f);
     for (size_t e = 0; e < g_bones.size(); ++e) c.data[3 + 4 * e + 3] = 1.f;
+}
+
+// Where every joint of this skeleton sits from its parent when Riptide's own T-pose is on it, in the app's axes: what
+// rfight.h works out legs, planted feet and fists with (the app's body.js measures its characters the same way).
+void measureLocked() {
+    const rflight::Q w = rflight::axis({0, 1, 0}, g.faceTurn.load());
+    const Q whole = vip::qnorm(Q{float(w.x), float(-w.z), float(w.y), float(w.w)});
+    const std::vector<float> was = g.clip.data;
+    for (size_t e = 0; e < g.clip.entries.size(); ++e) {
+        float* q = &g.clip.data[3 + 4 * e];
+        q[0] = whole.x, q[1] = whole.y, q[2] = whole.z, q[3] = whole.w;
+    }
+    g.rt.evaluate(g.clip, g.skel, 0.f, g.outRot, g.outPos);
+    g.clip.data = was;
+    // From the hips up and down; the spine's root is where the hips are (placesLocked).
+    const size_t n = g.skel.parent.size();
+    std::vector<V3> at(n, V3{});
+    std::vector<Q> turn(n, Q{});
+    std::vector<char> on(n, 0);
+    for (size_t b = 0; b < n; ++b) {
+        const int p = g.skel.parent[b];
+        if (int(b) == g.rt.pelvis || int(b) == g.spineRoot) { on[b] = 1, turn[b] = g.rt.world[b]; continue; }
+        if (p < 0 || !on[p]) continue;
+        on[b] = 1, at[b] = at[p] + vip::rotate(turn[p], g.skel.bind_pos[b]);
+        turn[b] = g.rt.in_write[b] ? g.rt.world[b] : vip::qnorm(vip::mul(turn[p], g.skel.bind_rot[b]));
+    }
+    bool all = g.hipHeight > .5f && g.hipHeight < 1.6f;
+    const auto place = [&](const char* name) {
+        const auto it = g_boneIx.find(name);
+        const int b = it == g_boneIx.end() ? -1 : g.entryBone[it->second];
+        if (b < 0 || size_t(b) >= n || !on[b]) { all = false; return rflight::V{}; }
+        const V3 m = vip::rotate(g.round, at[b]);  // right, ahead, up
+        return rflight::V{-double(m.x), double(m.z), double(m.y)};
+    };
+    using rfight::sub;
+    const rflight::V s0 = place("skel_spine0"), s1 = place("skel_spine1"), s2 = place("skel_spine2"), cl = place("skel_l_clavicle"), ua = place("skel_l_upperarm"), fa = place("skel_l_forearm"),
+                     ha = place("skel_l_hand"), kn = place("skel_l_finger21"), th = place("skel_l_thigh"), ca = place("skel_l_calf"), fo = place("skel_l_foot"), to = place("skel_l_toe0");
+    rfight::Rig r{};
+    r.h = g.hipHeight, r.ankle = g.foot[0], r.ball = sub(to, fo), r.hip = th, r.thigh = rflight::length(sub(ca, th)), r.calf = rflight::length(sub(fo, ca));
+    r.spine0 = s0, r.spine1 = sub(s1, s0), r.spine2 = sub(s2, s1), r.clav = sub(cl, s2), r.upper = sub(ua, cl);
+    r.arm = rflight::length(sub(fa, ua)), r.fore = rflight::length(sub(ha, fa)), r.fist = rflight::length(sub(kn, ha)) + .015;
+    g.measured = all && r.hip.x > .02 && r.ball.z > .03 && r.thigh > .2 && r.calf > .2 && r.arm > .1 && r.fore > .1 && r.fist > .03 && r.fist < .25;
+    if (g.measured) g.rig = r;
+    util::log("flightpose: body %s: hips %.3f, ankle %.3f, ball %.3f %.3f %.3f, thigh %.3f + %.3f at %.3f %.3f %.3f, shoulder %.3f %.3f %.3f, arm %.3f + %.3f, fist %.3f", g.measured ? "measured" : "NOT measured", r.h, r.ankle,
+              r.ball.x, r.ball.y, r.ball.z, r.thigh, r.calf, r.hip.x, r.hip.y, r.hip.z, ua.x, ua.y, ua.z, r.arm, r.fore, r.fist);
 }
 
 // Game thread, inside the pose hook (under its SEH). Our pose on top of the game's, by the weight.
@@ -501,6 +550,7 @@ bool prepareLocked(uintptr_t skel) {
     g.faceTurn.store(g.backwards && g.round.w > .5f ? 180.f : 0.f);
     util::log("flightpose: the rig faces %s, the game has its top bone turned %.0f deg: %s", g.backwards ? "backwards" : "forwards", now,
               g.round.w < .5f ? "kept" : g.backwards ? "the hips are turned instead" : "nothing to turn");
+    measureLocked();
     return true;
 }
 
@@ -1011,6 +1061,19 @@ bool show(const Ped& me, const rflight::Body& body, double tilt, double bank, fl
     if (g.weight.load() < 0.002f) g.settle.store(8);  // the first of a flight
     g.weight.store(std::fmin(1.f, std::fmax(0.f, master)), std::memory_order_relaxed);
     return true;
+}
+
+bool rig(const Ped& me, rfight::Rig* out) {
+    load();
+    if (!aim(me)) return false;
+    std::lock_guard<std::mutex> lk(g.mtx);
+    if (g.failed) return false;
+    if (!g.prepared) {
+        if (!prepareLocked(g.target.load())) { g.failed = true; return false; }
+        g.prepared = true;
+    }
+    if (g.measured) *out = g.rig;
+    return g.measured;
 }
 
 void carry(double tilt, double bank, float up) {

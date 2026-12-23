@@ -11,6 +11,9 @@ cbuffer C : register(b0) {
     float4 look;               // the core's radius m, brightness, glow, light on what is round
     float4 cloud;              // the middle of the burnt line and how far it reaches
     float4 count;              // points in it
+    float4 ring;               // the middle of the ring round the target; w: how much of it is there, 0 to 1
+    float4 ringSize;           // half its width and height, how far the target stands out in front of it, its heat 0 to 1
+    float4 ringMore;           // its flash as it snaps on, 0 to 1
     float4 trail[64];          // w: heat 0 to 1, negative: a new line starts here
 };
 Texture2D<float> Depth : register(t0);
@@ -149,6 +152,23 @@ void Draw(uint3 id : SV_DispatchThreadID) {
         }
         add += float3(1, .34 * heat, .05 * heat * heat) * heat * sqrt(heat) * 3.2;
         veil = max(veil, saturate(heat * 1.4));
+    }
+    // The ring round what they are locked on to: it faces you, turns slowly, and fills clockwise from the top as that heats up.
+    float cz = dot(ring.xyz, fwd.xyz);
+    if (ring.w > .002 && cz > .2) {
+        float3 q3 = ray * cz - ring.xyz;
+        float2 ab = ringSize.xy, q = float2(dot(q3, right.xyz), dot(q3, up.xyz));
+        float f = max(length(q / ab), 1e-4), off = abs(f - 1) * f / max(length(q / (ab * ab)), 1e-5);
+        float wide = max(.014, cz * px * 1.2);
+        if (off < wide * 24) {
+            float seen = ring.w * dot(w, step(cz - ringSize.z, z));
+            float a = frac(atan2(q.x / ab.x, q.y / ab.y) / 6.2831853 + 1);
+            float mark = saturate((.13 - abs(frac((a - t * .05) * 4) - .5)) * 40), full = saturate((ringSize.w * 1.02 - a) * 60) * step(.001, ringSize.w);
+            float hot = saturate(max(full, ringMore.x)), level = .28 + .5 * mark + .9 * full + 1.3 * ringMore.x;
+            float edge = off / wide, thin = exp(-edge * edge * 1.2);
+            add += .32 * seen * level * (thin * lerp(float3(1, .09, .04), float3(1, .5, .28), hot) + .16 * exp(-edge * .28) * float3(1, .03, .01));
+            veil = max(veil, seen * thin * saturate(level * 1.6) * .9);
+        }
     }
     if (veil > 1e-3 || any(add > 1e-5)) Out[id.xy] = float4(scene * (1 - veil * float3(.25, .92, .96)) + add * white, 1);
 }

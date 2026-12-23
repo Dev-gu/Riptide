@@ -439,6 +439,11 @@ int mapSlot(uint64_t map) {
     }
     return -1;
 }
+volatile long g_ownMelee = 0, g_ownJump = 0;  // Riptide Motion is the one holding these back (ownInputs)
+bool ownInput(const char* name) {
+    if (g_ownJump && !strcmp(name, "INPUT_JUMP")) return true;
+    return g_ownMelee && (!strncmp(name, "INPUT_MELEE_", 12) || !strcmp(name, "INPUT_ATTACK") || !strcmp(name, "INPUT_ATTACK2"));
+}
 bool keepInput(uint64_t map, uint64_t idp) {  // true: the game's disable is dropped
     uint32_t id = 0;
     if (!(g_gunLive || g_hurtLive) || !map || !idp || !peek(uintptr_t(idp), &id, 3)) return false;
@@ -447,6 +452,7 @@ bool keepInput(uint64_t map, uint64_t idp) {  // true: the game's disable is dro
     if (!id || mi < 0 || g_maps[mi].ready != 1) return false;
     for (int n = 0; n < kKeepCount; ++n) {
         if (g_maps[mi].id[n] != id) continue;
+        if (ownInput(kKeep[n])) return false;
         if (!g_gunLive && strncmp(kKeep[n], "INPUT_MELEE_", 12) != 0) return false;  // Attack Anyone alone: melee only
         lifted();
         return true;
@@ -1268,6 +1274,7 @@ void unloadNow() {
 
 }  // namespace
 
+void ownInputs(bool melee, bool jump) { g_ownMelee = melee, g_ownJump = jump; }
 void tick(double now) {
     if (!g_on || g_state <= 0) return;
     logReasons();

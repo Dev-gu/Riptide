@@ -1007,6 +1007,19 @@ void fit(const Vehicle& v, uint32_t slot, uint32_t item, bool anyPart) {
     if (g_cur.v == v && g_cur.slot == slot) g_cur.at = 0;  // the page reads it again
 }
 
+bool fitNow(const Vehicle& v, uint32_t slot, uint32_t item) {
+    if (!game::exists(v) || !slot || !item || !natives()) return false;
+    const int64_t cur = readSlot(v, slot);
+    if (cur == int64_t(item)) return true;
+    if (!apiParts() || !api().add(v, item)) {
+        if (cur > 0) nativeRemove(v, uint32_t(cur));  // the game's own order (973ba46b f_19ae15): the old one off, the new one on
+        nativeFit(v, item);
+    }
+    forgetNowParts();
+    return true;
+}
+bool hasPart(const Vehicle& v, uint32_t slot, uint32_t item) { return readSlot(v, slot) == int64_t(item) || onCar(v, item); }
+
 int buildMenu() {
     if (g_root >= 0) return g_root;
     g_root = ui::create("Mod Shop", "vehicle_shop");

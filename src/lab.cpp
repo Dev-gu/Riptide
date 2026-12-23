@@ -80,6 +80,7 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+namespace labhull { void run(const std::vector<std::string>& t); }  // lab_hull.cpp
 namespace flightfx { extern float g_markTint; }  // flightfx.cpp
 namespace features { void labLimbs(int spinMode); void labLaunch(int level); void labQuickLand(int mode, float height); }  // sh_powers.h
 
@@ -386,6 +387,10 @@ void run(const std::vector<std::string>& lines) {
             delivery::labAct(arg(1), arg(2));
             continue;
         }
+        if (cmd == "hull") {  // hull spawn|info|rays|hold|boom|traffic|fx|end: planes in flight (lab_hull.cpp)
+            labhull::run(t);
+            continue;
+        }
         if (cmd == "hero") {  // hero [fly|land|heat on|off|reload|defaults|pose NAME|turn BONE X Y Z|clear]: Superhero
             if (arg(1) == "aim") {  // hero aim TARGET|off [R F U]
                 hero::labAimAt = arg(2) == "off" ? Entity{} : entityArg(arg(2));
@@ -524,6 +529,14 @@ void run(const std::vector<std::string>& lines) {
             l.dustSize = arg(3).empty() ? 1.f : float(atof(arg(3).c_str()));
             l.dustOnce = arg(4) == "once";
             util::log("lab: dust %s %s size %.2f %s", arg(1).c_str(), arg(2).c_str(), l.dustSize, l.dustOnce ? "once" : "looped");
+            continue;
+        }
+        if (cmd == "ring") {  // ring WAVES PUFFS LAST SIZE ALPHA R G B [LEAD] [TYPE]: the dust round a ground smash and a clap (flightfx::Ring)
+            flightfx::Ring& r = flightfx::ring();
+            const auto f = [&](int i, float was) { return arg(i).empty() ? was : float(atof(arg(i).c_str())); };
+            r.waves = int(f(1, float(r.waves))), r.puffs = int(f(2, float(r.puffs))), r.last = f(3, r.last), r.size = f(4, r.size), r.alpha = f(5, r.alpha);
+            r.r = f(6, r.r), r.g = f(7, r.g), r.b = f(8, r.b), r.lead = f(9, r.lead), r.type = arg(10).empty() ? 0 : util::joaat(arg(10).c_str());
+            util::log("lab: ring %d waves of %d, last %.2f s, size %.2f alpha %.2f colour %.2f %.2f %.2f lead %.2f type %08X", r.waves, r.puffs, r.last, r.size, r.alpha, r.r, r.g, r.b, r.lead, r.type);
             continue;
         }
         if (cmd == "pfxscan") {  // pfxscan SUBSTR [MAX]: effect names in the game's memory (exp_ ent_ veh_ bul_ ...) that contain SUBSTR

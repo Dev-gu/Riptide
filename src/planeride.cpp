@@ -1,0 +1,1001 @@
+// Riptide Motion (1.21.0): grabbing vehicles. In flight, X locks on to the plane, helicopter, boat, car or truck you look at:
+// you fly up to it, grab it next to the cockpit (the nose of an airliner, the back of a fighter) and hold on; on a car or a
+// boat you land on the hood in front of the windshield, or on the roof when you come from behind. Every press is a blow,
+// after a few of them it blows up; holding X burns it with the laser eyes. You ride the burning thing down until you jump
+// off, or until just before it hits the ground.
+//
+// The body is rride.h, the same as in the Riptide Motion desktop app (tests/rride_test.cpp holds the two together); this
+// file is the app's rides.js in the game. Any plane will do: what you hold on to is found on its real shape with rays, once
+// for each model and side. From the lock on Riptide carries the plane itself, frozen and moved every frame, as the
+// flight carries you, so that you, the plane and the camera are always in the same place at the same time.
+#include "planeride.h"
+
+#include "sh_powers.h"
+#include "superhuman.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <random>
+#include <thread>
+
+namespace planeride {
+namespace {
+using namespace rride;
+using rfight::Fighter;
+constexpr double kPi = 3.14159265358979323846;
+enum class Stage { Off, In, On, Out };  // flying up to it, on it, jumping off it
+
+Vector3 v3(double x, double y, double z) { return game::vec(float(x), float(y), float(z)); }
+// The flight's space (Y up, +X left, +Z ahead) and the game's.
+Vector3 toGame(const V& v) { return v3(-v.x, v.z, v.y); }
+V toSim(Vector3 v) { return {-double(v.x), double(v.z), double(v.y)}; }
+float turnOf(double rad) { return float(game::rotIsDegrees() ? rad / kD : rad); }
+int roll(int n) {
+    static std::mt19937 r{std::random_device{}()};
+    return int(r() % uint32_t(n));
+}
+
+// ---- a plane, or whatever it is ----
+enum class Kind { None, Plane, Heli, Road, Boat };
+struct Axes { V o, x, y, z; V out(const V& p) const { return o + x * p.x + y * p.y + z * p.z; } V dir(const V& p) const { return x * p.x + y * p.y + z * p.z; } V in(const V& v) const { return {rflight::dot(v, x), rflight::dot(v, y), rflight::dot(v, z)}; } };
+Axes axesOf(const Entity& e) {  // as the game has it now
+    Axes a;
+    a.o = toSim(game::coords(e));
+    const auto way = [&](float x, float y, float z) { return unit(sub(toSim(game::offset(e, x, y, z)), a.o)); };
+    a.x = way(-1, 0, 0), a.y = way(0, 0, 1), a.z = way(0, 1, 0);
+    return a;
+}
+// The rays that find its shape. Option 4: windows count as hull, or a hand would go into the cockpit.
+bool lineHit(const Entity& plane, const Ped& me, const V& from, const V& to, V* at, V* n) {
+    Vector3 a = toGame(from);
+    const Vector3 b = toGame(to);
+    for (int i = 0; i < 4; ++i) {
+        alignas(16) uint64_t hit[2] = {}, end[2] = {}, nrm[2] = {}, ent[2] = {};
+        const int h = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a, b, 2, me, 4);
+        if (vh::invoke<uint32_t>(0xAEF704E212175383ull, h, hit, end, nrm, ent, FALSE) != 2 || !(hit[0] & 0xFF)) return false;
+        Vector3 p, q;
+        memcpy(&p, end, sizeof p), memcpy(&q, nrm, sizeof q);
+        Entity e;
+        e.a = ent[0], e.b = ent[1];
+        if (e == plane) return *at = toSim(p), *n = toSim(q), true;
+        const V on = toSim(p), left = sub(to, on);  // another one in between: on from there
+        const double l = length(left);
+        if (l < .06) return false;
+        a = toGame(on + left * (.05 / l));
+    }
+    return false;
+}
+bool planeRay(const Entity& plane, const Ped& me, const Axes& ax, const V& from, const V& to, Hit* h) {
+    const auto cast = [&](const V& a, const V& b, Hit* q) {
+        V p, n;
+        if (!lineHit(plane, me, ax.out(a), ax.out(b), &p, &n)) return false;
+        q->p = ax.in(sub(p, ax.o)), q->n = unit(ax.in(n));
+        return true;
+    };
+    if (!cast(from, to, h)) return false;
+    h->room = 9;
+    if (std::fabs(from.x) < 8.9 || std::fabs(to.x) > .01) return true;
+    // From far outside straight in: a strut, a float or an engine can be in front of the hull. What counts is the last thing
+    // with air in front of it, and how much air that is.
+    const V way = unit(sub(to, from));
+    for (int i = 0; i < 4; ++i) {
+        Hit next, back;
+        if (!cast(h->p + way * .05, to, &next)) break;
+        const V start = next.p + way * -.03;
+        if (rflight::dot(next.n, way) >= 0 || !cast(start, h->p, &back)) break;
+        const double air = length(sub(back.p, next.p));
+        if (air < .25) break;
+        *h = next, h->room = air;
+    }
+    return true;
+}
+
+// Finding the holds takes several hundred rays and some thinking: the thinking is done on a thread of its own, the rays are
+// cast here, for a moment every frame while you fly up.
+struct Search {
+    std::atomic<int> state{0};  // 0 thinking, 1 a ray is wanted, 2 there it is, 3 done
+    std::atomic<bool> dropped{false};
+    V from, to, eye;
+    Hit hit;
+    double side = 1, k = 1;
+    int way = 1;                 // -1: facing the tail, on a hood
+    bool got = false, top = false, ok = false;
+    int rays = 0, met = 0;  // met: how many of them hit it
+    Holds holds;
+};
+V about(const V& v) { return {-v.x, v.y, -v.z}; }  // seen by someone who faces the tail
+void think(std::shared_ptr<Search> s) {
+    const bool back = s->way < 0;
+    const Ray ray = [&](const V& from, const V& to, Hit* h) {
+        if (s->dropped) return false;
+        s->from = back ? about(from) : from, s->to = back ? about(to) : to, s->state.store(1, std::memory_order_release);
+        for (int i = 0; s->state.load(std::memory_order_acquire) != 2; ++i) {
+            if (s->dropped) return false;
+            if (i < 4000) std::this_thread::yield();
+            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        s->state.store(0, std::memory_order_release);
+        if (s->got) *h = s->hit;
+        if (s->got && back) h->p = about(h->p), h->n = about(h->n);
+        return s->got;
+    };
+    if (back) {
+        const V eye = about(s->eye);
+        Holds& h = s->holds;
+        s->ok = holds(ray, eye, 1, s->k, true, &h) || holds(ray, eye + V{0, 0, 2.6}, 1, s->k, true, &h);  // no hood: on the roof
+        h.o = about(h.o), h.x = about(h.x), h.y = about(h.y), h.z = about(h.z);
+    } else s->ok = holds(ray, s->eye, s->side, s->k, s->top, &s->holds);
+    s->state.store(3, std::memory_order_release);
+}
+bool serve(Search& s, const Entity& plane, const Ped& me, double ms) {  // true: it is done
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const Axes ax = axesOf(plane);
+    for (;;) {
+        const int st = s.state.load(std::memory_order_acquire);
+        if (st == 3) return true;
+        if (std::chrono::duration<double, std::milli>(Clock::now() - start).count() > ms) return false;
+        if (st != 1) { std::this_thread::yield(); continue; }
+        s.got = planeRay(plane, me, ax, s.from, s.to, &s.hit), ++s.rays, s.met += s.got;
+        s.state.store(2, std::memory_order_release);
+    }
+}
+struct Known { double k = 0; bool ok = false; Holds holds; };
+std::map<std::pair<uint64_t, int>, Known> g_known;  // by model and side (slot())
+
+// The game's particles on a plane, in its axes; until 0: as long as it burns. A burst (what isn't 0) stays where it goes off
+// and the plane doesn't: set off for longer than a frame it would leave a row of puffs behind.
+struct Fire { int h = 0; V at; double until = 0; uint32_t what = 0; float size = 1; };
+// A plane Riptide carries: level, with a little weather; once it is blown up it goes down (rides.js, drift).
+// A car brakes under you, a boat goes on; blown up they jump, spin and roll to a stop along the ground (roll()).
+struct Carried {
+    Entity e;
+    Kind kind = Kind::Plane;
+    V pos, vel, acc, low, high;   // low, high: its box, in its own axes
+    double yaw = 0, pitch = 0, roll = 0, rollV = 0, v = 0, kick = 0, t = 0, dead = -1, climb = 0, side = 1, len = 10;
+    double yaw0 = 0, pitch0 = 0, roll0 = 0;  // how it flew when it was taken
+    V vel0;
+    bool air = true, wreck = false, mine = false, owned = false, loose = false;  // owned: something else had claimed it before; loose: the game still drives it
+    double course = 0, ride = 0, leanP = 0, leanR = 0, vy = 0, spin = 0, tip = 0, tipV = 0, sunk = 0;  // on the ground or the water: which way it goes, how high it sits, how it sits, up and down, turning, nodding
+    int way = 1;
+    Q q;
+    double turned = 0;            // radians, this frame
+    double wreckAt = 0, left = 0;
+    std::vector<Fire> fires;
+    Axes axes() const { Axes a; a.o = pos, a.x = rot(q, {1, 0, 0}), a.y = rot(q, {0, 1, 0}), a.z = rot(q, {0, 0, 1}); return a; }
+};
+
+bool g_on = true, g_heatKey = false;
+Stage g_stage = Stage::Off;
+double g_now = 0, g_began = 0, g_t = 0;
+Carried g_plane;
+std::vector<Carried> g_wrecks;    // blown up and left behind
+std::shared_ptr<Search> g_search;
+uint64_t g_model = 0;
+bool g_found = false, g_none = false;  // its holds are known; there are none
+int g_way = 1;                    // on top of something: 1 facing its nose, -1 its tail (on a hood)
+double g_side = 1, g_k = 1, g_left = 0, g_burnt = 0, g_fuse = 0, g_after = 0, g_held = -1, g_caught = -1;
+V g_eye;                          // the pilot's head, in the plane's axes
+Rig g_rig;
+Rider g_he;
+Holds g_hold;
+V g_pos, g_vel, g_fast, g_spot, g_o, g_freeV;  // you: the hips and their speed; what pushes them; where the beams go; the spot you let go of
+bool g_free = false, g_was = true, g_burning = false, g_locked = false;
+int g_blows = 3, g_asked = 0, g_hits = 0, g_lastMove = -1;
+std::string g_last;
+double g_shake = 0, g_retry = 0;
+double g_seeYaw = 0, g_seePitch = 0;  // the way the camera has a clear view of him, from its usual place
+#ifdef KEROSENE_LAB
+int g_labBlows = 0, g_labJump = 0;
+bool g_labHit = false;
+// What the game really shows: where hands and feet were drawn, against where they hold on.
+struct Seen { double hand = 0, foot = 0, sum = 0; int n = 0; bool was[2] = {}; } g_seen;
+#endif
+
+// ---- which plane ----
+bool fighter(uint64_t model) {
+    static const char* const kNames[] = {"lazer", "hydra", "besra", "strikeforce", "raiju", "f16", "f22", "f35"};
+    for (const char* n : kNames) if (model == util::modelKey(n)) return true;
+    return false;
+}
+Kind kindOf(uint64_t model) {
+    static std::map<uint64_t, Kind> seen;
+    if (const auto it = seen.find(model); it != seen.end()) return it->second;
+    Kind is = Kind::Road;
+    if (fighter(model)) is = Kind::Plane;
+    else if (const models::Model* m = models::find(models::VEHICLES, model)) {
+        const std::string& c = m->category;
+        if (c == "Planes") is = Kind::Plane;
+        else if (c == "Helicopters") is = Kind::Heli;
+        else if (c == "Boats") is = Kind::Boat;
+        else if (c == "Motorcycles & Bicycles" || c == "Trailers & Trains") is = Kind::None;
+        for (const char* a : {"buzzard", "cargobob", "crake", "maverick", "polmav", "valkyrie"})  // listed under police or military
+            if (m->name == a) is = Kind::Heli;
+    }
+    if (is == Kind::Road && game::modelIsBoat(model)) is = Kind::Boat;
+    engine::Vec3 mn, mx;
+    const bool box = hitbox::bounds(model, &mn, &mx);
+    const float l = box ? mx.y - mn.y : 0, w = box ? mx.x - mn.x : 0;
+    if (is == Kind::Road || is == Kind::Boat) {  // big enough to stand on
+        if (!box || l < (is == Kind::Boat ? 3.8f : 2.6f) || w < 1.2f) is = Kind::None;
+    } else if (box && l < 4) is = Kind::None;  // the camera drones are listed with the planes
+    return seen[model] = is;
+}
+bool lying(Kind k) { return k == Kind::Road || k == Kind::Boat; }  // on top of it, not at its side
+// What you look at comes first, then what is near. Aircraft are far away and fast, so for them it needn't be exact.
+Entity pick(const Ped& me, Vector3 from, Vector3 aim) {
+    struct Seen_ { Entity e; double score; Kind kind; };
+    std::vector<Seen_> list;
+    const Vector3 at = game::coords(me);
+    const V a = unit(toSim(aim));
+    // The list of what is near leaves the airliners out: every vehicle there is, where ViceHook can say so.
+    static std::vector<Entity> all(1024);
+    const int n = getHookFeature("worldGetAll") ? std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
+    const std::vector<Entity> found = n >= 0 ? std::vector<Entity>(all.begin(), all.begin() + n) : game::nearbyVehicles(280, 96);
+    for (const Vehicle& v : found) {
+        if (!game::exists(v)) continue;
+        const V d = sub(toSim(game::coords(v)), toSim(from));
+        const double l = std::max(length(d), .1), far_ = length(sub(toSim(game::coords(v)), toSim(at)));
+        if (far_ > 280) continue;
+        const Kind kind = kindOf(game::modelOf(v));
+        if (kind == Kind::None || !fun::fairTarget(v) || ENTITY::IS_ENTITY_DEAD(v)) continue;
+        const bool low = lying(kind);
+        if (low && (far_ > (kind == Kind::Boat ? 160 : 110) || axesOf(v).y.y < .4)) continue;  // (not one on its roof)
+        const double off = std::acos(clampd(rflight::dot(d, a) / l, -1, 1)) / kD;
+#ifdef KEROSENE_LAB
+        if (!g_labHit)
+#endif
+        if (off > (low ? 16 + 34 * clampd((22 - far_) / 14, 0, 1) : far_ < 45 ? 100 : 40)) continue;
+        list.push_back({v, far_ * .3 + off * (low ? 5 : 3), kind});
+    }
+    std::sort(list.begin(), list.end(), [](const Seen_& x, const Seen_& y) { return x.score < y.score; });
+    for (size_t i = 0; i < list.size() && i < 8; ++i) {
+        if (!lying(list[i].kind)) return list[i].e;
+        Vector3 hit, m;  // nothing solid in between
+        const Vector3 to = game::offset(list[i].e, 0, 0, .8f);
+        if (!game::rayHit(from, to, 1, list[i].e, nullptr, &hit, &m) || length(sub(toSim(hit), toSim(to))) < 2.5) return list[i].e;
+    }
+    return {};
+}
+V headOf(const Entity& plane) {  // the pilot's head, or where it would be
+    const Axes ax = axesOf(plane);
+    static const int kSeat = int(util::joaat("seat_dside_f"));
+    const int b = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(plane, kSeat);
+    V seat, out;
+    const bool has = b >= 0;
+    if (has) seat = ax.in(sub(toSim(ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(plane, b)), ax.o)), out = seat + V{0, .6, -.06};
+    const Ped pilot = VEHICLE::GET_PED_IN_VEHICLE_SEAT(plane, -1);
+    if (pilot.valid() && game::exists(pilot)) {
+        const V h = ax.in(sub(toSim(PED::GET_PED_BONE_COORDS(pilot, hero::boneTag("SKEL_Head"), Vector3{})), ax.o));
+        if (!has || length(sub(h, seat)) < 1.6) return h;
+    }
+    if (has) return out;
+    engine::Vec3 mn, mx;
+    if (hitbox::bounds(game::modelOf(plane), &mn, &mx)) return {.3, mn.z + (mx.z - mn.z) * .5, mx.y - (mx.y - mn.y) * .22};
+    return {.3, .6, 1};
+}
+
+// ---- carrying it ----
+Q heading(double yawRad, double tilt, double bank) { return rflight::mul(axis({0, 1, 0}, yawRad / kD), rflight::mul(axis({0, 0, 1}, -bank), axis({1, 0, 0}, tilt))); }
+void turnTo(Vector3* r, const Q& q) {  // the game's order: pitch inside roll inside turn (rotation order 2)
+    const Vector3 right = toGame(rot(q, {-1, 0, 0})), ahead = toGame(rot(q, {0, 0, 1})), up = toGame(rot(q, {0, 1, 0}));
+    const double pitch = std::asin(clampd(ahead.z, -1, 1));
+    double bank = 0, turn = 0;
+    if (std::fabs(ahead.z) < .9999f) bank = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
+    else turn = std::atan2(right.y, right.x);
+    *r = v3(turnOf(pitch), turnOf(bank), turnOf(turn));
+}
+bool waterAt(const V& at, double* y) {
+    if (at.y > 300 || !game::nativeOk(0x5D9D3FC0230C96F5ull)) return false;
+    alignas(16) float w[4] = {};
+    const Vector3 q = toGame(at);
+    if (!WATER::GET_WATER_HEIGHT_NO_WAVES(v3(q.x, q.y, std::max(q.z, 0.f) + 3), reinterpret_cast<Any>(w)) || !std::isfinite(w[0]) || w[0] < -20.f || w[0] > 300.f) return false;
+    return *y = w[0], true;
+}
+// The ground under its four sides: how high it is in the middle, and how it slopes (as pitch and roll, degrees).
+bool groundUnder(const Carried& p, double* y, double* pitch, double* bank) {
+    const V f{std::sin(p.yaw * kD), 0, std::cos(p.yaw * kD)}, l{f.z, 0, -f.x};
+    const double a = p.len * .32, b = std::max(.5, (p.high.x - p.low.x) * .35);
+    double h[4];
+    bool ok[4];
+    for (int i = 0; i < 4; ++i) {
+        const V at = p.pos + (i < 2 ? f * (i ? -a : a) : l * (i == 3 ? -b : b));
+        Vector3 q, n;
+        ok[i] = game::rayHit(toGame(at + V{0, 1, 0}), toGame(at + V{0, -7, 0}), 1, p.e, nullptr, &q, &n);
+        h[i] = q.z;
+    }
+    if (!(ok[0] && ok[1]) && !(ok[2] && ok[3])) return false;
+    const double mid = ok[0] && ok[1] ? (h[0] + h[1]) / 2 : (h[2] + h[3]) / 2;
+    *y = mid;
+    *pitch = ok[0] && ok[1] ? clampd(std::atan2(h[0] - h[1], 2 * a) / kD, -35, 35) : 0;
+    *bank = ok[2] && ok[3] ? clampd(std::atan2(h[3] - h[2], 2 * b) / kD, -30, 30) : 0;
+    return true;
+}
+void sit(Carried& p) {  // how it stands on the ground or lies in the water as it is taken: it stays like that
+    double y, a, b;
+    p.course = p.v > 1 ? std::atan2(p.vel.x, p.vel.z) : p.yaw * kD, p.v = std::hypot(p.vel.x, p.vel.z), p.vy = 0;
+    if (p.kind == Kind::Boat) {
+        if (waterAt(p.pos, &y) && std::fabs(p.pos.y - y) < 4) { p.ride = p.pos.y - y, p.leanP = p.pitch, p.leanR = p.roll; return; }
+        p.kind = Kind::Road;  // on a trailer, on the beach
+    }
+    p.ride = -p.low.y;
+    if (groundUnder(p, &y, &a, &b) && p.pos.y - y < p.ride + .6) p.ride = p.pos.y - y, p.leanP = p.pitch - a, p.leanR = p.roll - b;
+    else p.vy = p.vel.y;  // it's in the air
+}
+void read(Carried& p) {  // where it is and how it moves, from the game
+    const Entity& e = p.e;
+    const Axes a = axesOf(e);
+    p.pos = a.o, p.vel = p.vel0 = toSim(vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE));
+    if (!(length(p.vel) < 400)) p.vel = p.vel0 = {};
+    p.v = length(p.vel);
+    p.yaw = p.yaw0 = std::atan2(a.z.x, a.z.z) / kD, p.pitch0 = std::asin(clampd(a.z.y, -1, 1)) / kD;
+    const V up = rot(conj(rflight::mul(axis({0, 1, 0}, p.yaw), axis({1, 0, 0}, -p.pitch0))), a.y);
+    p.roll0 = std::atan2(up.x, up.y) / kD;  // rolled by -roll about the nose
+    p.pitch = p.pitch0, p.roll = p.roll0, p.q = rflight::cols(a.x, a.y, a.z);
+}
+void take(Carried& p, const Entity& e, double side) {
+    p = Carried{};
+    p.e = e, p.side = side, p.kind = kindOf(game::modelOf(e)), p.way = g_way;
+    read(p);
+    engine::Vec3 mn, mx;
+    if (hitbox::bounds(game::modelOf(e), &mn, &mx)) p.low = {-mx.x, mn.z, mn.y}, p.high = {-mn.x, mx.z, mx.y}, p.len = mx.y - mn.y;
+    p.air = p.v > 20 && !VEHICLE::IS_VEHICLE_ON_ALL_WHEELS(e);
+    if (p.kind == Kind::Heli) {  // a helicopter can hang still in the air
+        Vector3 h, n;
+        double w;
+        const V belly = p.pos + V{0, p.low.y - 1.2, 0};
+        p.air = !game::rayHit(toGame(p.pos), toGame(belly), 1, e, nullptr, &h, &n) && !(waterAt(p.pos, &w) && belly.y < w);
+        if (!p.air) p.v = 0, p.vel = p.vel0 = {};
+    }
+    // What drives goes on driving until you land on it: nobody notices a hand's breadth on the way in.
+    if (lying(p.kind)) p.air = false, p.loose = true;
+    p.owned = ENTITY::IS_ENTITY_A_MISSION_ENTITY(e);
+    if (!p.owned) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
+    p.mine = true;
+}
+void place(const Carried& p) {
+    if (p.wreck || p.loose || !game::exists(p.e)) return;
+    Vector3 r;
+    turnTo(&r, p.q);
+    ENTITY::FREEZE_ENTITY_POSITION(p.e, TRUE);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p.e, toGame(p.pos), FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_ROTATION(p.e, r, 2, FALSE);
+}
+void letFly(Carried& p) {  // the game has it back
+    if (!p.mine || !game::exists(p.e)) return;
+    p.mine = false;
+    ENTITY::FREEZE_ENTITY_POSITION(p.e, FALSE);
+    ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(p.vel));
+    if (p.owned) return;  // yours, or a mission's: it stays theirs
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p.e, FALSE, TRUE);
+    Entity e = p.e;
+    ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(reinterpret_cast<Any>(&e));
+}
+bool g_wet = false;  // what worldHit met last was water
+bool worldHit(const Entity& but, const V& from, const V& to, V* at, V* n) {
+    Vector3 h, m;
+    // Not loose things (16): the blast throws the plane's own pieces ahead of it.
+    const bool hit = game::rayHit(toGame(from), toGame(to), 1, but, nullptr, &h, &m);
+    if (hit) *at = toSim(h), *n = toSim(m);
+    g_wet = false;
+    double w;  // Rays go through water.
+    if (from.y > to.y && waterAt(to, &w) && to.y < w && from.y > w - 6 && (!hit || at->y < w)) *at = from + sub(to, from) * clampd((from.y - w) / (from.y - to.y), 0, 1), *n = {0, 1, 0}, g_wet = true;
+    return hit || g_wet;
+}
+
+// ---- what is seen and heard of it: the game's own particles, glass and blasts ----
+namespace fx {
+const uint32_t kGlass = util::joaat("weap_bul_entry_glass_sg"), kShards = util::joaat("ent_dst_glass_gen"), kMetal = util::joaat("weap_bul_entry_metal_sg"), kTorn = util::joaat("ent_brk_metal");  // bursts
+const uint32_t kScrape = util::joaat("ent_amb_scrape_sparks_loop"), kSmoke = util::joaat("veh_engine_smoke_heli"), kFire = util::joaat("ent_amb_fire_bonfire");  // these go on
+const uint32_t kSplash = util::joaat("water_splash_plane_in");
+}  // namespace fx
+void start(Carried& p, uint32_t what, const V& at, float size, double secs = 0) {
+    p.fires.push_back({pfx::start(what, toGame(p.axes().out(at)), size), at, secs > 0 ? p.t + secs : 0});
+}
+void burst(Carried& p, uint32_t what, const V& at, float size) { p.fires.push_back({0, at, p.t, what, size}); }
+// Its engines, and the spot that was hit: that is where it burns.
+void light(Carried& p, const V& spot) {
+    std::vector<V> at{spot};
+    const Axes ax = axesOf(p.e);
+    for (const char* n : {"engine", "engine_l", "engine_r"}) {
+        const int b = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(p.e, int(util::joaat(n)));
+        if (b < 0) continue;
+        const V q = ax.in(sub(toSim(ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(p.e, b)), ax.o));
+        if (length(q) < p.len) at.push_back(q);
+    }
+    if (at.size() > 3) at.resize(3);
+    const float big = float(clampd(p.len / 14, .7, 2.2));
+    for (size_t i = 0; i < at.size(); ++i) {
+        start(p, fx::kFire, at[i], big * 1.2f), start(p, fx::kSmoke, at[i], big * 2.4f);
+    }
+}
+void burnOn(Carried& p) {
+    const Axes ax = p.axes();
+    p.fires.erase(std::remove_if(p.fires.begin(), p.fires.end(), [&](const Fire& f) { return f.what && p.t > f.until; }), p.fires.end());
+    for (Fire& f : p.fires) {
+        if (f.what) { pfx::once(f.what, toGame(ax.out(f.at)), f.size); continue; }
+        if (f.h <= 0) continue;
+        if (f.until > 0 && p.t > f.until) pfx::release(f.h), f.h = 0;
+        else GRAPHICS::SET_PARTICLE_FX_LOOPED_OFFSETS(f.h, toGame(ax.out(f.at)), Vector3{});
+    }
+}
+void putOut(Carried& p) {
+    for (Fire& f : p.fires) if (f.h > 0) pfx::release(f.h);
+    p.fires.clear();
+}
+void breakWindow(const Entity& plane, bool left, bool front) {  // the pilot's side window, or the windshield, on those that have one
+    const int i = front ? 6 : left ? 0 : 1;
+    if (game::exists(plane) && VEHICLE::IS_VEHICLE_WINDOW_INTACT(plane, i)) VEHICLE::REMOVE_VEHICLE_WINDOW(plane, i);
+}
+void rumble(double k, int ms) {
+    if (game::nativeOk(0xECA72F2AB74C7793ull)) PAD::SET_CONTROL_SHAKE(0, ms, int(clampd(k, 0, 1) * 255));
+}
+void blowUp(Carried& p, const V& spot) {
+    if (p.dead >= 0) return;
+    p.dead = p.t;
+    const V at = p.axes().out(spot);
+    if (lying(p.kind)) {  // it jumps, and what speed it has left throws it round
+        const double heavy = clampd(p.len / 4.6, .8, 2.4);
+        p.vy = std::max(p.vy, 0.) + (p.kind == Kind::Boat ? 2.4 : 3.6) / heavy, p.tipV += (p.way < 0 ? 95 : -80) / heavy, p.spin = (roll(2) ? 1 : -1) * (12 + roll(26)) / heavy;
+    }
+    VEHICLE::EXPLODE_VEHICLE(p.e, TRUE, FALSE, Entity{});
+    FIRE::ADD_EXPLOSION(toGame(at), 7, 1.f, TRUE, FALSE, 0.f);
+    light(p, spot);
+    for (const uint32_t what : {fx::kTorn, fx::kGlass, fx::kMetal}) burst(p, what, spot, 4.f);
+    flightsound::playAt(flightsound::Blast, toGame(at), 1.f);
+    util::log("plane ride: it blows up, %.0f m/s, %.0f m long%s", p.v, p.len, p.air ? "" : p.kind == Kind::Boat ? ", on the water" : ", on the ground");
+}
+void crash(Carried& p, const V& at, const V& n) {
+    p.wreck = true, p.wreckAt = g_now;
+    const bool ground = n.y > .6;
+    FIRE::ADD_EXPLOSION(toGame(at), 7, 1.f, TRUE, FALSE, .6f);
+    FIRE::ADD_EXPLOSION(toGame(at + V{0, 1.5, 0}), 2, 1.f, FALSE, FALSE, 0.f);
+    if (g_wet) for (const float side : {0.f, 3.f, -3.f}) pfx::once(fx::kSplash, toGame(at + V{side, 0, side * .5}), 3.f);
+    else if (ground) flightfx::hit(toGame(at), toGame(n), 1.f, true, g_now);
+    flightsound::playAt(flightsound::Blast, toGame(at), 1.f, .8f), flightsound::playAt(flightsound::Land, toGame(at), 1.f, .8f);
+    putOut(p);
+    // The wreck slides on with what is left of its speed, along what it hit.
+    p.vel = (sub(p.vel, n * std::min(0., rflight::dot(p.vel, n)))) * .3;
+    letFly(p);
+    util::log("plane ride: it hits the %s", g_wet ? "water" : ground ? "ground" : "side of something");
+}
+// The same for what stands on the ground or lies in the water: it follows the road up and down, and falls where there is none.
+bool roll(Carried& p, double dt) {
+    p.t += dt;
+    if (p.loose) return p.pos = p.pos + p.vel * dt, true;
+    const V was = p.vel;
+    const double y0 = p.pos.y, yaw = p.yaw;
+    const bool boat = p.kind == Kind::Boat, dead = p.dead >= 0;
+    p.kick *= std::exp(-6 * dt);
+    const V way{std::sin(p.course), 0, std::cos(p.course)};
+    double brake = 0;
+    if (p.v > .01) {
+        // what is in the way
+        const double half = p.len * .48, seeing = boat && !dead ? half + p.v * 2.6 + 3 : half + p.v * dt * 1.5 + .2;
+        Vector3 h, n;
+        const V from = p.pos + V{0, boat ? 1. : .25, 0};
+        const bool met = game::rayHit(toGame(from), toGame(from + way * seeing), 1 | 2, p.e, nullptr, &h, &n) && std::fabs(n.z) < .6f;
+        const double room = met ? length(sub(toSim(h), from)) - half : 99;
+        double w;
+        if (room < p.v * dt * 1.5 + .2 || (boat && !waterAt(p.pos + way * half, &w))) {
+            if (p.v > 5) {
+                p.kick = 1, p.tipV -= std::min(p.v, 25.) * 5;
+                flightsound::playAt(flightsound::Metal, toGame(p.pos + way * half), 1.f, .8f), flightsound::playAt(flightsound::Land, toGame(p.pos + way * half), .6f, 1.2f);
+                util::log("plane ride: it runs into something at %.0f m/s", p.v);
+            }
+            p.v = 0;
+        } else if (dead) brake = boat ? 5 : 8;
+        else if (!boat) brake = p.t > .2 ? 8 : 0;  // someone has just landed on it
+        else if (met) brake = p.v * p.v / (2 * std::max(1., room - 1.5));
+        p.v = std::max(0., p.v - brake * dt);
+    }
+    if (dead) p.yaw += p.spin * clampd(p.v / 9, p.vy != 0 ? .5 : 0, 1.6) * dt;
+    p.pos = p.pos + way * (p.v * dt);
+    // --- up and down
+    double y = 0, a = 0, b = 0, to = p.pos.y;
+    bool under;
+    if (boat) {
+        under = waterAt(p.pos, &y);
+        const double calm = std::exp(-p.t * .7), s = std::min(1., p.t / 2);
+        if (dead && p.t - p.dead > 5) p.sunk += .5 * dt;
+        a = p.leanP * calm + s * (1.3 * std::sin(p.t * 1.7) + p.v * .06) + std::min(p.sunk * 7, 24.), b = p.leanR * calm + s * 2.2 * std::sin(p.t * 1.25 + .6);
+        to = y + p.ride + s * .07 * std::sin(p.t * 1.5 + 2) - p.sunk;
+    } else {
+        under = groundUnder(p, &y, &a, &b), to = y + p.ride, a += p.leanP, b += p.leanR;
+    }
+    if (!under) to = p.pos.y - 50;
+    if (p.vy > .05 || p.pos.y > to + (boat ? .6 : .14)) {
+        p.vy -= 12.5 * dt, p.pos.y += p.vy * dt;
+        if (p.pos.y <= to) {
+            p.pos.y = to;
+            if (p.vy < -2.4) p.tipV += p.vy * 7, p.kick = std::max(p.kick, .7), flightsound::playAt(flightsound::Metal, toGame(p.pos), .7f, .85f);
+            p.vy = p.vy < -2.4 ? p.vy * -.2 : 0;
+        }
+    } else {
+        p.vy = 0, p.pos.y += (to - p.pos.y) * (1 - std::exp(-(boat ? 6 : 22) * dt));
+        const double k = 1 - std::exp(-(boat ? 5 : 14) * dt);
+        p.pitch += (a - p.pitch) * k, p.roll += (b - p.roll) * k;
+    }
+    // it nods on its springs: under the brakes, under you, under your fists
+    const double w = 6.2832 * (boat ? 1.1 : 1.8), dive = dead || boat ? 0 : brake * -.28;
+    p.tipV += (w * w * (dive - p.tip) - 2 * .27 * w * p.tipV) * dt, p.tip = clampd(p.tip + p.tipV * dt, -16, 16);
+    p.turned += (p.yaw - yaw) * kD;
+    p.vel = way * p.v, p.vel.y = dt > 0 ? (p.pos.y - y0) / dt : 0;
+    if (dt > 0) p.acc = p.acc + sub(sub(p.vel, was) * (1 / dt), p.acc) * (1 - std::exp(-12 * dt));
+    const double shake = p.kick * .9 * std::sin(p.t * 24);
+    p.q = rflight::mul(axis({0, 1, 0}, p.yaw), rflight::mul(axis({1, 0, 0}, -(p.pitch + p.tip)), axis({0, 0, 1}, -(p.roll + shake))));
+    return true;
+}
+// One step of the way, as in the app. False: it is a wreck now, or gone.
+bool drift(Carried& p, double dt) {
+    if (p.wreck) return false;
+    if (lying(p.kind)) return roll(p, dt);
+    const bool heli = p.kind == Kind::Heli;
+    p.t += dt;
+    const V was = p.vel;
+    const double t = p.t, yaw = p.yaw, in = rfight::ease(t / 1.6), out = 1 - in;
+    p.kick *= std::exp(-6 * dt);
+    if (p.dead < 0) {
+        const double s = p.air ? in : 0;
+        p.roll = s * (7 * std::sin(t * .62) + 1.6 * std::sin(t * 2.3)) + p.roll0 * (p.air ? out : 1) + p.kick * 3.2 * p.side * std::sin(t * 24) * (p.air ? 1 : .15);
+        p.pitch = s * (1.4 * std::sin(t * .9 + 1) + .5 * std::sin(t * 3.1)) + p.pitch0 * (p.air ? out : 1);
+        if (p.air) p.yaw += p.roll * .1 * dt;
+    } else if (p.air && heli) {  // its tail rotor is gone: it goes round and round and comes down
+        const double fall = std::min(1., (t - p.dead) / 1.8);
+        p.roll += (p.side * -13 * fall + 7 * fall * std::sin(t * 2.3) - p.roll) * dt * 1.6, p.pitch += (-11 * fall - p.pitch) * dt * 1.2;
+        p.v = std::max(p.v - 6 * dt, std::min(p.v, 9.)), p.yaw += p.side * 72 * fall * dt, p.vy = std::max(p.vy - 7.5 * fall * dt, -24.);
+    } else if (p.air) {
+        const double fall = std::min(1., (t - p.dead) / 3.2);
+        p.rollV += (p.side * -34 * fall - p.rollV) * dt * 1.4, p.roll += p.rollV * dt, p.pitch += (-34 - p.pitch) * dt * .42;
+        p.v = std::max(p.v - 9 * dt, std::min(p.v, 38.)), p.yaw += p.side * 4 * fall * dt;
+    } else p.v = std::max(0., p.v - 14 * dt);
+    p.turned += (p.yaw - yaw) * kD;
+    const double y = p.yaw * kD, x = (p.dead >= 0 ? p.pitch : p.pitch * .2) * kD;
+    V to = V{std::sin(y) * std::cos(x), p.air ? std::sin(x) : 0, std::cos(y) * std::cos(x)} * p.v;
+    if (heli && p.air && p.dead >= 0) to = V{std::sin(p.course) * p.v, p.vy, std::cos(p.course) * p.v};
+    if (p.dead < 0) to = to * in + p.vel0 * out, to.y += p.climb, p.course = std::atan2(to.x, to.z), p.vy = to.y;
+    p.vel = to, p.pos = p.pos + p.vel * dt;
+    if (dt > 0) p.acc = p.acc + sub(sub(p.vel, was) * (1 / dt), p.acc) * (1 - std::exp(-12 * dt));
+    p.q = rflight::mul(axis({0, 1, 0}, p.yaw), rflight::mul(axis({1, 0, 0}, -p.pitch), axis({0, 0, 1}, -p.roll)));
+    return true;
+}
+// What is ahead of it: it climbs over the city, and a burning one ends there. False: it has crashed.
+bool lookOut(Carried& p, double dt) {
+    if (p.wreck || !p.air) return !p.wreck;
+    V at, n;
+    const Axes ax = p.axes();
+    const double half = p.high.z > 1 ? p.high.z : p.len * .5;
+    const V nose = p.pos + ax.z * (half * .7), step = p.vel * std::max(dt, 1. / 60), under = V{0, std::min(-.8, p.low.y * .7), 0};
+    const V along = unit(p.vel);
+    if (worldHit(p.e, p.pos, nose + step + along * (half * .3), &at, &n) || worldHit(p.e, p.pos, p.pos + step + under, &at, &n)) {
+        crash(p, at, n);
+        return false;
+    }
+    if (p.dead >= 0) return true;
+    double up = 0;
+    const bool heli = p.kind == Kind::Heli;
+    if (worldHit(p.e, p.pos, p.pos + p.vel * 4.5 + V{0, heli ? -7. : -25., 0}, &at, &n)) up = heli ? 13 : 24;
+    else if (worldHit(p.e, p.pos, p.pos + V{0, heli ? -14. : -70., 0}, &at, &n)) up = heli ? 5 : 9;
+    p.climb += (up - p.climb) * (1 - std::exp(-1.1 * dt));
+    return true;
+}
+
+// ---- you ----
+int slot() { return lying(g_plane.kind) ? g_way > 0 ? 3 : 4 : int(g_side); }  // which of a model's holds
+void drop() {  // the search isn't wanted any more
+    if (g_search) g_search->dropped = true, g_search.reset();
+}
+void leave() {  // you're off it: a burning one goes down by itself, a whole one flies on
+    if (g_plane.mine) {
+        if (g_plane.dead >= 0 && !g_plane.wreck) g_wrecks.push_back(g_plane);
+        else putOut(g_plane), letFly(g_plane);
+    }
+    g_plane = Carried{};
+}
+Axes holdAxes(const Carried& p) {  // the hold's frame in the world (its x is his left hand on the plane's left, mirrored on the right)
+    const Axes a = p.axes();
+    Axes h;
+    h.o = a.out(g_hold.o), h.x = a.dir(g_hold.x), h.y = a.dir(g_hold.y), h.z = a.dir(g_hold.z);
+    return h;
+}
+Q holdTurn(const Axes& h) { return rflight::cols(h.x * g_side, h.y, h.z); }
+V outOf(const Axes& h, const V& p) { return (g_free ? g_o : h.o) + h.dir(p); }
+void armed(const rflight::Sim& sim, double* x) {  // the arms come forward for the plane before he is there
+    for (int i = 0; i < kJoints; ++i) x[i] = sim.fl.x[i];
+    if (!g_locked || g_stage != Stage::In) return;
+    const double w = rfight::ease(1 - (g_left - .08) / .5);
+    if (w <= 0) return;
+    using namespace rflight;
+    double to[kJoints];
+    if (g_side < 0) mirrorJoints(kReach, to);
+    else for (int i = 0; i < kJoints; ++i) to[i] = kReach[i];
+    for (int s : {j_Lraise, j_Rraise})
+        for (int i = s; i <= s + (j_Lfist - j_Lraise); ++i) x[i] += (to[i] - x[i]) * w;
+}
+void grab(const V& r, const V& v, const Q& turn, const double* x, const double* speeds) {
+    double a[kJoints], b[kJoints];
+    if (g_side < 0) mirrorJoints(x, a), mirrorJoints(speeds, b);
+    else for (int i = 0; i < kJoints; ++i) a[i] = x[i], b[i] = speeds[i];
+    g_he.grab(g_rig, g_hold, r, v, g_side < 0 ? mirror(turn) : turn, a, b);
+}
+void provisional() {  // until the holds are found: beside the pilot, a body's length out
+    g_hold = Holds{};
+    g_hold.side = g_side, g_hold.top = fighter(g_model) || lying(g_plane.kind);
+    if (lying(g_plane.kind)) {
+        const double T = 44 * kD, w = g_way;
+        g_hold.o = g_way > 0 ? V{0, g_plane.high.y, g_eye.z - .6} : V{0, g_plane.high.y * .6, g_eye.z + 1.2}, g_hold.x = {w, 0, 0}, g_hold.y = {0, std::sin(T), std::cos(T) * w}, g_hold.z = {0, -std::cos(T), std::sin(T) * w}, g_hold.rest = {0, .06, -.75};
+    } else if (g_hold.top) {
+        const double T = 44 * kD;
+        g_hold.o = g_eye + V{0, -.3, -1.7}, g_hold.x = {1, 0, 0}, g_hold.y = {0, std::sin(T), std::cos(T)}, g_hold.z = {0, -std::cos(T), std::sin(T)}, g_hold.rest = {0, .12, -.75};
+    } else g_hold.o = {g_side * std::max(g_plane.len > 25 ? 2.2 : .7, std::fabs(g_eye.x) + .42), g_eye.y - .42, g_eye.z - .27}, g_hold.x = {0, 0, 1}, g_hold.y = {0, 1, 0}, g_hold.z = {-g_side, 0, 0}, g_hold.rest = {-.02, -.08, -.7};
+}
+double usualYaw() {  // from the outside and a little behind
+    const Axes h = holdAxes(g_plane);
+    const V side = g_hold.top ? h.x * .45 : h.z * -1, fwd = g_plane.axes().z * (g_hold.top ? double(g_way) : 1.), see = unit({fwd.x, 0, fwd.z}) * .8 + unit({side.x, 0, side.z}) * -.62;
+    return std::atan2(see.x, see.z);
+}
+double usualPitch() { return (lying(g_plane.kind) ? -15 : g_hold.top ? -20 : -9) * kD; }
+double usualBack() { return g_hold.big ? 5.6 : 4.8; }
+void viewpoint(const Ped& me) {  // round a wing or a strut, if one is in the way
+    const Axes h = holdAxes(g_plane);
+    const V at = h.o + h.dir(g_hold.rest * g_k) + V{0, .3, 0};
+    const double yaw0 = usualYaw(), back = usualBack() + .6, turn = rflight::dot(h.z, {std::cos(yaw0), 0, -std::sin(yaw0)}) > 0 ? 1 : -1;  // turn: the way to see him more from the side
+    double best = 1e9;
+    for (const double dy : {0., .35, .7, 1.05, -.35, -.7})
+        for (const double dp : {0., 14., -14., 26., -28.}) {
+            const double y = yaw0 + dy * turn, p = usualPitch() + dp * kD;
+            const V way{std::sin(y) * std::cos(p), std::sin(p), std::cos(y) * std::cos(p)}, across = V{std::cos(y), 0, -std::sin(y)} * .55;
+            double open = 1;
+            for (const V& o : {V{}, across, across * -1., V{0, .5, 0}}) {
+                Vector3 q, n;
+                const V to = at + way * -back + o;
+                if (game::rayHit(toGame(at), toGame(to), 2, me, nullptr, &q, &n)) open = std::min(open, length(sub(toSim(q), at)) / back);
+            }
+            const double cost = (1 - open) * 8 + std::fabs(dy) + std::fabs(dp) * kD * 1.2;
+            if (cost < best - 1e-9) best = cost, g_seeYaw = dy * turn, g_seePitch = dp * kD;
+        }
+}
+void look(const Ped& me) {  // for the holds
+    if (g_found || (!g_search && g_t < g_retry)) return;
+    if (!g_search) {
+        if (const auto it = g_known.find({g_model, slot()}); it != g_known.end() && std::fabs(it->second.k - g_k) < .005) {
+            g_found = it->second.ok;
+            if (g_found) {
+                g_hold = it->second.holds, viewpoint(me);
+                if (g_locked) {  // it took a while: he needs a moment to get there
+                    V to, speed;
+                    arrive(g_k, g_hold, &to, &speed);
+                    const Axes h = holdAxes(g_plane);
+                    g_left = std::max(g_left, clampd(length(sub(h.in(sub(g_pos, h.o)), to)) / 60 + .3, .3, 1));
+                }
+                return;
+            }
+            if (lying(g_plane.kind)) g_way = -g_way, g_plane.way = g_way;  // nothing there: the other side
+            else g_side = -g_side, g_plane.side = g_side;
+            if (const auto other = g_known.find({g_model, slot()}); other != g_known.end() && !other->second.ok) { g_none = true; return; }
+            provisional();
+            return look(me);
+        }
+        g_search = std::make_shared<Search>();
+        g_search->eye = g_eye, g_search->side = g_side, g_search->k = g_k, g_search->top = g_hold.top, g_search->way = lying(g_plane.kind) ? g_way : 1;
+        g_search->eye.x = std::fabs(g_eye.x) * g_side;
+        std::thread(think, g_search).detach();
+    }
+    if (!serve(*g_search, g_plane.e, me, 2.2)) return;
+    Known n{g_k, g_search->ok, g_search->holds};
+    if (const double far_ = length(sub(g_pos, g_plane.axes().out(g_eye))); !n.ok && far_ > 30 && g_t < 6) {  // too far away the game has no shape for it yet
+        util::log("plane ride: no hold seen from %.0f m (%d of %d rays met it), looking again closer by", far_, g_search->met, g_search->rays);
+        g_search.reset(), g_retry = g_t + .15;
+        return;
+    }
+    const Holds& h = n.holds;
+    util::log("plane ride: holds on model %llx, %s side%s: %d after %d rays (%d met it), roof %.2f; at %.2f %.2f %.2f, hips %.2f %.2f %.2f, feet%s%s", static_cast<unsigned long long>(g_model), lying(g_plane.kind) ? g_way > 0 ? "roof" : "hood" : g_side > 0 ? "left" : "right",
+              h.top ? ", on top" : h.big ? ", a big one" : "", int(n.ok), g_search->rays, g_search->met, h.roof, h.o.x, h.o.y, h.o.z, h.rest.x, h.rest.y, h.rest.z, h.foot[0].floor ? " on the wing" : " on the hull", h.foot[1].floor ? " and on the wing" : "");
+    g_known[{g_model, slot()}] = n;
+    g_search.reset();
+    look(me);
+}
+void blast(double wait = 0) {
+    if (wait > 0) { g_fuse = wait; return; }
+    if (g_plane.dead >= 0) return;
+    g_shake = std::max(g_shake, 1.1), rumble(1, 500);
+    blowUp(g_plane, g_hold.o + g_hold.x * g_hold.eye.p.x + g_hold.y * g_hold.eye.p.y + g_hold.z * (g_hold.eye.p.z + .3));
+    g_he.explode();
+    g_last = g_plane.kind == Kind::Road ? "blew up a car" : g_plane.kind == Kind::Boat ? "blew up a boat" : g_plane.kind == Kind::Heli ? "blew up a helicopter" : "blew up a plane";
+}
+void landed(const Axes& h) {  // a blow has met the plane
+    const RideMove& m = *g_he.blow();
+    ++g_hits, g_plane.kick = .5 * m.kick;
+    if (lying(g_plane.kind)) g_plane.tipV += (g_way < 0 ? -34 : -14) * m.kick;  // it goes down on its springs
+    const Hit& w = g_hold.hit[m.spot];
+    const V there = outOf(h, w.p + w.n * .06), at = g_plane.axes().in(sub(there, g_plane.pos));
+    flightsound::playAt(g_hits % 2 ? flightsound::Metal2 : flightsound::Metal, toGame(there), .9f, .95f + float(roll(100)) * .001f);
+    flightsound::playAt(g_hits % 2 ? flightsound::Glass2 : flightsound::Glass, toGame(there), .6f, .95f + float(roll(100)) * .001f);
+    burst(g_plane, fx::kGlass, at, 3.f), burst(g_plane, fx::kShards, at, 2.f), burst(g_plane, fx::kMetal, at, 2.f);
+    start(g_plane, fx::kScrape, at, 2.f, .14);
+    breakWindow(g_plane.e, g_side > 0, lying(g_plane.kind));
+    g_shake = std::max(g_shake, .3 * m.kick), rumble(.5 * m.kick, 130);
+    if (m.on == 3 || g_hits >= g_blows) blast(.42);
+}
+// A press: never the same blow twice running; the one that finishes it is both fists.
+void press() {
+    if (g_plane.dead < 0 && g_asked >= g_blows) return;
+    if (g_he.waiting()) return;
+    const bool low = g_hold.roof < 1.6;  // under a wing: nothing from over his head
+    int m = low ? (g_lastMove == r_cross ? r_swing : g_lastMove == r_swing || roll(2) ? r_cross : r_swing) : g_plane.dead < 0 && g_asked + 1 >= g_blows ? r_double : roll(3);
+    if (!low && m != r_double && m == g_lastMove) m = (m + 1 + roll(2)) % 3;
+    if (!g_he.strike(m)) return;
+    g_lastMove = m, ++g_asked;
+}
+}  // namespace
+
+bool& on() { return g_on; }
+bool active() { return g_stage != Stage::Off; }
+bool holding() { return g_stage == Stage::On && g_he.phase == rride::Phase::Hold; }
+void heat(bool held) { g_heatKey = held; }
+bool beams(Vector3* at, Vector3* out) {
+    if (!holding() || g_he.burn < .6) return false;
+    const Axes h = holdAxes(g_plane);
+    *at = toGame(outOf(h, g_spot)), *out = toGame(h.z * -1);
+    return true;
+}
+
+bool lock(const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips) {
+    if (!g_on || g_stage != Stage::Off || sim.ground) return false;
+    const Entity e = pick(me, from, aim);
+    if (!e.valid()) return false;
+    if (!flightpose::rig(me, &g_rig)) g_rig = kStandIn;
+    g_k = g_rig.h / .95, g_model = game::modelOf(e);
+    g_pos = sim.pos + V{0, hips, 0}, g_vel = sim.vel, g_fast = sim.acc;
+    g_eye = headOf(e);
+    const Axes ax = axesOf(e);
+    const Kind kind = kindOf(g_model);
+    const V from_ = ax.in(sub(g_pos, ax.o));
+    g_side = fighter(g_model) || lying(kind) || from_.x >= 0 ? 1 : -1;
+    g_way = lying(kind) && from_.z > g_eye.z ? -1 : 1;  // from the front: on the hood
+    take(g_plane, e, g_side);
+    g_stage = Stage::In, g_t = 0, g_found = g_none = false, g_locked = false, g_free = false, g_after = 0, g_burnt = 0, g_fuse = 0, g_burning = false;
+    g_hits = g_asked = 0, g_lastMove = -1, g_held = -1, g_was = true, g_caught = -1, g_shake = 0, g_retry = 0, g_seeYaw = g_seePitch = 0;
+    static const int kFew[] = {1, 2, 2, 3, 3}, kMore[] = {1, 2, 3, 3, 4, 5};
+    g_blows = features::strengthLevel() >= 2 ? kFew[roll(5)] : kMore[roll(6)];
+#ifdef KEROSENE_LAB
+    if (g_labBlows > 0) g_blows = g_labBlows;
+#endif
+    provisional();
+    look(me);
+    flightsound::play(flightsound::Whoosh, 1.f, .95f), rumble(.4, 120);
+    V to, speed;
+    arrive(g_k, g_hold, &to, &speed);
+    const Axes h = holdAxes(g_plane);
+    g_left = clampd(length(sub(h.in(sub(g_pos, h.o)), to)) / 42 + .35, .7, 3.2), g_locked = true;
+    util::log("plane ride: locked on to %s, %.0f m away, %.0f m/s, the %s, %d blows; the pilot's head at %.2f %.2f %.2f", models::find(models::VEHICLES, g_model) ? models::find(models::VEHICLES, g_model)->name.c_str() : "something not in the list",
+              length(sub(g_pos, g_plane.pos)), g_plane.v, lying(g_plane.kind) ? g_way > 0 ? "roof" : "hood" : g_side > 0 ? "left side" : "right side", g_blows, g_eye.x, g_eye.y, g_eye.z);
+    return true;
+}
+
+bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim& sim, double hips, Show* show, View* view) {
+    g_now = now;
+    g_plane.turned = 0;
+    bool alive = game::exists(g_plane.e);
+    superhuman::guardFor(1.5);
+    if (!alive && g_stage == Stage::In) { drop(), g_stage = Stage::Off, g_plane = Carried{}; return false; }
+    const auto thrownOff = [&] {  // the plane has ended under him
+        if (g_stage != Stage::On || g_free) return;
+        g_free = true, g_o = holdAxes(g_plane).o, g_freeV = g_plane.vel;
+        if (holding()) g_he.leap();
+        else if (g_he.phase == rride::Phase::Catch) g_vel = g_plane.vel, g_stage = Stage::Off;
+    };
+    if (!alive) g_plane.mine = false, thrownOff();
+#ifdef KEROSENE_LAB
+    if (holding() && alive && !g_free) {
+        static const int kHand[2] = {hero::boneTag("SKEL_L_Hand"), hero::boneTag("SKEL_R_Hand")}, kFoot[2] = {hero::boneTag("SKEL_L_Foot"), hero::boneTag("SKEL_R_Foot")};
+        const Axes h = holdAxes(g_plane);
+        for (int s = 0; s < 2; ++s) {
+            const int b = g_side < 0 ? 1 - s : s;
+            const double a = length(sub(h.in(sub(toSim(PED::GET_PED_BONE_COORDS(me, kHand[b], Vector3{})), h.o)), g_he.palmAt(s))), f = length(sub(h.in(sub(toSim(PED::GET_PED_BONE_COORDS(me, kFoot[b], Vector3{})), h.o)), g_he.ank[s]));
+            if (g_seen.was[s] && g_he.grips(s)) g_seen.hand = std::max(g_seen.hand, a), g_seen.sum += a, ++g_seen.n;
+            if (g_seen.was[s] && g_he.burn < .01) g_seen.foot = std::max(g_seen.foot, f);
+            g_seen.was[s] = g_he.grips(s);
+        }
+    }
+#endif
+    if (g_stage == Stage::In) look(me);
+    if (g_none && g_stage == Stage::In) {
+        util::log("plane ride: nothing to hold on to on this one");
+        leave(), g_stage = Stage::Off;
+        return false;
+    }
+    // --- buttons: a press is a blow, holding it burns
+    const bool hit = in.hit, edge = hit && !g_was;
+    g_was = hit;
+    if (g_stage == Stage::On) {
+        if (edge && holding()) g_held = now, press();
+        if (!hit) g_held = -1;
+        const bool burn = hero::laserPower() >= 0 && (g_heatKey || (hit && g_held >= 0 && now - g_held > .28));
+        if (burn != g_burning) g_burning = burn, g_he.lasers(burn);
+        if (in.jump && holding()) g_he.leap();
+    } else if (g_stage == Stage::In && in.jump) {  // thought better of it
+        drop(), leave(), g_stage = Stage::Off;
+        return false;
+    }
+    if (g_plane.loose && alive) {
+        const double yaw = g_plane.yaw;
+        read(g_plane), g_plane.turned = std::remainder(g_plane.yaw - yaw, 360.) * kD;
+        if (g_stage != Stage::In) g_plane.loose = false, g_plane.t = 0, g_plane.turned = 0, sit(g_plane);  // you've landed on it
+    }
+    int events = 0;
+    for (double left = dt_; left > 1e-6;) {
+        const double dt = std::min(left, 1. / 60);
+        left -= dt, g_t += dt;
+        if (alive) drift(g_plane, dt);  // (the wreck of one that has ended stays with the game)
+        const Axes h = holdAxes(g_plane);
+        if (g_stage == Stage::In) {
+            // --- up to the plane
+            g_pos = g_pos + g_vel * dt;
+            if (!g_plane.air) g_pos.y = std::max(g_pos.y, sim.floor + .7);
+            V to, speed;
+            arrive(g_k, g_hold, &to, &speed);
+            const V r = h.in(sub(g_pos, h.o)), v = h.in(sub(g_vel, g_plane.vel));
+            g_left = std::max(g_left - dt, g_found ? 0. : .3);
+            if (g_left <= .5 / 60) {
+                double x[kJoints];
+                armed(sim, x);
+                grab(r, v, rflight::mul(conj(holdTurn(h)), heading(sim.yaw, sim.fl.tilt, sim.fl.bank)), x, sim.fl.v);
+                g_stage = Stage::On;
+            } else {
+                g_fast = h.dir(steer(r, v, to, speed, g_left));
+                if (const double c = length(g_fast); c > 420) g_fast = g_fast * (420 / c);
+                g_vel = g_vel + g_fast * dt;
+                const double was = sim.yaw;
+                sim.yaw += std::remainder(std::atan2(g_vel.x, g_vel.z) - sim.yaw, 2 * kPi) * (1 - std::exp(-7 * dt));
+                sim.turn += ((sim.yaw - was) / dt / kD - sim.turn) * (1 - std::exp(-9 * dt));
+                sim.vel = g_vel, sim.acc = g_fast, sim.ground = sim.light = false, sim.nearing = 0;
+                sim.fl.step(dt, sim.sense(2));
+                continue;
+            }
+        }
+        if (g_stage == Stage::On) {
+            // --- on it
+            const double s = std::sin(g_t * 2.6);
+            g_spot = g_hold.eye.p + V{.16 * s + .1, .05 * std::cos(g_t * 3.4), 0};
+            Air a;
+            if (!g_free) a.acc = h.in(g_plane.acc), a.wind = g_plane.v * (g_way < 0 ? .3 : 1);  // on a hood it comes from behind him
+            a.aims = true, a.aim = sub(g_spot, g_he.hips + V{0, .68 * g_k, .05});
+            g_he.step(dt, a);
+            events |= g_he.events;
+            if (g_he.events & ev_hit) landed(h);
+            if (g_he.burn > .6) {
+                g_burnt += dt;
+                const int power = hero::laserPower();
+                if (power > 0 && g_burnt > 110. / power) blast();
+            }
+            if (g_fuse > 0 && (g_fuse -= dt) <= 0) blast();
+            if (g_he.events & ev_off && !g_free) g_free = true, g_o = h.o, g_freeV = g_plane.vel;
+            if (g_free) g_freeV = g_freeV * std::exp(-1.15 * dt), g_o = g_o + g_freeV * dt;
+            if (g_he.phase == rride::Phase::Leap && g_he.t > kLeap - .42) {  // over into flying again
+                if (g_after <= 0) {
+                    g_after = 1e-6;
+                    const rflight::Tune tune = sim.fl.tune;
+                    sim.fl = rflight::Flyer(), sim.fl.tune = tune;
+                    sim.yaw = std::atan2(h.z.x, h.z.z), sim.turn = 0;
+                    g_vel = g_freeV + h.dir(g_he.hv), g_pos = outOf(h, g_he.hips), g_fast = {};
+                    double x[kJoints];
+                    if (g_side < 0) mirrorJoints(g_he.x, x);
+                    else for (int i = 0; i < kJoints; ++i) x[i] = g_he.x[i];
+                    for (int i = 0; i < kJoints; ++i) sim.fl.x[i] = x[i];
+                }
+                g_after += dt;
+                g_fast = g_vel * -1.5, g_vel = g_vel + g_fast * dt, g_pos = g_pos + g_vel * dt;
+                sim.vel = g_vel, sim.acc = g_fast;
+                sim.fl.step(dt, sim.sense(0));
+                if (g_after > .55) g_stage = Stage::Off;
+            }
+        }
+    }
+    if (g_plane.mine) {
+        if (!lookOut(g_plane, dt_)) {  // it ends here, and you're off it at the last moment
+            thrownOff();
+        } else {
+            place(g_plane), burnOn(g_plane);
+            V at, n;  // the ground comes: he jumps by himself
+            if (g_plane.dead >= 0 && g_plane.air && holding() && worldHit(g_plane.e, g_plane.pos, g_plane.pos + g_plane.vel * 1.2 + V{0, g_plane.low.y, 0}, &at, &n)) g_he.leap();
+            if (g_plane.sunk > .9 && holding()) g_he.leap();
+        }
+    }
+    if (events & ev_caught) {
+        g_caught = now, g_plane.kick = 1, g_shake = std::max(g_shake, .35), rumble(.6, 160);
+        if (lying(g_plane.kind)) g_plane.tipV += g_way < 0 ? -60 : -26;
+        flightsound::play(flightsound::Metal, .7f, .85f);
+        util::log("plane ride: on it after %.2f s, hands and feet %.3f m off their places at most", g_t, g_he.gap);
+    }
+    if (events & ev_step) flightsound::play(flightsound::Step, .35f);
+    if (events & ev_off) flightsound::play(flightsound::Whoosh, .8f, 1.1f);
+
+    if (g_stage == Stage::In && alive) {  // what you are locked on to
+        const V box = sub(g_plane.high, g_plane.low);
+        laser::ring(toGame(g_plane.axes().out((g_plane.high + g_plane.low) * .5)), float(clampd(length({box.x, box.y, box.z * .5}) * .5, 1, 9)), 0.f);
+    }
+
+    // --- how that looks from here
+    const Axes h = holdAxes(g_plane);
+    const Axes& f = h;
+    if (g_stage == Stage::In || g_stage == Stage::Off) {
+        double x[kJoints];
+        armed(sim, x);
+        rflight::solve(x, show->body);
+        show->turn = heading(sim.yaw, sim.fl.tilt, sim.fl.bank), show->hips = g_pos + V{0, sim.fl.bob, 0};
+    } else {
+        const Q F = holdTurn(f), whole = rflight::mul(F, g_side < 0 ? mirror(g_he.root) : g_he.root);
+        show->body = g_side < 0 ? mirror(g_he.body) : g_he.body;
+        Fighter::turnBody(show->body, rflight::mul(conj(whole), F));  // as seen from the whole body
+        show->turn = whole, show->hips = outOf(f, g_he.hips);
+        if (g_after > 0) {
+            const double k = rfight::ease(g_after / .5);
+            rflight::Body b;
+            rflight::solve(sim.fl.x, b);
+            const Q to = heading(sim.yaw, sim.fl.tilt, sim.fl.bank);
+            show->turn = rfight::nlerp(whole, to, k);
+            Fighter::turnBody(show->body, rflight::mul(conj(show->turn), whole)), Fighter::turnBody(b, rflight::mul(conj(show->turn), to));
+            blend(show->body, b, k);
+            show->hips = show->hips + sub(g_pos, show->hips) * k;
+        }
+        if (g_after <= 0) sim.vel = g_free ? g_freeV : g_plane.vel, sim.yaw = std::atan2(f.z.x, f.z.z), g_pos = show->hips;
+    }
+    sim.pos = g_pos + V{0, -hips, 0};
+    view->plane = g_plane.e, view->yawAlong = g_plane.turned, view->shake = g_shake, g_shake = 0;
+    view->yaw = usualYaw() + g_seeYaw, view->pitch = usualPitch() + g_seePitch;
+    view->back = g_stage == Stage::In ? 4.8 : g_free ? 4.6 : g_plane.dead >= 0 ? 7.5 + (g_hold.big ? 2.5 : 0) : usualBack();
+    if (g_stage == Stage::Off) {
+        drop(), leave();
+        sim.vel = g_vel, sim.acc = g_fast, sim.ground = false, sim.lift = 0, sim.boostWas = 0;
+        util::log("plane ride: flying again");
+        return true;  // this frame is still ours; active() says it is over
+    }
+    return true;
+}
+
+void wrecks(const Ped& me, double now, float dt) {
+    g_now = now;
+    for (size_t i = 0; i < g_wrecks.size();) {
+        Carried& p = g_wrecks[i];
+        p.left += dt;
+        bool done = !game::exists(p.e);
+        for (double left = std::min(dt, .06f); left > 1e-6 && !done; left -= 1. / 60) drift(p, std::min(left, 1. / 60));
+        if (!done && lookOut(p, dt)) place(p), burnOn(p);
+        done |= p.wreck || p.left > 40 || (!p.air && p.left > 12);
+        if (!done) { ++i; continue; }
+        putOut(p), letFly(p);
+        g_wrecks.erase(g_wrecks.begin() + i);
+    }
+}
+
+void reset() {
+    drop();
+    leave();
+    for (Carried& p : g_wrecks) putOut(p), letFly(p);
+    g_wrecks.clear();
+    g_stage = Stage::Off;
+}
+
+void labState() {
+    util::log("lab: plane ride: stage %d phase %d t %.2f blows %d asked %d hits %d burnt %.2f dead %.2f at %.1f %.1f %.1f, %.0f m/s, gap %.3f miss %.3f, last '%s', %d models known, %d wrecks", int(g_stage), int(g_he.phase), g_t,
+              g_blows, g_asked, g_hits, g_burnt, g_plane.dead, -g_plane.pos.x, g_plane.pos.z, g_plane.pos.y, g_plane.v, g_he.gap, g_he.miss, g_last.c_str(), int(g_known.size()), int(g_wrecks.size()));
+}
+#ifdef KEROSENE_LAB
+Buttons labButtons() { return {g_labHit, g_labJump > 0 && g_labJump-- > 0}; }
+// hero ride hit on|off, jump, blows N (0: chance), forget (the holds), where (the plane's own hold numbers)
+void labAct(const std::string& what, const std::string& value) {
+    if (what == "hit") g_labHit = value == "on";
+    else if (what == "jump") g_labJump = 1;
+    else if (what == "seen") {
+        util::log("lab: plane ride: as drawn: hands %.1f cm off at most, %.1f on average; feet %.1f cm at most", g_seen.hand * 100, g_seen.n ? g_seen.sum / g_seen.n * 100 : 0., g_seen.foot * 100);
+        g_seen = Seen();
+    } else if (what == "blows") g_labBlows = std::atoi(value.c_str());
+    else if (what == "forget") g_known.clear();
+    labState();
+}
+#endif
+}  // namespace planeride

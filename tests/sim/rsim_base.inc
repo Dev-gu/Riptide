@@ -117,12 +117,17 @@ BOOL spawnPed(uint64_t key, Vector3 p, float h, Ped* out) {
 }
 uint32_t getGameVersion() { return 1794606036u; }
 uint32_t getHookVersion() { return 0x000300; }
+int worldGetAll(int kind, Entity* out, int cap) { return 0; }
+int getHookFeature(const char* name) { return 0; }
+BOOL memRead(const void*, void*, size_t) { return FALSE; }  // no game memory here: the laser eyes stay off
+int hookInstall(HMODULE, void*, void*, void**, const void*, int) { return 0; }
 void logLine(const char* s) { g_logs.push_back(s); }
 void* getGameBase() { return nullptr; }
 
 // ------------------------------------------------------------------ native dispatcher
 static float fcell(uint64_t c, int hi = 0) { float f; uint32_t u = uint32_t(hi ? c >> 32 : c); memcpy(&f, &u, 4); return f; }
 static uint64_t pack2(float a, float b) { uint32_t ua, ub; memcpy(&ua, &a, 4); memcpy(&ub, &b, 4); return uint64_t(ua) | (uint64_t(ub) << 32); }
+static bool (*g_extraNative)(const std::string& name, const std::vector<uint64_t>& cells) = nullptr;
 static void retVec(float x, float y, float z) { g_ret[0] = pack2(x, y); g_ret[1] = pack2(z, 0); }
 static void retEnt(uint64_t a) { g_ret[0] = a; g_ret[1] = a ? 0xBEEF : 0; }
 static void writeFloat(uint64_t ptr, float v) { memcpy((void*)ptr, &v, 4); }
@@ -138,7 +143,8 @@ uint64_t* nativeCall() {
     auto& c = g_cells;
     auto E = [&](size_t i) { return c.size() > i ? c[i] : 0; };
     auto ent = [&](size_t i) -> Ent* { auto f = W.find(E(i)); return f == W.end() ? nullptr : &f->second; };
-    if (n == "PLAYER_PED_ID" || n == "GET_PLAYER_PED") retEnt(g_playerPed);
+    if (g_extraNative && g_extraNative(n, c)) {}  // a scenario's own answers first
+    else if (n == "PLAYER_PED_ID" || n == "GET_PLAYER_PED") retEnt(g_playerPed);
     else if (n == "_SET_PERSCHAR_OUTFIT") g_outfit[uint32_t(E(0))] = uint32_t(E(1));
     else if (n == "_GET_PERSCHAR_OUTFIT") g_ret[0] = g_outfit[uint32_t(E(0))];
     else if (n == "GET_VEHICLE_PED_IS_ENTERING") retEnt(0);

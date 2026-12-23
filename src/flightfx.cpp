@@ -32,7 +32,8 @@ float g_markTint = 1.f;  // how bright the marks are: 1 as drawn, 0 black (white
 namespace {
 // The lab's own choices; -1 and 0: what's below. crackMode 0: a mark for every stretch of every crack; 1: one mark, the whole picture; 2: the game's trails.
 Look g_look{-1, 0u, 1.f, 0u, 0u, 1.f, false};
-struct Hit { double at = -1e9; float k = 0; bool push = false; Vector3 p{}, right{}, ahead{}, up{}; };
+Ring g_ring;
+struct Hit { double at = -1e9; float k = 0; bool push = false, ring = false; Vector3 p{}, right{}, ahead{}, up{}; };
 Hit g_dust, g_crack;  // the newest dust; the newest cracks (a take-off's dust leaves them lying there)
 Vector3 onGround(const Hit& h, float x, float y, float z) { return add(h.p, add(add(mul(h.right, x), mul(h.ahead, y)), mul(h.up, z))); }
 
@@ -59,10 +60,36 @@ Vector3 sourceAt(const Source& s, double now) {
     const float r = e * 4.6f * s.reach * (.25f + h.k) * (1.f - drag * .6f);
     return onGround(h, std::cos(s.a) * r, std::sin(s.a) * r, .12f + e * (h.push ? drag * 7.f : s.high * 1.4f * h.k));
 }
+// A smash or a clap: the app's ring, rolling out over the ground and slowing as it thins. The game's burst of dust stays
+// where it goes off, so the ring is made of waves of them, each further out, wider and fainter than the one before.
+int g_wave = 99;
+void tickRing(double now) {
+    const Ring& w = g_ring;
+    if (g_wave >= w.waves || !dustReady()) return;
+    const Hit& h = g_dust;
+    const float at = w.first + (w.last - w.first) * std::pow(float(g_wave) / std::max(1, w.waves - 1), 1.4f);  // closer together while it's quick
+    if (now - h.at < at) return;
+    static const uint32_t kBurst = util::joaat("exp_grd_air_tank");
+    const float u = clampf((at + w.lead) / 1.9f, 0.f, 1.f), e = 1.f - (1.f - u) * (1.f - u) * (1.f - u);
+    const float size = (.6f + e * 2.3f) * (.35f + h.k) * w.size * std::sqrt(g_set.dustAmount), alpha = clampf(std::pow(1.f - u, 1.4f) * w.alpha, 0.f, 1.f);
+    const int n = std::max(3, int(w.puffs * std::sqrt(g_set.dustAmount) + .5f));
+    for (int i = 0; i < n; ++i) {
+        const int c = i + g_wave * 17;
+        const float a = float((i + .5 * (g_wave & 1)) / n * 6.283 + hash(c, 1, 2) * .4), r = e * 4.6f * float(.55 + hash(c, 2, 2) * .8) * (.25f + h.k);
+        GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+        GRAPHICS::SET_PARTICLE_FX_NON_LOOPED_COLOUR(w.r, w.g, w.b);
+        GRAPHICS::SET_PARTICLE_FX_NON_LOOPED_ALPHA(alpha);
+        vh::invoke<int>(kOnceAt, int(w.type ? w.type : kBurst), onGround(h, std::cos(a) * r, std::sin(a) * r, .12f + e * float(hash(c, 3, 2)) * 1.4f * h.k), Vector3{}, size, FALSE, FALSE, FALSE, FALSE, 0);
+    }
+    ++g_wave;
+    if (g_wave == w.waves) util::log("flight effects: ring of dust, %d waves of %d", g_wave, n);
+}
 void startDust(double now) {
     for (Source& s : g_sources) letGo(s);
     g_sources.clear();
+    g_wave = 99;
     if (!g_set.dust || g_dust.k < .02f || !dustReady()) return;
+    if (g_dust.ring) { g_wave = 0; return tickRing(now); }
     // Picked from pictures of the game's own effects (1.20.2): a burst of tan and grey dust along the ground, bits of concrete
     // thrown up by a hard landing, and the thin dust wheels raise, dragged along by a take-off or a soft landing.
     static const uint32_t kBurst = util::joaat("exp_grd_air_tank"), kBits = util::joaat("ent_dst_concrete"), kThin = util::joaat("wheel_disp_dirt_dry");
@@ -92,6 +119,44 @@ void tickDust(double now) {
         if (now >= s.until) letGo(s);
         else GRAPHICS::SET_PARTICLE_FX_LOOPED_OFFSETS(s.h, sourceAt(s, now), Vector3{});
     }
+}
+
+// ---- low over water: the air you push along tears spray off it, as a jet's does ----
+// Every few metres a pair of puffs goes off on the water where you are, and goes off again further out a moment later, so
+// the two rows open into a V that stays behind and settles; very low there is a plume in the middle as well.
+struct Wash { Vector3 at, side; float k, wide; double next; int stage, n; bool plume; };
+std::vector<Wash> g_wash;
+Vector3 g_washAt{};
+float g_washLeft = 0;       // metres until the next pair
+bool g_washOn = false;
+int g_washN = 0;
+uint32_t g_plume = 0;       // the plume's particle, once it has been looked for
+void sprayPuff(uint32_t what, Vector3 at, float size, float alpha) {
+    GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+    GRAPHICS::SET_PARTICLE_FX_NON_LOOPED_COLOUR(.84f, .93f, 1.f);
+    GRAPHICS::SET_PARTICLE_FX_NON_LOOPED_ALPHA(clampf(alpha, 0.f, 1.f));
+    vh::invoke<int>(kOnceAt, int(what), at, Vector3{}, size, FALSE, FALSE, FALSE, FALSE, 0);
+}
+void tickWash(double now) {
+    static const uint32_t kPuff = util::joaat("exp_grd_air_tank");
+    static const double kAge[4] = {0, .28, .7, 1e9};
+    static const float kOut[3] = {0.f, 1.7f, 3.9f};
+    int left = 6;
+    for (size_t i = 0; i < g_wash.size() && left > 0;) {
+        Wash& w = g_wash[i];
+        if (now < w.next) { ++i; continue; }
+        const float far_ = w.wide + kOut[w.stage] * (.5f + .7f * w.k), size = (.22f + .42f * w.k) * (1.f + .45f * w.stage), alpha = (.10f + .30f * w.k) * (1.f - .3f * w.stage);
+        for (int s = 0; s < 2; ++s) {
+            if (w.stage && ((w.n + s + w.stage) & 1)) continue;  // further out every other one will do
+            const float jitter = float(hash(w.n, s, w.stage) - .5) * .8f;
+            sprayPuff(kPuff, add(w.at, add(mul(w.side, (s ? -1.f : 1.f) * (far_ + jitter)), v3(0, 0, .08f + .25f * w.k * float(hash(w.n, s, 7))))), size, alpha), --left;
+        }
+        if (!w.stage && w.plume) sprayPuff(g_plume, add(w.at, v3(0, 0, .2f + .9f * w.k * float(hash(w.n, 3, 3)))), .4f + .6f * w.k, .14f + .34f * w.k), --left;
+        const double at = w.next - kAge[w.stage];
+        if (++w.stage < 3) w.next = at + kAge[w.stage], ++i;
+        else g_wash.erase(g_wash.begin() + long(i));
+    }
+    if (g_wash.size() > 160) g_wash.erase(g_wash.begin(), g_wash.begin() + long(g_wash.size() - 160));
 }
 
 // ---- the cracks: the app's picture of them, laid down as trails ----
@@ -264,6 +329,7 @@ void makePieces(Vector3 near_) {
 
 Settings& settings() { return g_set; }
 Look& look() { return g_look; }
+Ring& ring() { return g_ring; }
 
 int mark(uint32_t type, Vector3 at, Vector3 up, Vector3 along, float width, float height, float secs, float alpha) {
     constexpr uint64_t kAdd = 0xDB107A3FA834D989ull;  // ADD_DECAL: type, where, which way it's thrown, its side, size along that side, size across it, ? (1), red, green, blue, alpha, how long (seen in game 2026-12-22)
@@ -283,9 +349,9 @@ void ready(Vector3 at) {
     makePieces(at);
 }
 
-void hit(Vector3 at, Vector3 normal, float k, bool landing, double now) {
+void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float crack) {
     Hit h;
-    h.at = now, h.k = k, h.push = !landing, h.p = at;
+    h.at = now, h.k = k, h.push = !landing, h.ring = crack >= 0, h.p = at;
     const float l = len(normal);
     h.up = l > .5f && normal.z > .4f ? mul(normal, 1.f / l) : v3(0, 0, 1);
     // The app's sideways and forward axes (its x runs the other way from the game's), laid onto the slope.
@@ -296,17 +362,50 @@ void hit(Vector3 at, Vector3 normal, float k, bool landing, double now) {
     h.ahead = sub(sub(a, mul(h.up, dot(a, h.up))), mul(h.right, dot(a, h.right)));
     h.ahead = mul(h.ahead, 1.f / std::max(len(h.ahead), 1e-3f));
     g_dust = h;
-    if (landing && k > .4f && g_set.cracks) {
+    if (crack < 0) crack = k > .4f ? k : 0;  // the app's ground smash breaks more ground than it raises dust
+    if (landing && crack > 0 && g_set.cracks) {
         wipeCracks();
-        g_crack = h;
+        g_crack = h, g_crack.k = crack;
         makeArms();
         g_laid = 0, g_out = false;
     }
     startDust(now);
 }
 
+void overWater(const Vector3& me, const Vector3& vel, float water, double now, float dt) {
+    (void)dt;
+    const float speed = std::sqrt(vel.x * vel.x + vel.y * vel.y), high = me.z - water;
+    const bool on = g_set.spray && g_set.dustAmount > 0.f && water > -1e4f && speed > 32.f && high < 14.f && high > -1.f && dustReady();
+    const Vector3 was = g_washAt;
+    g_washAt = me;
+    if (!on) { g_washOn = false; return; }
+    if (!g_plume) {  // the mist of a burst hydrant, where the game has it: a particle that is there can be started
+        const uint32_t mist = util::joaat("exp_grd_fire_hydrant_jet_mist");
+        GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+        const int h = vh::invoke<int>(kLoopedAt, int(mist), v3(me.x, me.y, water - 30.f), Vector3{}, .1f, FALSE, FALSE, FALSE, FALSE, 0);
+        if (h > 0) GRAPHICS::STOP_PARTICLE_FX_LOOPED(h, FALSE), GRAPHICS::REMOVE_PARTICLE_FX(h, FALSE);
+        g_plume = h > 0 ? mist : util::joaat("exp_grd_air_tank");
+        util::log("flight effects: spray: the plume is %s", h > 0 ? "a hydrant's mist" : "the dust's burst, tinted");
+    }
+    if (!g_washOn) g_washOn = true, g_washLeft = 0.f, util::log("flight effects: spray over water, %.0f m/s, %.1f m up", speed, high);
+    const float near_ = clampf(1.f - std::max(high, 0.f) / 14.f, 0.f, 1.f), k = clampf((speed - 25.f) / 95.f, 0.f, 1.f) * near_ * near_ * std::sqrt(std::max(.25f, g_set.dustAmount));
+    if (k < .03f) return;
+    const Vector3 step = sub(me, was);
+    const float went = std::sqrt(step.x * step.x + step.y * step.y);
+    if (went < .01f || went > 150.f) return;
+    const Vector3 side = v3(vel.y / speed, -vel.x / speed, 0.f);
+    const float apart = std::max({3.f, speed / 25.f, went * .5f});  // two pairs a frame at most
+    for (; g_washLeft <= went; g_washLeft += apart) {
+        const Vector3 at = add(was, mul(step, g_washLeft / went));
+        g_wash.push_back({v3(at.x, at.y, water), side, std::min(k, 1.f), 1.f + .35f * std::max(high, 0.f), now, 0, ++g_washN, high < 4.f});
+    }
+    g_washLeft -= went;
+}
+
 void tick(double now) {
+    if (!g_wash.empty()) tickWash(now);
     if (!g_sources.empty()) tickDust(now);
+    if (g_dust.ring) tickRing(now);
     if (g_crack.k <= 0.f) return;
     layCracks();
     tickPieces(now);
@@ -316,6 +415,8 @@ void tick(double now) {
 void clear() {
     for (Source& s : g_sources) letGo(s);
     g_sources.clear();
+    g_wave = 99;
+    g_wash.clear(), g_washOn = false;
     wipeCracks();
     g_dust = g_crack = Hit{};
     ++g_turn, g_asked = g_out = false;

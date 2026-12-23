@@ -8,6 +8,8 @@
 // to the side. Nothing here takes the character over: 1.20.5 fired the Superpowers mod's (Superhero.asi), which holds and
 // moves the player its own way while it burns (stuck, in a fight with Riptide's flight) and draws its beams over the screen.
 #include "kerosene.h"
+#include "laserheat.h"
+#include "planeride.h"
 #include "persist.h"
 #include "superhuman.h"
 
@@ -30,6 +32,8 @@ struct Opts {
     bool heatExplode = true;   // cars blow up
     int heatPower = 100;       // % of the damage
     bool heatGore = true;      // people lose their limbs and burst
+    bool autoLock = true;      // they go for what is in front of you, and stay on it
+    bool lockRing = true;      // a ring round that
 };
 Opts g_o;
 const Opts kDefaults{};
@@ -77,11 +81,11 @@ int tagOf(const std::string& name) {
 }
 
 // ---- throwing what you fly into (Hulk Mode's way) --------------------------------------------------------------
-struct Launch { Entity e; Vector3 v; double until; bool ped; int frames; };
+struct Launch { Entity e; Vector3 v; double until; bool ped; int frames; Vector3 turn; int age = 0, looseAt = -1; float best = 0; };
 std::vector<Launch> g_launches;
 double g_now = 0;
 
-void launch(const Entity& e, Vector3 v) {
+void launch(const Entity& e, Vector3 v, Vector3 turn = {}) {
     if (!game::exists(e)) return;
     const bool ped = ENTITY::IS_ENTITY_A_PED(e) != FALSE;
     if (ped && PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE)) return;
@@ -98,22 +102,37 @@ void launch(const Entity& e, Vector3 v) {
         vh::invoke<void>(kSetEntityDynamic, e, TRUE);
         vh::invoke<void>(kActivatePhysics, e);
     }
-    g_launches.push_back({e, v, g_now + 0.6, ped, 0});
+    g_launches.push_back({e, v, g_now + 0.6, ped, 0, turn});
 }
 void tickLaunches() {
     for (size_t i = 0; i < g_launches.size();) {
         Launch& l = g_launches[i];
-        if (g_now > l.until || l.frames >= 3 || !game::exists(l.e)) {
+        const bool turns = l.turn.x || l.turn.y || l.turn.z;
+        const bool there = game::exists(l.e);
+        const float asked = std::sqrt(l.v.x * l.v.x + l.v.y * l.v.y + l.v.z * l.v.z), speed = there ? ENTITY::GET_ENTITY_SPEED(l.e) : 0;
+        l.best = std::max(l.best, speed);
+        if (g_now > l.until || l.frames >= (turns && l.ped ? 10 : 3) || !there) {
+#ifdef KEROSENE_LAB
+            if (l.ped) util::log("lab: throw: asked %.1f m/s, best %.1f, limp at frame %d, pushed on %d of %d frames", asked, l.best, l.looseAt, l.frames, l.age);
+#endif
             g_launches.erase(g_launches.begin() + long(i));
             continue;
         }
         const bool loose = !l.ped || PED::IS_PED_RAGDOLL(l.e) || ENTITY::IS_ENTITY_DEAD(l.e) || !PED::IS_PED_HUMAN(l.e);
         if (loose) {
             if (!l.ped) vh::invoke<void>(kActivatePhysics, l.e);
-            ENTITY::SET_ENTITY_VELOCITY(l.e, l.v);
+            if (l.looseAt < 0) l.looseAt = l.age;
+            // A body that has only just gone limp can shrug the first pushes off: they go on until it flies.
+            const bool flies = l.best > asked * .5f;
+            if (l.ped && !flies) l.frames = 0;
+            if (l.frames < 3 && !(l.ped && flies && l.frames > 0)) ENTITY::SET_ENTITY_VELOCITY(l.e, l.v);
+            if (turns) ENTITY::SET_ENTITY_ANGULAR_VELOCITY(l.e, l.turn);  // or a limp body glides off standing up
             ++l.frames;
+        } else if (l.age == 3) {  // still on their feet: once more, from a clean slate
+            TASK::CLEAR_PED_TASKS_IMMEDIATELY(l.e, FALSE, FALSE);
+            vh::invoke<void>(kTaskKnockedOut, l.e, 1.0f, FALSE);
         }
-        ++i;
+        ++l.age, ++i;
     }
 }
 
@@ -255,7 +274,9 @@ bool spCommand(const char* text) {
 
 // ---- the laser eyes ------------------------------------------------------------------------------------------------
 Entity g_heated;
-double g_heatedFor = 0, g_heatedLast = -10, g_nextBurn = 0, g_nextFire = 0;
+laserheat::Heat g_heat;
+double g_heatK = 0;  // how far along it is, 0 to 1
+double g_nextBurn = 0, g_nextFire = 0;
 struct Blown { Vehicle car; double at; float away; };
 std::vector<Blown> g_blown;  // cars told to blow up, looked at again a moment later
 bool g_lasers = false, g_sideCam = true;
@@ -279,6 +300,33 @@ bool faceAim(const Ped& me, Vector3 dir) {
     const float off = std::remainder(want - game::heading(me) / unit, 6.2831853f);
     if (std::fabs(off) > .12f) PED::SET_PED_DESIRED_HEADING(me, want * unit);
     return std::fabs(off) < 1.1f;
+}
+// Where the line meets a vehicle's box, `first` metres on at most: how far on, and the spot on the car itself.
+bool throughBox(const Vehicle& v, Vector3 from, Vector3 dir, float first, float* far_, Vector3* at) {
+    engine::Vec3 mn, mx;
+    if (!game::exists(v) || !hitbox::bounds(game::modelOf(v), &mn, &mx)) return false;
+    const Vector3 o = game::coords(v), r = norm(sub(game::offset(v, 1, 0, 0), o)), f = norm(sub(game::offset(v, 0, 1, 0), o)), u = norm(sub(game::offset(v, 0, 0, 1), o)), d = sub(from, o);
+    const float pad = std::min(1.5f, .05f + len(d) * .006f);
+    const Vector3 ax[3] = {r, f, u};
+    const float lo[3] = {mn.x, mn.y, mn.z}, hi[3] = {mx.x, mx.y, mx.z};
+    float in = 0.f, out = first;
+    for (int k = 0; k < 3 && in <= out; ++k) {
+        const float p = d.x * ax[k].x + d.y * ax[k].y + d.z * ax[k].z, w = dir.x * ax[k].x + dir.y * ax[k].y + dir.z * ax[k].z;
+        if (std::fabs(w) < 1e-5f) {
+            if (p < lo[k] - pad || p > hi[k] + pad) in = out + 1.f;
+            continue;
+        }
+        const float a = (lo[k] - pad - p) / w, b = (hi[k] + pad - p) / w;
+        in = std::max(in, std::min(a, b)), out = std::min(out, std::max(a, b));
+    }
+    if (in > out || in >= first) return false;
+    // The beam ends on the car itself, not on the margin round it.
+    *far_ = in;
+    const Vector3 q = add(d, mul(dir, in));
+    Vector3 on = o;
+    for (int k = 0; k < 3; ++k) on = add(on, mul(ax[k], clampf(q.x * ax[k].x + q.y * ax[k].y + q.z * ax[k].z, lo[k], hi[k])));
+    *at = on;
+    return true;
 }
 // The game's rays go through most cars further off (they have no collision there), so those are found by their boxes: the
 // first one on the way from `from` along `dir`, no further than `reach`. The box grows a little with the distance (about a
@@ -308,31 +356,8 @@ Vehicle carOnTheWay(Vector3 from, Vector3 dir, float reach, Vector3* at) {
     }
     Vehicle best;
     float first = reach;
-    for (const Vehicle& v : near_) {
-        engine::Vec3 mn, mx;
-        if (!game::exists(v) || !hitbox::bounds(game::modelOf(v), &mn, &mx)) continue;
-        const Vector3 o = game::coords(v), r = norm(sub(game::offset(v, 1, 0, 0), o)), f = norm(sub(game::offset(v, 0, 1, 0), o)), u = norm(sub(game::offset(v, 0, 0, 1), o)), d = sub(from, o);
-        const float pad = std::min(1.5f, .05f + len(d) * .006f);
-        const Vector3 ax[3] = {r, f, u};
-        const float lo[3] = {mn.x, mn.y, mn.z}, hi[3] = {mx.x, mx.y, mx.z};
-        float in = 0.f, out = first;
-        for (int k = 0; k < 3 && in <= out; ++k) {
-            const float p = d.x * ax[k].x + d.y * ax[k].y + d.z * ax[k].z, w = dir.x * ax[k].x + dir.y * ax[k].y + dir.z * ax[k].z;
-            if (std::fabs(w) < 1e-5f) {
-                if (p < lo[k] - pad || p > hi[k] + pad) in = out + 1.f;
-                continue;
-            }
-            const float a = (lo[k] - pad - p) / w, b = (hi[k] + pad - p) / w;
-            in = std::max(in, std::min(a, b)), out = std::min(out, std::max(a, b));
-        }
-        if (in > out || in >= first) continue;
-        // The beam ends on the car itself, not on the margin round it.
-        first = in, best = v;
-        const Vector3 q = add(d, mul(dir, in));
-        Vector3 on = o;
-        for (int k = 0; k < 3; ++k) on = add(on, mul(ax[k], clampf(q.x * ax[k].x + q.y * ax[k].y + q.z * ax[k].z, lo[k], hi[k])));
-        *at = on;
-    }
+    for (const Vehicle& v : near_)
+        if (throughBox(v, from, dir, first, &first, at)) best = v;
     return best;
 }
 void blowUp(const Vehicle& car, float away) {
@@ -462,12 +487,35 @@ void tearApart(const Ped& me, const Ped& p, Vector3 at) {
         if (const char* limb = tearOff(me, p, at, &t->off)) util::log("hero: laser eyes: shot at the %s", limb);
     }
 }
+laserheat::Kind heatKind(const Vehicle& v) {
+    const uint64_t key = game::modelOf(v);
+    if (const models::Model* m = models::find(models::VEHICLES, key)) {
+        if (m->category == "Planes" || m->category == "Helicopters") return laserheat::Kind::Aircraft;
+        for (const char* a : {"buzzard", "cargobob", "crake", "lazer", "maverick", "polmav", "valkyrie"})  // listed under police or military
+            if (m->name == a) return laserheat::Kind::Aircraft;
+    }
+    engine::Vec3 mn, mx;
+    return hitbox::bounds(key, &mn, &mx) && mx.y - mn.y > 7.f ? laserheat::Kind::Big : laserheat::Kind::Car;
+}
+// Every frame the beams are on it: it smokes at once, its body gives way, and then it blows up.
+void heatVehicle(const Ped& me, const Vehicle& v) {
+    if (g_o.heatPower <= 0 || ENTITY::IS_ENTITY_DEAD(v)) return;
+    static laserheat::Kind kind = laserheat::Kind::Car;
+    if (g_heated != v) g_heated = v, g_heat.restart(), kind = heatKind(v);
+    const double k = g_heatK = g_heat.add(g_now, laserheat::secondsFor(kind, g_o.heatPower));
+    if (VEHICLE::GET_VEHICLE_BODY_HEALTH(v) > laserheat::bodyLeft(k)) VEHICLE::SET_VEHICLE_BODY_HEALTH(v, laserheat::bodyLeft(k));
+    if (VEHICLE::GET_VEHICLE_ENGINE_HEALTH(v) > laserheat::engineLeft(k)) VEHICLE::SET_VEHICLE_ENGINE_HEALTH(v, laserheat::engineLeft(k));
+    if (k < 1. || !g_o.heatExplode) return;
+    const float away = len(sub(game::coords(v), game::coords(me)));
+    util::log("hero: laser eyes: %s %.0f m away blows up after %.2f s", kind == laserheat::Kind::Aircraft ? "an aircraft" : kind == laserheat::Kind::Big ? "a big vehicle" : "a car", away, g_heat.spent);
+    blowUp(v, away), g_heated = Entity{};
+}
 void burnIt(const Ped& me, const Entity& e, Vector3 at, Vector3 n) {
     const bool any = e.valid() && game::exists(e), ent = any && fun::fairTarget(e);
     if (!any || !(ENTITY::IS_ENTITY_A_PED(e) || ENTITY::IS_ENTITY_A_VEHICLE(e))) laser::burn(at, n, g_now);
+    if (ent && ENTITY::IS_ENTITY_A_VEHICLE(e)) return heatVehicle(me, e);
     if (g_now < g_nextBurn) return;
     g_nextBurn = g_now + .12;
-    const bool car = ent && ENTITY::IS_ENTITY_A_VEHICLE(e);
     if (ent && ENTITY::IS_ENTITY_A_PED(e) && g_o.heatGore) {
         tearApart(me, e, at);
         if (g_o.heatFire && !ENTITY::IS_ENTITY_DEAD(e)) FIRE::START_ENTITY_FIRE(e, 1.0f, 0, 0);
@@ -475,26 +523,217 @@ void burnIt(const Ped& me, const Entity& e, Vector3 at, Vector3 n) {
         if (ENTITY::IS_ENTITY_DEAD(e)) return;
         PED::APPLY_DAMAGE_TO_PED(e, 18 * g_o.heatPower / 100, 0, me, FALSE, 0);
         if (g_o.heatFire) FIRE::START_ENTITY_FIRE(e, 1.0f, 0, 0);
-    } else if (car) {
-        if (ENTITY::IS_ENTITY_DEAD(e)) return;
-        // How long they were on it, all in all: slipping off a moving car for a moment doesn't start it again.
-        if (g_heated != e || g_now - g_heatedLast > 1.) g_heated = e, g_heatedFor = 0;
-        else g_heatedFor += std::min(.25, g_now - g_heatedLast);
-        g_heatedLast = g_now;
-        const float body = VEHICLE::GET_VEHICLE_BODY_HEALTH(e);
-        if (body > 0.f) VEHICLE::SET_VEHICLE_BODY_HEALTH(e, std::max(60.f, body - 25.f * float(g_o.heatPower) / 100.f));
-        if (g_o.heatExplode && g_heatedFor > 1.2) blowUp(e, len(sub(game::coords(e), game::coords(me)))), g_heated = Entity{};
     } else {
         if (g_o.heatFire && g_now > g_nextFire) g_nextFire = g_now + .6, FIRE::START_SCRIPT_FIRE(at, 3.f, 0, 1.0f, 0);
     }
+}
+// ---- the auto lock ---------------------------------------------------------------------------------------------------
+// While the key is held the beams go for the best target near the middle of the view that your eyes can see, and stay on it:
+// through short cover, until it is done, you look clearly away, or you look straight at another one.
+constexpr float kCone = 12.f, kLetGo = 24.f;  // degrees from the middle of the view
+struct Target {
+    Entity e;
+    bool ped = false;
+    Vector3 on{}, onTo{};       // where on a vehicle (its own axes), and where that is going
+    Vector3 at{};               // the spot in the world
+    float radius = .5f;         // about how big it is, m
+    double seen = 0, look = 0, spot = 0;  // last seen; when to look again; when to feel for its hull again
+    int probe = 0;
+} g_target;
+struct Beam { bool was = false, led = false; Entity on; Vector3 dir{}, left{}; } g_beam;  // left: what is still to go of a swing to another target
+laser::Ring g_ring;
+double g_pickAt = 0, g_holdTill = 0;
+Vector3 g_holdAt{};
+struct Near { Entity e; bool ped; };
+std::vector<Near> g_nearby;
+
+float dot3(Vector3 a, Vector3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+float reachOf(bool ped) { return ped ? 150.f : 350.f; }
+float degrees(Vector3 a, Vector3 b) { return std::acos(clampf(dot3(norm(a), norm(b)), -1.f, 1.f)) * 57.29578f; }
+float radiusOf(const Entity& e, bool ped) {
+    engine::Vec3 mn, mx;
+    if (ped || !hitbox::bounds(game::modelOf(e), &mn, &mx)) return ped ? .5f : 2.f;
+    return clampf((mx.y - mn.y) * .3f, .5f, 14.f);
+}
+Vector3 torso(const Ped& p) {
+    static const int kChest = tagOf("skel_spine2");
+    const Vector3 o = game::coords(p), c = PED::GET_PED_BONE_COORDS(p, kChest, v3(0, 0, 0));
+    return len(sub(c, o)) < 2.f && len(sub(c, o)) > .001f ? c : o;
+}
+// Everyone and everything there is roughly ahead, a few times a second.
+void lookRound(Vector3 cam, Vector3 dir) {
+    static double next = 0;
+    if (g_now < next && g_now > next - 1.) return;
+    next = g_now + .15, g_nearby.clear();
+    static std::vector<Entity> all(2048);
+    const bool every = getHookFeature("worldGetAll") != 0;
+    for (const bool ped : {true, false}) {
+        std::vector<Entity> found;
+        const int n = every ? std::min(worldGetAll(ped ? VH_WORLD_PEDS : VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
+        if (n >= 0) found.assign(all.begin(), all.begin() + n);
+        else if (ped) for (const Ped& p : game::nearbyPeds(150.f, 64)) found.push_back(p);
+        else for (const Vehicle& v : game::nearbyVehicles(280.f, 96)) found.push_back(v);
+        for (const Entity& e : found) {
+            if (!game::exists(e)) continue;
+            const Vector3 d = sub(game::coords(e), cam);
+            const float l = len(d);
+            if (l > reachOf(ped) + 10.f || (l > 25.f && dot3(d, dir) < l * .8f) || !fun::fairTarget(e) || ENTITY::IS_ENTITY_DEAD(e)) continue;
+            if (ped && PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE)) continue;
+            g_nearby.push_back({e, ped});
+        }
+    }
+}
+bool inSight(const Ped& me, Vector3 eyes, Vector3 at, const Entity& e, float radius) {
+    Entity hit;
+    Vector3 p{}, n{};
+    if (!game::rayHit(eyes, at, 1 | 2 | 16, me, &hit, &p, &n)) return true;
+    return (hit.valid() && hit == e) || len(sub(p, at)) < radius + .3f;
+}
+// The best one within `cone` degrees of the middle of the view: near the middle, near to you, and sooner someone or something
+// that moves than a parked car.
+bool choose(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip, float cone, Near* out) {
+    struct Pick { Near n; float score, radius; Vector3 at; };
+    std::vector<Pick> picks;
+    for (const Near& n : g_nearby) {
+        if (!game::exists(n.e) || n.e == g_target.e || ENTITY::IS_ENTITY_DEAD(n.e)) continue;
+        bool blown = false;
+        for (const Blown& b : g_blown) blown |= b.car == n.e;
+        if (blown) continue;
+        const Vector3 at = n.ped ? torso(n.e) : game::coords(n.e), d = sub(at, cam);
+        const float l = std::max(len(d), .1f), far_ = len(sub(at, eyes));
+        if (dot3(d, dir) < skip + .4f || far_ > reachOf(n.ped)) continue;
+        const float radius = radiusOf(n.e, n.ped), middle = degrees(d, dir), off = std::max(0.f, middle - std::atan(radius / l) * 57.29578f);
+        if (off > cone) continue;
+        float score = off / kCone + .2f * std::min(middle, 30.f) / kCone + .6f * far_ / reachOf(n.ped);
+        if (!n.ped && ENTITY::GET_ENTITY_SPEED(n.e) < 1.f && !game::exists(VEHICLE::GET_PED_IN_VEHICLE_SEAT(n.e, -1))) score += .35f;
+        picks.push_back({n, score, radius, at});
+    }
+    std::sort(picks.begin(), picks.end(), [](const Pick& a, const Pick& b) { return a.score < b.score; });
+    for (size_t i = 0; i < picks.size() && i < 6; ++i)
+        if (inSight(me, eyes, picks[i].at, picks[i].n.e, picks[i].radius)) return *out = picks[i].n, true;
+    return false;
+}
+void lockOnTo(const Near& n, Vector3 eyes) {
+    g_target = Target{};
+    g_target.e = n.e, g_target.ped = n.ped, g_target.seen = g_now, g_target.radius = radiusOf(n.e, n.ped);
+    g_ring.flash = 1.f;
+    util::log("hero: laser eyes: locked on to %s %.0f m away", n.ped ? "someone" : "a vehicle", len(sub(game::coords(n.e), eyes)));
+}
+bool finished(const Target& t) {
+    if (!t.ped) {
+        for (const Blown& b : g_blown) if (b.car == t.e) return true;
+        return ENTITY::IS_ENTITY_DEAD(t.e) != FALSE;
+    }
+    if (!g_o.heatGore) return ENTITY::IS_ENTITY_DEAD(t.e) != FALSE;
+    for (const Torn& o : g_torn) if (o.ped == t.e) return o.heat < 0.f;
+    return ENTITY::IS_ENTITY_DEAD(t.e) != FALSE;
+}
+float heatOf(const Target& t) {
+    if (!t.ped) return g_heated == t.e && g_o.heatPower > 0 ? float(g_heatK) : 0.f;
+    if (!g_o.heatGore) return clampf(1.f - float(ENTITY::GET_ENTITY_HEALTH(t.e)) / float(std::max(1, ENTITY::GET_ENTITY_MAX_HEALTH(t.e, FALSE))), 0.f, 1.f);
+    for (const Torn& o : g_torn) if (o.ped == t.e) return o.heat < 0.f ? 1.f : clampf(o.heat, 0.f, 1.f);
+    return 0.f;
+}
+// Where on it the beams go: a person's chest, the middle of a vehicle's hull, felt for with a ray now and then.
+void follow(const Ped& me, Vector3 eyes, float dt) {
+    Target& t = g_target;
+    if (t.ped) { t.at = torso(t.e); return; }
+    if (g_now >= t.spot) {
+        engine::Vec3 mn{}, mx{};
+        hitbox::bounds(game::modelOf(t.e), &mn, &mx);
+        const float midY = (mn.y + mx.y) * .5f, midZ = (mn.z + mx.z) * .5f;
+        const Vector3 tries[] = {v3(0, 0, 0), v3(0, 0, midZ), v3(0, midY, midZ), v3(0, mx.y * .3f, 0), v3(0, 0, mn.z * .5f), v3(0, mx.y * .5f, midZ)};
+        bool found = false;
+        for (int i = 0; i < 6 && !found; ++i) {  // the one that worked last first
+            const int k = (t.probe + i) % 6;
+            const Vector3 at = game::offset(t.e, tries[k].x, tries[k].y, tries[k].z), way = norm(sub(at, eyes));
+            Entity e;
+            Vector3 p{}, n{};
+            if (game::rayHit(eyes, add(at, mul(way, 1.f)), 2, me, &e, &p, &n) && e.valid() && e == t.e) t.probe = k, t.onTo = tries[k], found = true;
+        }
+        t.spot = g_now + (found ? .5 : .25);
+    }
+    t.on = add(t.on, mul(sub(t.onTo, t.on), 1.f - std::exp(-7.f * dt)));
+    t.at = game::offset(t.e, t.on.x, t.on.y, t.on.z);
+}
+// Every frame the key is held. True: `at` is where the beams should go.
+bool autoLock(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip, float dt, Vector3* at) {
+    lookRound(cam, dir);
+    Target& t = g_target;
+    if (t.e.valid()) {
+        const bool there = game::exists(t.e);
+        if (!there || finished(t)) {  // on to the next one, after a moment on what is left of it
+            g_holdAt = t.at, g_holdTill = g_pickAt = g_now + .14, g_ring.flash = .8f;
+            t = Target{};
+        } else {
+            follow(me, eyes, dt);
+            const Vector3 d = sub(t.at, cam);
+            const float off = std::max(0.f, degrees(d, dir) - std::atan(t.radius / std::max(len(d), .1f)) * 57.29578f), far_ = len(sub(t.at, eyes));
+            const char* why = off > kLetGo ? "you looked away" : far_ > reachOf(t.ped) * 1.15f ? "too far away" : t.ped && PED::IS_PED_IN_ANY_VEHICLE(t.e, FALSE, FALSE, FALSE) ? "got into a car" : nullptr;
+            if (!why && g_now >= t.look) {
+                t.look = g_now + .1;
+                if (inSight(me, eyes, t.at, t.e, t.radius)) t.seen = g_now;
+                else if (g_now - t.seen > 1.3) why = "out of sight";
+                Near other;
+                if (!why && off > 5.f && choose(me, eyes, cam, dir, skip, 1.5f, &other)) lockOnTo(other, eyes), follow(me, eyes, dt);
+            }
+            if (why) util::log("hero: laser eyes: let go: %s", why), t = Target{};
+        }
+    }
+    if (!t.e.valid() && g_now >= g_pickAt) {
+        g_pickAt = g_now + .06;
+        Near n;
+        if (choose(me, eyes, cam, dir, skip, kCone, &n)) lockOnTo(n, eyes), follow(me, eyes, dt);
+    }
+    if (t.e.valid()) return *at = t.at, true;
+    return g_now < g_holdTill ? (*at = g_holdAt, true) : false;
+}
+// The ring round it, as wide and high as it looks from here, standing on the ground when the target does.
+void tickRing(Vector3 cam, Vector3 dir, float dt) {
+    laser::Ring& r = g_ring;
+    const Target& t = g_target;
+    r.flash *= std::exp(-7.f * dt);
+    if (r.flash < .01f) r.flash = 0.f;
+    static float wide = 1, high = 1, rise = 0;
+    static Entity of;
+    if (t.e.valid() && g_o.lockRing) {
+        engine::Vec3 mn{}, mx{};
+        const bool box = hitbox::bounds(game::modelOf(t.e), &mn, &mx), person = t.ped && PED::IS_PED_HUMAN(t.e);
+        if (person || !box) mn = {-.45f, -.45f, -.95f}, mx = {.45f, .45f, .95f};
+        const Vector3 o = game::coords(t.e), mid = game::offset(t.e, (mn.x + mx.x) * .5f, (mn.y + mx.y) * .5f, (mn.z + mx.z) * .5f);
+        const Vector3 half[3] = {mul(sub(game::offset(t.e, 1, 0, 0), o), (mx.x - mn.x) * .5f), mul(sub(game::offset(t.e, 0, 1, 0), o), (mx.y - mn.y) * .5f), mul(sub(game::offset(t.e, 0, 0, 1), o), (mx.z - mn.z) * .5f)};
+        const Vector3 ahead = norm(sub(mid, cam));
+        Vector3 right = norm(v3(ahead.y, -ahead.x, 0.f));
+        if (len(right) < .5f) right = v3(1, 0, 0);
+        const Vector3 up = v3(right.y * ahead.z - right.z * ahead.y, right.z * ahead.x - right.x * ahead.z, right.x * ahead.y - right.y * ahead.x);
+        float a = 0, b = 0, deep = 0, tall = 0;
+        for (const Vector3& h : half) a += std::fabs(dot3(h, right)), b += std::fabs(dot3(h, up)), deep += std::fabs(dot3(h, ahead)), tall += std::fabs(h.z);
+        a = a * 1.08f + .12f, b = b * 1.1f + .12f;
+        b = std::max(b, a * .45f), a = std::max(a, b * .72f);
+        const float ground = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(t.e, FALSE), lift = ground < tall + 1.5f ? std::max(0.f, b * std::fabs(up.z) - tall) : 0.f;
+        const bool fresh = !(of == t.e);
+        const float k = fresh ? 1.f : 1.f - std::exp(-9.f * dt);
+        wide += (a - wide) * k, high += (b - high) * k, rise += (lift - rise) * k, of = t.e;
+        r.at = add(mid, v3(0, 0, rise)), r.room = deep + .25f, r.heat = heatOf(t);
+        const float snap = 1.f + .6f * r.flash * r.flash;
+        r.wide = wide * snap, r.high = high * snap;
+        r.seen += (1.f - r.seen) * (1.f - std::exp(-25.f * dt));
+    } else {  // it opens as it goes
+        of = Entity{};
+        r.seen *= std::exp(-9.f * dt), r.wide *= 1.f + 1.2f * dt, r.high *= 1.f + 1.2f * dt;
+        if (r.seen < .01f) r.seen = 0.f;
+    }
+    laser::ring(r);
 }
 void tickLasers(const Ped& me, bool held, float dt) {
     static const int kEyeL = tagOf("FB_L_EYEBALL"), kEyeR = tagOf("FB_R_EYEBALL");
     const bool air = rfly::active();
     const bool want = held && g_o.heat && !ENTITY::IS_ENTITY_DEAD(me) && (air || PED::IS_PED_ON_FOOT(me));
-    rfly::aiming(want && air);
-    Vector3 cam{}, dir{};
+    const bool riding = planeride::active();  // on a plane they burn that, and planeride.cpp says when
+    rfly::aiming(want && air && !riding);
+    Vector3 cam{}, dir{}, spot{}, out{};
     aimLine(&cam, &dir);
+    const bool burns = riding && planeride::beams(&spot, &out);
     const Vector3 head = PED::GET_PED_BONE_COORDS(me, 21030, v3(0, 0, 0));
     Vector3 eyes[2] = {PED::GET_PED_BONE_COORDS(me, kEyeL, v3(0, 0, 0)), PED::GET_PED_BONE_COORDS(me, kEyeR, v3(0, 0, 0))};
     const float apart = len(sub(eyes[0], eyes[1]));
@@ -502,25 +741,67 @@ void tickLasers(const Ped& me, bool held, float dt) {
         const Vector3 right = norm(v3(dir.y, -dir.x, 0.f)), face = add(add(head, mul(dir, .1f)), v3(0, 0, .06f));
         eyes[0] = sub(face, mul(right, .032f)), eyes[1] = add(face, mul(right, .032f));
     }
-    const bool on = want && (air ? rfly::facing() : faceAim(me, dir));
+    if (riding) {
+        g_target = Target{}, g_beam = Beam{};
+        tickRing(cam, dir, dt);
+        dir = burns ? norm(sub(spot, mul(add(eyes[0], eyes[1]), .5f))) : dir;
+        laser::tick(burns, add(eyes[0], mul(dir, .012f)), add(eyes[1], mul(dir, .012f)), burns ? spot : add(eyes[0], dir), burns ? out : mul(dir, -1.f), burns, g_now, dt, true);
+        flightsound::laser(burns, g_now);
+        g_lasers = burns, tickBlown();
+        return;
+    }
+    const Vector3 mid = mul(add(eyes[0], eyes[1]), .5f);
     // What the camera looks at, from your own distance on: never something between it and you.
-    const float skip = std::max(1.f, (head.x - cam.x) * dir.x + (head.y - cam.y) * dir.y + (head.z - cam.z) * dir.z);
-    Vector3 at = add(cam, mul(dir, skip + 400.f)), n = mul(dir, -1.f);
-    Entity e;
-    const Vector3 from = add(cam, mul(dir, skip));
-    bool solid = on && game::rayHit(from, at, 1 | 2 | 4 | 8 | 16, me, &e, &at, &n);
-    if (on && !(solid && e.valid() && game::exists(e) && ENTITY::IS_ENTITY_A_VEHICLE(e))) {
-        const float reach = solid ? len(sub(at, from)) + 1.f : 400.f;
+    const float skip = std::max(1.f, dot3(sub(head, cam), dir));
+    const auto trace = [&](Vector3 from, Vector3 way, Entity* e, Vector3* at, Vector3* n) {
+        *at = add(from, mul(way, 400.f)), *n = mul(way, -1.f);
+        bool solid = game::rayHit(from, *at, 1 | 2 | 4 | 8 | 16, me, e, at, n);
+        if (solid && e->valid() && game::exists(*e) && ENTITY::IS_ENTITY_A_VEHICLE(*e)) return true;
+        const float reach = solid ? len(sub(*at, from)) + 1.f : 400.f;
         Vector3 there{};
-        const Vehicle v = carOnTheWay(from, dir, reach, &there);
-        if (v.valid()) e = v, at = there, n = mul(dir, -1.f), solid = true;
-        if (!(solid && e.valid() && game::exists(e) && ENTITY::IS_ENTITY_A_PED(e))) {
-            const Ped p = personOnTheWay(from, dir, solid ? len(sub(at, from)) + .6f : 250.f, &there);
-            if (p.valid()) e = p, at = there, n = mul(dir, -1.f), solid = true;
+        const Vehicle v = carOnTheWay(from, way, reach, &there);
+        if (v.valid()) *e = v, *at = there, *n = mul(way, -1.f), solid = true;
+        if (!(solid && e->valid() && game::exists(*e) && ENTITY::IS_ENTITY_A_PED(*e))) {
+            const Ped p = personOnTheWay(from, way, solid ? len(sub(*at, from)) + .6f : 250.f, &there);
+            if (p.valid()) *e = p, *at = there, *n = mul(way, -1.f), solid = true;
+        }
+        return solid;
+    };
+    // The auto lock. A beam that has to go elsewhere swings there; one that follows its target is on it.
+    Vector3 aim{};
+    const bool led = want && g_o.autoLock && autoLock(me, mid, cam, dir, skip, dt, &aim);
+    if (!want || !g_o.autoLock) g_target = Target{}, g_holdTill = 0;
+    Vector3 way = dir;
+    Entity e;
+    Vector3 at = add(cam, mul(dir, skip + 400.f)), n = mul(dir, -1.f);
+    bool solid = false;
+    if (led) way = norm(sub(aim, mid));
+    const bool on = want && (air ? rfly::facing() : faceAim(me, way));
+    if (on && !led) solid = trace(add(cam, mul(dir, skip)), dir, &e, &at, &n), way = norm(sub(at, mid));
+    if (!on || !g_beam.was) g_beam.left = Vector3{};
+    else if (led != g_beam.led || g_beam.on != g_target.e) g_beam.left = sub(g_beam.dir, way);
+    g_beam.left = mul(g_beam.left, std::exp(-11.f * dt));
+    if (len(g_beam.left) < .003f) g_beam.left = Vector3{};
+    const bool swings = len(g_beam.left) > 0.f;
+    if (swings) way = norm(add(way, g_beam.left));
+    if (on && (led || swings)) {
+        e = Entity{}, solid = trace(mid, way, &e, &at, &n);
+        // The game's rays miss a lot that is far away: with nothing in between, the target itself is hit.
+        if (g_target.e.valid() && !swings && !(solid && e.valid() && e == g_target.e)) {
+            const float far_ = len(sub(aim, mid));
+            if (!solid || len(sub(at, mid)) > far_ - g_target.radius) {
+                float in = 0;
+                Vector3 there{};
+                at = !g_target.ped && throughBox(g_target.e, mid, way, far_ + g_target.radius * 4.f, &in, &there) ? there : aim;
+                e = g_target.e, n = mul(way, -1.f), solid = true;
+            }
         }
     }
+    g_beam.was = on, g_beam.led = led, g_beam.on = g_target.e, g_beam.dir = way;
     tickBlown();
-    laser::tick(on, add(eyes[0], mul(dir, .012f)), add(eyes[1], mul(dir, .012f)), at, n, solid, g_now, dt);
+    tickRing(cam, dir, dt);
+    const bool follows = on && solid && g_target.e.valid() && e.valid() && e == g_target.e;  // it is drawn where it was when your eyes were there
+    laser::tick(on, add(eyes[0], mul(way, .012f)), add(eyes[1], mul(way, .012f)), at, n, solid, g_now, dt, follows);
     flightsound::laser(on, g_now);
     if (on && !g_lasers) g_last = "Laser eyes", util::log("hero: laser eyes %s: eyes %.3f apart, %.0f m%s", air ? "in flight" : "on foot", apart, len(sub(at, head)), solid ? "" : " (nothing there)");
     g_lasers = on;
@@ -575,6 +856,8 @@ const persist::Reg kPrefs([] {
     persist::addBool("laser_fire", &g_o.heatFire);
     persist::addBool("laser_explode", &g_o.heatExplode);
     persist::addBool("laser_gore", &g_o.heatGore);
+    persist::addBool("laser_auto_lock", &g_o.autoLock);
+    persist::addBool("laser_lock_ring", &g_o.lockRing);
     persist::addInt("laser_damage", &g_o.heatPower, 0, 300);
     persist::addBool("laser_side_cam", &g_sideCam);
     persist::addInt("laser_width", &laser::look().width, 50, 300);
@@ -593,7 +876,13 @@ const persist::Reg kPrefs([] {
 }  // namespace
 
 bool flying() { return rfly::active(); }
+void throwAt(const Entity& e, Vector3 v, Vector3 turn) { launch(e, v, turn); }
 bool sideCamera() { return g_sideCam; }
+bool laserAim(Vector3* dir) {
+    if (!g_beam.led) return false;
+    return *dir = g_beam.dir, true;
+}
+int laserPower() { return g_o.heat ? g_o.heatPower : -1; }
 void flyInto(const Ped& me, Vector3 at, Vector3* vel) {
     g_pos = at, g_vel = *vel;
     throwWhatWeHit(me, len(g_vel));
@@ -632,6 +921,8 @@ void tick(double now, float dt) {
         };
         if (g_o.heat && (foot || air)) mine |= bit(g_pad[aHeat]);
         if (g_o.flight && air) mine |= bit(g_pad[aFly]);
+        if (air && planeride::on()) mine |= 0x4000u;  // X grabs a plane, and hits it
+        mine |= strike::hiddenButtons();
         if (mine) pads::hideButtons(mine);
     }
     if (g_o.flight && g_superpowers && (g_spPowers || g_spFlying) && now >= spNextOff) {
@@ -648,6 +939,9 @@ void tick(double now, float dt) {
         if (a > 0.5f && a < 3.f) g_standAbove += (a - g_standAbove) * 0.2f;
     }
     if (!g_o.flight && rfly::active()) rfly::reset();  // turned off in the air
+    strike::tick(me, now, dt, g_standAbove, rfly::busy() || (g_o.flight && fly), typing);
+    planeride::heat(heatHeld);
+    planeride::wrecks(me, now, dt);
     if (g_o.flight) {
         rfly::tick(me, now, dt, fly, g_standAbove, typing);
     }
@@ -661,22 +955,29 @@ void draw() {
 }
 
 void reset() {
+    strike::reset();
     rfly::reset();
     laser::clear();
+    g_target = Target{}, g_beam = Beam{}, g_ring = laser::Ring{};
     g_labHeat = false;
     g_launches.clear();
 }
 
 void labState() {
     rfly::labState();
+    planeride::labState();
     laser::labDump();
     util::log("lab: hero: stand %.2f superpowers %d powers %d flying %d last '%s'", g_standAbove, int(g_superpowers), g_spPowers, g_spFlying, g_last.c_str());
 }
 
 // lab: hero [land|heat on|heat off|reload|anim]
 void labAct(const std::string& a, const std::string& b, const std::string& c, const std::string& d, const std::string& e_) {
+    if (a == "move") return strike::labMove(b);
     if (a == "land" || a == "fly") g_labPress = aFly;
     else if (a == "heat") g_labHeat = b == "on";
+#ifdef KEROSENE_LAB
+    else if (a == "ride") return planeride::labAct(b, c);
+#endif
     else if (a == "laser") {  // hero laser lag|linear|debug|bright|width|glow|light N | dump: how the beams are drawn
         laser::Look& l = laser::look();
         const float v = float(std::atof(c.c_str()));
@@ -731,9 +1032,11 @@ int buildMenu() {
         .integer("Beam Width", &laser::look().width, 50, 300, 10, "%d%%", "How thick the beams are.")
         .integer("Beam Glow", &laser::look().glow, 0, 300, 25, "%d%%", "How much red glow there is round the beams.")
         .integer("Beam Light", &laser::look().light, 0, 200, 10, "%d%%", "How strongly the beams light up what is round them.")
-        .integer("Laser Damage", &g_o.heatPower, 0, 300, 25, "%d%%", "How much the beams hurt people and cars.")
+        .integer("Laser Damage", &g_o.heatPower, 0, 300, 25, "%d%%", "How much the beams hurt people and vehicles, and how fast vehicles blow up: 200% takes half as long. At 0% they do vehicles no harm.")
+        .toggle("Auto Lock", &g_o.autoLock, "The beams go for the person, car, plane, helicopter or boat in front of you and stay on it while it moves. Look clearly away to let go, or straight at another one to switch.")
+        .toggle("Lock Indicator", &g_o.lockRing, "A thin red ring round what the beams are locked on to. It fills up as that heats, until it blows.")
         .toggle("Set On Fire", &g_o.heatFire, "What the beams hit catches fire.")
-        .toggle("Cars Blow Up", &g_o.heatExplode, "A car held in the beams for a little over a second explodes, near or far.")
+        .toggle("Cars Blow Up", &g_o.heatExplode, "A car in the beams explodes after about a third of a second, a plane or helicopter after half of one, a truck or bus a little later, near or far.")
         .toggle("People Blow Apart", &g_o.heatGore, "The beams take people's limbs off, then blow them up.")
         .toggle("Sparks", &laser::look().sparks, "Sparks fly where the beams hit.")
         .toggle("Burn Marks", &laser::look().scorch, "The beams leave a dark line on walls and ground for 20 seconds.")
