@@ -213,7 +213,7 @@ bool superpowersLoaded(double now) {
         next = now + 3.0;
         const bool was = on;
         on = GetModuleHandleW(L"Superhero.asi") != nullptr || GetModuleHandleW(L"Superpowers.asi") != nullptr;
-        if (on != was) util::log("hero: the Superpowers mod is %s", on ? "loaded: its powers wait while Riptide's Flight is on" : "not loaded");
+        if (on != was) util::log("hero: the Superpowers mod is %s", on ? "loaded: its powers wait while " PRODUCT "'s Flight is on" : "not loaded");
     }
     return on;
 }

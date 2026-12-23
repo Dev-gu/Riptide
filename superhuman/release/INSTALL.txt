@@ -1,0 +1,64 @@
+SUPERHUMAN {VERSION}  -  install guide
+================================
+
+Superhuman powers for GTA VI story mode (Xbox Series build 1.0.2.1): flight, super strength with its own punches,
+kicks and abilities, laser eyes, super jump, fast running and invincibility. Story mode only. It never touches
+online play.
+
+These are the powers of Riptide as a mod of their own. ALREADY USING RIPTIDE? You have all of this: open its menu,
+Player > Superhuman. You don't need this download. If both are installed Riptide's own Superhuman runs and this mod
+waits, so nothing happens twice.
+
+
+INSTALL (VODKA and darner: the vodka-darner zip)
+------------------------------------------------
+
+1. Close the game.
+2. Open the launcher's mods folder. For VODKA paste this into the address bar of a File Explorer window:
+
+      %LOCALAPPDATA%\VODKA\mods
+
+   For darner it is the "mods" folder in the game folder. No mods folder yet? Create one.
+3. Copy everything in this zip's "mods" folder into it:
+
+      ViceHook.dll        the script hook it runs on (keep your own if it is newer)
+      Superhuman.asi      the mod
+      Superhuman\         its data folder (keep the name)
+
+4. Start the game. A message says "Superhuman ... ready".
+
+
+INSTALL (LARP: the larp zip)
+----------------------------
+
+1. Close the game.
+2. Open your LARP folder, the one with "bin" in it, and copy this zip's "bin" and "mods" folders onto it. You get
+   bin\ViceHook.dll, mods\Superhuman.asi and mods\Superhuman\.
+3. Start LARP as usual.
+
+
+KEYS
+----
+
+   Open / close menu          Home           (controller: RB + d-pad down)
+   Move / change a value      Arrow keys     (controller: d-pad)
+   Select / back              Enter / Backspace   (controller: A / B)
+
+   Attack                     X or Left Click     (controller: X or RT), hold it for one move after another
+   Fly / land                 Caps Lock           (controller: d-pad left)
+   Speed up in flight         E                   (controller: A twice), seven speeds up to 2,000 mph
+   Up / down in flight        Space / Ctrl        (controller: RT / LT)
+   Laser eyes                 hold B              (controller: hold d-pad up)
+   Grab a plane, car or boat  X while flying at it
+
+   Every one of them can be changed: Settings for the menu's key, Hotkeys for the powers.
+
+
+GOOD TO KNOW
+------------
+
+- The laser beams are drawn right after DLSS, so they need DLSS on in your launcher.
+- ViceHook.log beside the mod shows what happened. Include it when you report a problem:
+  https://github.com/Dev-gu/Riptide/issues
+- UPDATE: copy the new files over the old ones. Your settings are kept.
+- UNINSTALL: delete Superhuman.asi and the Superhuman folder. Leave ViceHook.dll if other mods use it.

@@ -85,7 +85,7 @@ void save() {
         const std::string v = value(g_items[i]);
         if ((i < g_last.size() && g_last[i] != v) || ini.get(g_items[i].key, none) != none) ini.set(g_items[i].key, v);
     }
-    if (ini.save(path(), "# Riptide options: saved by the menu as you change them and loaded when the game starts.\n"
+    if (ini.save(path(), "# " PRODUCT " options: saved by the menu as you change them and loaded when the game starts.\n"
                          "# Safe to edit while the game is closed. 1 = on, 0 = off; lists are the row's position from 0.\n"))
         mark();
     else
@@ -131,7 +131,7 @@ void forget() {  // Forget Remembered Options: what's on stays on until the game
     ini.load(path());
     for (const auto& kv : ini.kv)
         if (std::none_of(g_items.begin(), g_items.end(), [&](const Item& it) { return it.key == kv.first; })) keep.set(kv.first, kv.second);
-    keep.save(path(), "# Riptide options: saved by the menu as you change them and loaded when the game starts.\n");
+    keep.save(path(), "# " PRODUCT " options: saved by the menu as you change them and loaded when the game starts.\n");
     mark();
 }
 

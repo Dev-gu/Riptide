@@ -27,6 +27,7 @@
 
 #include "natives.h"
 #include "player_ped.h"
+#include "product.h"
 #include "sh_powers.h"
 
 namespace game { Vector3 bone(const Entity& ped, int tag); }  // game.cpp: the only way to ask for a bone
@@ -70,7 +71,7 @@ Vector3 vec(float x, float y, float z) {
 
 void logf(const char* fmt, ...) {
     char buf[400];
-    int n = std::snprintf(buf, sizeof(buf), "[Riptide] Superhuman: ");
+    int n = std::snprintf(buf, sizeof(buf), "[" PRODUCT "] Superhuman: ");
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(buf + n, sizeof(buf) - n, fmt, ap);

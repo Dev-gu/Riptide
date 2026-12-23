@@ -53,7 +53,7 @@ uint32_t LerpColor(uint32_t a, uint32_t b, float t) {
 
 struct Accent { const char* name; uint32_t primary, secondary; };
 const Accent kAccents[] = {
-    {"Riptide", 0x22E6D2FF, 0xFF7A59FF},          // Riptide's own: sea-foam aqua and sunset coral
+    {PRODUCT, 0x22E6D2FF, 0xFF7A59FF},          // Riptide's own: sea-foam aqua and sunset coral
     {"Sunset Coral", 0xFF7A59FF, 0xFFC857FF},
     {"Neon Vice", 0xFF3EA5FF, 0x2EE6FFFF},
     {"Violet Night", 0xA66BFFFF, 0xFF5FA8FF},
@@ -85,7 +85,7 @@ constexpr float CapCentre = 0.74f;
 }  // namespace th
 }  // namespace
 
-const char* const kAccentNames[] = {"Riptide", "Sunset Coral", "Neon Vice", "Violet Night", "Leonida Mint", "Christmas (Limited)"};
+const char* const kAccentNames[] = {PRODUCT, "Sunset Coral", "Neon Vice", "Violet Night", "Leonida Mint", "Christmas (Limited)"};
 const int kAccentCount = 6;
 const int kChristmasAccent = 5;
 
@@ -1069,7 +1069,11 @@ int g_swallowUp = 0;        // the captured key: its release is not a press for 
 WORD g_padNow = 0, g_padPrev = 0, g_padSwallow = 0;
 WORD g_capFirst = 0;        // capturing: the first pad button held (a combo is it and the next one pressed)
 bool g_capLone = false;     // capturing: a single button was pressed and let go (the row says to hold it)
+#ifdef SUPERHUMAN_MOD
+constexpr WORD kMenuPadAuto = 0x0200 | 0x0002;  // RB + d-pad down: d-pad left is most other menus'
+#else
 constexpr WORD kMenuPadAuto = 0x0200 | 0x0004;  // RB + d-pad left
+#endif
 constexpr WORD kPadNav = 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x1000 | 0x2000;  // what the open menu moves with
 }  // namespace
 
@@ -1310,6 +1314,9 @@ bool vhReload() {
 // A key you picked that Kerosene keeps: one it can use, and not one the emulator has (it would do both).
 static bool pickedKey(int vk) { return vk && !keyName(vk).empty() && !reservedKey(vk, nullptr); }
 int autoHotkey(Hotkey h) {
+#ifdef SUPERHUMAN_MOD
+    return h == Hotkey::Menu ? VK_HOME : 0;  // free in every launcher, and not the F4 of the big menus
+#endif
     switch (layer()) {
         case Layer::Darner: return kAutoDarner[int(h)];
         case Layer::Larp: return (underMiniXS() ? kAutoMiniXS : underNerr() ? kAutoNerr : underLarpMoreBetter() ? kAutoLmb : kAutoLarp)[int(h)];
@@ -1647,7 +1654,7 @@ bool padAttackPressed() {
     return a == 1 ? g_rbRight : a >= 2 && a <= 5 && paddlePressed(a - 1);
 }
 const char* padMenuName() {
-    static const char* const kNames[] = {"RB+Left", "P1", "P2", "P3", "P4"};
+    static const char* const kNames[] = {kMenuPadAuto & 0x0002 ? "RB+Down" : "RB+Left", "P1", "P2", "P3", "P4"};
     return kNames[std::clamp(settings.padMenu, 0, 4)];
 }
 bool keyDown(int vk) { return vk > 0 && vk < 256 && g_down[vk]; }
@@ -2455,7 +2462,7 @@ struct GuardFwd {
     uint8_t code[64];
 };
 std::vector<std::pair<HWND, GuardFwd*>> g_guards;
-const wchar_t kGuardProp[] = L"Riptide.TextGuard.WndProcForwarder.1";
+const wchar_t kGuardProp[] = PRODUCT_W L".TextGuard.WndProcForwarder.1";
 
 GuardFwd* guardOf(HWND h) {
     for (auto& g : g_guards) if (g.first == h) return g.second;
@@ -2992,11 +2999,11 @@ int logoTex() {
     if (g_logo == -2) {
         // riptide-logo.png: the neon wordmark (1.4.0); banner.png: the older one, if a copy has no logo.png.
         // (ViceHook keeps a texture's file open while the game runs, so a new look ships under a new name.)
-        const bool neon = GetFileAttributesW((util::dataDir() + L"riptide-logo.png").c_str()) != INVALID_FILE_ATTRIBUTES;
-        const char* file = neon ? "riptide-logo.png" : "banner.png";
+        const bool neon = GetFileAttributesW((util::dataDir() + PRODUCT_W_LOGO).c_str()) != INVALID_FILE_ATTRIBUTES;
+        const char* file = neon ? PRODUCT_LOGO : "banner.png";
         g_logo = loadTexture(file);
         unsigned char hdr[24] = {};
-        if (FILE* f = _wfopen((util::dataDir() + (neon ? L"riptide-logo.png" : L"banner.png")).c_str(), L"rb")) {
+        if (FILE* f = _wfopen((util::dataDir() + (neon ? PRODUCT_W_LOGO : L"banner.png")).c_str(), L"rb")) {
             fread(hdr, 1, sizeof(hdr), f);
             fclose(f);
         }
@@ -3004,7 +3011,7 @@ int logoTex() {
         const float pw = be32(16), ph = be32(20);  // PNG IHDR
         if (pw > 0.f && ph > 0.f) g_logoAspect = pw / ph;
         else g_logo = -1;
-        util::log(g_logo >= 0 ? "%s loaded" : "Riptide\\%s not found: drawing the wordmark", file);
+        util::log(g_logo >= 0 ? "%s loaded" : PRODUCT "\\%s not found: drawing the wordmark", file);
     }
     return g_logo;
 }
@@ -4368,8 +4375,8 @@ void drawMenu() {
         drawImage(logo, SnapX(x + (w - lw) * 0.5f), SnapY(y + (th::BannerH - lh) * 0.5f), lw, lh, g_alpha);
     } else {
         float cx = x + w * 0.5f, cy = y + th::BannerH * 0.46f;
-        text("RIPTIDE", cx + PX(3), cy + PY(3), 0.044f, WithA(acc2, 0xB0), 1);
-        text("RIPTIDE", cx, cy, 0.044f, acc, 1);
+        text(PRODUCT_CAPS, cx + PX(3), cy + PY(3), 0.044f, WithA(acc2, 0xB0), 1);
+        text(PRODUCT_CAPS, cx, cy, 0.044f, acc, 1);
     }
     if (g_look.version) {   // soft white-blue when the update check says it's the latest (the owner disliked green, 2026-12-21), amber when an update is out
         const uint32_t verCol = settings.versionState == 2 ? 0xFFB547FF : WithA(th::TextDim, settings.versionState == 1 ? 0xE6 : 0xB0);
@@ -4600,10 +4607,12 @@ void drawMenu() {
             if (alternate) add("\xE2\x86\x92", rightHint);
             else if (adj || page) add("\xE2\x86\x90 \xE2\x86\x92", page ? "Page" : "Adjust");
             add(g_usingPad ? a : "Enter", g_pick ? "Bind This Row" : "Select");
+#ifndef SUPERHUMAN_MOD  // (no Favorites there)
             if (cur && !g_pick) {
                 const bool is = cur->starred ? cur->starred() : favorites::marked(f.menu, *cur);
                 add(g_usingPad ? i18n::tr("Hold") + " " + a : "F", is ? "Unfavorite" : "Favorite");
             }
+#endif
             add(g_usingPad ? padButtonName(0x2000) : "Bksp", "Back");
             std::string close = settings.padMenu ? std::string(padMenuName()) : padComboName(padCombo(Hotkey::Menu));
             for (size_t at; (at = close.find(" + ")) != std::string::npos;) close.replace(at, 3, "+");

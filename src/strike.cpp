@@ -891,7 +891,7 @@ int buildMenu() {
 #endif
     const int id = ui::create("Fighting Moves", "motion_fighting");
     ui::get(id)
-        .info("Status", "With empty hands, attacking plays Riptide's own moves instead of the game's: no disarms, no guns snatched. On whenever Super Strength is.",
+        .info("Status", "With empty hands, attacking plays " PRODUCT "'s own moves instead of the game's: no disarms, no guns snatched. On whenever Super Strength is.",
               [] { return std::string(g_broken ? "not on this game version" : superhuman::strengthOn() ? "on" : "Super Strength is off"); })
         .info("Attack", "Tap for one move after another, or hold it to keep going. Which move comes is random, and suits what's going on.",
               [] { return shkeys::own(shkeys::Attack) || shkeys::ownKey(shkeys::Attack) ? shkeys::text(shkeys::Attack) + ", Left Click / RT" : std::string("Left Click / X (RT too)"); })

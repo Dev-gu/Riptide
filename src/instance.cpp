@@ -26,7 +26,7 @@
 
 // Marks this build as one that takes part in the election, so the owner never stops a copy that already waits.
 // Kept in the image as a string (looked for by other copies, see foreignCopy).
-extern "C" const char kKeroseneInstanceMarker[] = "Riptide-SingleInstance/1";
+extern "C" const char kKeroseneInstanceMarker[] = PRODUCT "-SingleInstance/1";
 
 extern HMODULE g_module;  // main.cpp
 
@@ -67,7 +67,7 @@ bool attach() {
     if (g_shared) return true;
 #ifdef _WIN32
     wchar_t name[64];
-    swprintf(name, 64, L"Local\\Riptide.Instance.%lu", GetCurrentProcessId());
+    swprintf(name, 64, L"Local\\" PRODUCT_W L".Instance.%lu", GetCurrentProcessId());
     g_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), name);
     if (!g_mapping) return false;
     g_shared = static_cast<Shared*>(MapViewOfFile(g_mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
@@ -139,7 +139,7 @@ int kind(uint8_t* base) {
             const size_t n = std::min<size_t>(sec[i].Misc.VirtualSize, 64u << 20);
             MEMORY_BASIC_INFORMATION mi;
             if (!n || !VirtualQuery(lo, &mi, sizeof(mi)) || mi.State != MEM_COMMIT) continue;
-            prefix = prefix || contains(lo, n, "[Riptide] ");
+            prefix = prefix || contains(lo, n, "[" PRODUCT "] ");
             spawner = spawner || contains(lo, n, "Despawn Previous");
             marker = marker || contains(lo, n, kKeroseneInstanceMarker);
         }
