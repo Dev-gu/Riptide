@@ -8,6 +8,8 @@
 // #15).
 #pragma once
 
+#include "product.h"
+
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX

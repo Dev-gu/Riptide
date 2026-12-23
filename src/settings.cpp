@@ -13,6 +13,11 @@ namespace {
 std::wstring path() { return util::dataDir() + L"settings.ini"; }
 int g_waiting = -1;  // the hotkey waiting for a key press (Settings > Hotkeys), or -1
 int g_languageChoice = 0;
+#ifdef SUPERHUMAN_MOD
+constexpr int kSavedHotkeys = 1;  // the menu's; the powers' own are in options.ini (shkeys.cpp)
+#else
+constexpr int kSavedHotkeys = int(ui::Hotkey::Count);
+#endif
 
 struct NativeCheck { const char* feature; const char* name; uint64_t id; };
 // The natives each feature group stands on, checked with nativeExists in the running game.
@@ -355,6 +360,9 @@ void load() {
 
 // Every effect of every page off, quietly: Turn Everything Off, Unload and Reset all use this one list.
 void stopEffects() {
+#ifdef SUPERHUMAN_MOD
+    hero::reset();
+#else
     freecam::ghost(false);
     freecam::setActive(false);
     noclip::off();
@@ -377,6 +385,7 @@ void stopEffects() {
     objects::reset();
     npc::reset();
     aimassist::off();
+#endif
 }
 
 void save() {
@@ -408,7 +417,7 @@ void save() {
     ini.seti("new_tags", s.newTags);
     ini.seti("update_check", updates::enabled());
     ini.set("new_seen", ui::seenNewList());
-    for (int i = 0; i < int(ui::Hotkey::Count); ++i) {
+    for (int i = 0; i < kSavedHotkeys; ++i) {
         if (i != int(ui::Hotkey::ReloadPlugins))  // ViceHook keeps that key (ViceHook.ini [keys] reload_key)
             ini.set(ui::hotkeyIniKey(ui::Hotkey(i)), s.keys[i] > 0 ? ui::keyName(s.keys[i]) : std::string(s.keys[i] < 0 ? "none" : "auto"));
         ini.set(padIniKey(ui::Hotkey(i)).c_str(), s.pads[i] ? ui::padComboName(s.pads[i], true) : std::string(i ? "none" : "auto"));
@@ -417,6 +426,11 @@ void save() {
     workshop::writeSettings(ini);  // 0.13.5
     hud::writeSettings(ini);       // 0.13.5
     input::writeSettings(ini);     // 0.13.5: addons' hotkeys
+#ifdef SUPERHUMAN_MOD
+    ini.saveSoon(path(), "# Superhuman settings (written by the menu; safe to edit while the game is closed)\n"
+                         "# menu_key: a key's name (Home, F4, K...) or auto (Home). menu_pad: two buttons held together, as\n"
+                         "# RB+Down, or auto (RB+Down). The powers' own keys are in options.ini.\n");
+#else
     ini.saveSoon(path(), "# Riptide settings (written by the menu; safe to edit while the game is closed)\n"
                          "# Hotkeys (menu_key, clean_key, ghost_key, noclip_key, first_person_key, waypoint_key, undo_teleport_key,\n"
                          "# auto_drive_key, vehicle_jump_key, restore_character_key, spooner_key, search_key, favorites_key,\n"
@@ -436,8 +450,10 @@ void save() {
                          "# none); reload_plugins_pad is Riptide's.\n"
                          "# Key Bindings: keybind.N=<[Ctrl+][Alt+][Shift+]key, or none>|<pad combo, or none>|<when: 0 always, 1 on\n"
                          "# foot, 2 in a vehicle>|<keep from game: 0/1>|<page>|<row> (the page and row by their English names).\n");
+#endif
 }
 
+#ifndef SUPERHUMAN_MOD  // superhuman/main.cpp has its own, shorter page
 int buildMenu() {
     // 0.11.0: Settings (was Menu Settings): what's changed often on its page, the menu's look on Appearance, and what's
     // rarely needed on Advanced (addon settings, diagnostics, reloading, unloading). Clean Recording Mode moved to
@@ -843,4 +859,5 @@ int buildMenu() {
     return id;
 }
 
+#endif
 }  // namespace settingsm

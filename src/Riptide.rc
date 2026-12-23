@@ -21,12 +21,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName",      "Dev-gu, ACDevkit and the Kerosene contributors"
-            VALUE "FileDescription",  "Riptide, a story-mode mod menu for ViceHook (based on Kerosene)"
+            VALUE "FileDescription",  KEROSENE_ABOUT
             VALUE "FileVersion",      KEROSENE_VERSION_STRING
-            VALUE "InternalName",     "Riptide"
+            VALUE "InternalName",     KEROSENE_NAME
             VALUE "LegalCopyright",   "Copyright (c) 2026 Dev-gu, ACDevkit and the Kerosene contributors. MIT License."
-            VALUE "OriginalFilename", "Riptide.asi"
-            VALUE "ProductName",      "Riptide"
+            VALUE "OriginalFilename", KEROSENE_FILE
+            VALUE "ProductName",      KEROSENE_NAME
             VALUE "ProductVersion",   KEROSENE_VERSION_STRING
             VALUE "Comments",         "Open source: https://github.com/Dev-gu/Riptide"
         END
