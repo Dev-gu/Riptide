@@ -1,0 +1,96 @@
+Riptide's sounds are mixed from the recordings below by tools/mix_sounds.py.
+Every one is CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+They come from github.com/Robj1925/free-sfx-library, which holds the licence texts of each pack.
+Made by: Kenney (kenney.nl), Ben Burnes, Team Forbidden (Warfork), Fugue State Audio, Wyzowl, garsipal,
+and the packs collected by lavender.pet. Thank you.
+
+lavender-cc0-sounds/100-CC0-SFX/explosion.ogg
+lavender-cc0-sounds/100-CC0-SFX/hit_03.ogg
+lavender-cc0-sounds/100-CC0-SFX/hit_04.ogg
+lavender-cc0-sounds/100-CC0-SFX/paper_02.ogg
+lavender-cc0-sounds/100-CC0-SFX/shot_01.ogg
+lavender-cc0-sounds/100-CC0-SFX/shot_02.ogg
+lavender-cc0-sounds/100-CC0-SFX/slam_02.ogg
+lavender-cc0-sounds/100-CC0-SFX/slam_03.ogg
+lavender-cc0-sounds/100-CC0-SFX/slam_06.ogg
+lavender-cc0-sounds/100-CC0-SFX/slam_07.ogg
+lavender-cc0-sounds/100-CC0-wood-metal-SFX/metal_falling_01.ogg
+lavender-cc0-sounds/100-CC0-wood-metal-SFX/metal_sheet_02.ogg
+lavender-cc0-sounds/100-CC0-wood-metal-SFX/metal_sheet_03.ogg
+lavender-cc0-sounds/100-CC0-wood-metal-SFX/metal_sheet_05.ogg
+lavender-cc0-sounds/100-CC0-wood-metal-SFX/metal_sheet_06.ogg
+lavender-cc0-sounds/100-CC0-wood-metal-SFX/metal_slam_01.ogg
+lavender-cc0-sounds/100-cc0-sfx-2/sfx100v2_air_01.ogg
+lavender-cc0-sounds/100-cc0-sfx-2/sfx100v2_hit_01.ogg
+lavender-cc0-sounds/100-cc0-sfx-2/sfx100v2_stones_01.ogg
+lavender-cc0-sounds/100-cc0-sfx-2/sfx100v2_stones_02.ogg
+lavender-cc0-sounds/100-cc0-sfx-2/sfx100v2_stones_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_breaking_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_breaking_02.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_breaking_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_breaking_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_breaking_02.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_breaking_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_breaking_05.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_falling_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_falling_02.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_falling_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_glass_falling_04.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_hit_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_hit_06.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_hit_08.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_metal_falling_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_metal_falling_02.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_metal_hit_05.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_misc_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_misc_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_misc_07.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_breaking_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_breaking_02.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_breaking_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_01.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_02.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_04.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_05.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_08.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_rock_falling_09.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_wood_breaking_03.ogg
+lavender-cc0-sounds/75-cc0-breaking-falling-hit-sfx/bfh1_wood_breaking_04.ogg
+lavender-cc0-sounds/80-CC0-RPG-SFX/stones_01.ogg
+lavender-cc0-sounds/80-CC0-RPG-SFX/stones_02.ogg
+lavender-cc0-sounds/80-CC0-RPG-SFX/stones_03.ogg
+lavender-cc0-sounds/80-CC0-RPG-SFX/stones_04.ogg
+lavender-cc0-sounds/BB_Retail Therapy Sample Pack/Bang on Shelf 1.wav
+lavender-cc0-sounds/BB_Retail Therapy Sample Pack/Bang on Shelf 2.wav
+lavender-cc0-sounds/BB_Retail Therapy Sample Pack/Bang on Shelf 3.wav
+lavender-cc0-sounds/BB_Retail Therapy Sample Pack/Bang on Shelf 4.wav
+lavender-cc0-sounds/kenney_impactsounds/Audio/footstep_concrete_000.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/footstep_concrete_001.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/footstep_concrete_002.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/footstep_concrete_003.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactMining_001.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactMining_002.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactMining_003.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactMining_004.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_heavy_000.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_heavy_001.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_heavy_002.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_heavy_003.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_medium_000.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_medium_001.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_medium_002.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_medium_003.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactPunch_medium_004.ogg
+lavender-cc0-sounds/kenney_impactsounds/Audio/impactSoft_heavy_001.ogg
+lavender-cc0-sounds/sci-fi-sounds/Audio/explosionCrunch_001.ogg
+lavender-cc0-sounds/sci-fi-sounds/Audio/explosionCrunch_002.ogg
+lavender-cc0-sounds/warfork-cc0/sounds/misc/gibs_explosion.wav
+lavender-cc0-sounds/warfork-cc0/sounds/weapons/gren_strong_explosion1.ogg
+lavender-cc0-sounds/warfork-cc0/sounds/weapons/rocket_strong_explosion.ogg
+redeclipse-ambience/fire_loop.ogg
+sfx-kit/whooshes/whoosh-fast-hard.wav
+sfx-kit/whooshes/whoosh-medium-hard.wav
+sfx-kit/whooshes/whoosh-slow-hard.wav
+sfx-kit/whooshes/whoosh-slow-medium.wav
+stargate-sample-pack/fugue-state-audio/found-sounds/thunder.wav

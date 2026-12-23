@@ -4,8 +4,11 @@
 #include "shkeys.h"
 
 #include "kerosene.h"
+#include "keygate.h"
 #include "persist.h"
 #include "superhuman.h"
+
+#include <algorithm>
 
 namespace shkeys {
 namespace {
@@ -46,18 +49,23 @@ uint32_t bitOf(int vk) {
     return 0;
 }
 bool isPad(int vk) { return vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT; }
-float padHeld(int vk) {
+float padRaw(int vk) {
     if (!vk) return 0;
     util::Pad p{};
     if (!util::padState(&p)) return builder::keyHeld(vk) ? 1.f : 0.f;  // no pad Riptide reads: what ViceHook passes on
     if (vk == VK_GAMEPAD_LEFT_TRIGGER) return p.leftTrigger / 255.f;
     if (vk == VK_GAMEPAD_RIGHT_TRIGGER) return p.rightTrigger / 255.f;
     const uint32_t bit = bitOf(vk);
-    if ((bit & 0xF) && (p.buttons & 0x0200)) return 0;  // RB + d-pad is the menu's and the guards' shortcut
     // Hulk Mode keeps d-pad right and down (grab, stomp) while it's on.
     if ((bit & 0xA) && hulk::active()) return 0;
     return p.buttons & bit ? 1.f : 0.f;
 }
+// The buttons as the actions see them: read once a frame (poll()), without what belongs to a shortcut or to the menu.
+keygate::Gate g_keyGate[Count], g_padGate[Count];
+bool g_keyOn[Count], g_padOn[Count];
+double g_bitAt[16];  // when each controller button was last down
+bool g_bitsSet = false;
+int bitWithTriggers(int vk) { return vk == VK_GAMEPAD_LEFT_TRIGGER ? ui::kPadLT : vk == VK_GAMEPAD_RIGHT_TRIGGER ? ui::kPadRT : int(bitOf(vk)); }
 std::string padText(int a) {
     if (!g_pad[a]) return "";
     return builder::keyText(g_pad[a]) + (a == Speed && g_pad[a] == VK_GAMEPAD_A ? " twice" : "");
@@ -78,7 +86,7 @@ const char* gameUse(int vk) {
     case VK_GAMEPAD_RIGHT_TRIGGER: return "attack";
     case VK_GAMEPAD_MENU: return "pause menu";
     }
-    return isPad(vk) ? "the game's own use of it" : nullptr;
+    return isPad(vk) ? "" : nullptr;
 }
 
 int g_waiting = -1;
@@ -90,10 +98,10 @@ void take(int a, int vk) {
     for (int b = 0; b < Count; ++b)
         if (b != a && slots[b] == vk && !share(a, b)) slots[b] = 0, more = util::fmt(". %s has no %s now", kRows[b].label, pad ? "button" : "key");
     slots[a] = vk;
-    g_was[a] = true;  // the press that set it does nothing yet
+    (pad ? g_padGate : g_keyGate)[a].state = keygate::Gate::Spent, g_was[a] = true;  // the press that set it does nothing yet
     if (!pad && settingsm::hotkeyUses(vk, &who)) more += ". Careful: " + who + " too";
     else if (const char* use = gameUse(vk); use && kRows[a].where != InAir && kRows[a].where != OnVehicle && vk != kRows[a].pad)
-        more += util::fmt(". On foot the game uses it too (%s)", use);
+        more += *use ? util::fmt(". On foot the game uses it too (%s)", use) : std::string(". On foot the game uses it too");
     util::notify("%s: %s%s", kRows[a].label, name.c_str(), more.c_str());
     util::log("hotkeys: %s on %s", kRows[a].label, name.c_str());
 }
@@ -120,8 +128,30 @@ const persist::Reg kPrefs([] {
 });
 }  // namespace
 
-float keyDown(int a) { return g_key[a] && builder::keyHeld(g_key[a]) ? 1.f : 0.f; }
-float padDown(int a) { return padHeld(g_pad[a]); }
+void poll(double now) {
+    if (!g_bitsSet) for (double& t : g_bitAt) t = -9, g_bitsSet = true;
+    util::Pad p{};
+    if (util::padState(&p)) {
+        const int bits = int(p.buttons) | (p.leftTrigger > 80 ? ui::kPadLT : 0) | (p.rightTrigger > 80 ? ui::kPadRT : 0);
+        for (int i = 0; i < 16; ++i) if (bits & (1 << i)) g_bitAt[i] = now;
+    }
+    int combos[160];
+    const int n = ui::padCombosInUse(combos, 159);
+    combos[n] = 0;
+    const bool locked = ui::isOpen() || ui::capturingKey();
+    const int menuKey = ui::hotkey(ui::Hotkey::Menu);
+    for (int a = 0; a < Count; ++a) {
+        const int bit = bitWithTriggers(g_pad[a]);
+        int others = bit & 0xF ? 0x0200 : 0;  // RB + d-pad is the menu's and the guards' shortcut, whatever else you picked
+        for (int i = 0; i < n; ++i) if (bit && (combos[i] & bit)) others |= combos[i] & ~bit;
+        double at = -9;
+        for (int i = 0; i < 16; ++i) if (others & (1 << i)) at = std::max(at, g_bitAt[i]);
+        g_padOn[a] = g_padGate[a].step(padRaw(g_pad[a]) > .3f, others != 0, at, locked, now);
+        g_keyOn[a] = g_keyGate[a].step(g_key[a] && builder::keyHeld(g_key[a]), false, -9, locked || (g_key[a] && g_key[a] == menuKey), now);
+    }
+}
+float keyDown(int a) { return g_keyOn[a] ? 1.f : 0.f; }
+float padDown(int a) { return g_padOn[a] ? std::max(padRaw(g_pad[a]), .31f) : 0.f; }
 bool down(int a) { return keyDown(a) > 0 || padDown(a) > .3f; }
 bool pressed(int a) {
     const bool d = down(a), edge = d && !g_was[a];

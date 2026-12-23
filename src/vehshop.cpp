@@ -1018,6 +1018,15 @@ bool fitNow(const Vehicle& v, uint32_t slot, uint32_t item) {
     forgetNowParts();
     return true;
 }
+// The same with the old one taken off first, always: ViceHook's add says yes to a paint while another one keeps the slot.
+void swapNow(const Vehicle& v, uint32_t slot, uint32_t item) {
+    if (!game::exists(v) || !slot || !item || !natives()) return;
+    const int64_t cur = readSlot(v, slot);
+    if (cur == int64_t(item)) return;
+    if (cur > 0) nativeRemove(v, uint32_t(cur));
+    if (!apiParts() || !api().add(v, item)) nativeFit(v, item);  // (the fit native refuses some paints)
+    forgetNowParts();
+}
 bool hasPart(const Vehicle& v, uint32_t slot, uint32_t item) { return readSlot(v, slot) == int64_t(item) || onCar(v, item); }
 
 int buildMenu() {

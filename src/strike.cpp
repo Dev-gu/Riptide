@@ -384,9 +384,9 @@ features::Blow blow(Move m, Kind k) {  // the app's throws (fights.js) with stre
 void felt(float k, Kind on) {  // a blow that met something
     shake(.28f * k * (.7f + .3f * float(features::strengthLevel()))), rumble(.75f * k, 130);
     const float rate = .95f + float(roll(100)) * .001f;  // never twice quite the same
-    if (on == Kind::None) flightsound::play(flightsound::Land, .5f * k, rate * 1.3f);  // a wall: it breaks as the ground does
-    else if (on == Kind::Person) flightsound::play(flightsound::Sound(flightsound::Punch + roll(3)), k, rate);
-    else flightsound::play(flightsound::Sound(flightsound::Metal + roll(2)), .95f * k, rate);
+    if (on == Kind::None) flightsound::play(flightsound::Wall, .8f * k, rate);  // a wall: it breaks as the ground does
+    else if (on == Kind::Person) flightsound::play(flightsound::Punch, k, rate);
+    else flightsound::play(flightsound::Car, .95f * k, rate);
 }
 void wallCrack(const Ped& me) {
     Vector3 h, n;
@@ -780,7 +780,7 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
     if (!can) restricted::ownInputs(false, false);
     const In in = readInput(blocked);
     const bool attack = in.attack && !g_wasAttack, close = in.close && !g_wasClose;
-    g_wasAttack = in.attack, g_wasClose = in.close;
+    g_wasAttack = in.attack || blocked, g_wasClose = in.close || blocked;  // held as the menu closes: let go first
     if (!in.attack && !in.close) g_held = -1;
     else if (g_held < 0) g_held = now;
     const bool ground = !ENTITY::IS_ENTITY_IN_AIR(me) && !PED::IS_PED_FALLING(me) && !PED::IS_PED_JUMPING(me);

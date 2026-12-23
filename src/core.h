@@ -580,6 +580,7 @@ std::string pageName(int id);                 // a page's name for settings.ini:
 // plus LT 0x0400 and RT 0x0800 (unused by XInput).
 constexpr int kPadCaptured = 0x10000;
 constexpr int kPadLT = 0x0400, kPadRT = 0x0800;
+int padCombosInUse(int* out, int max);        // every two-button shortcut: the hotkeys', Key Bindings' and addons'
 int padCombo(Hotkey h);                       // the combo in effect: the one you picked; the menu's is RB + d-pad left until then; 0 none
 std::string padComboName(int combo, bool forIni = false);
 std::string padButtonName(int bit);           // 0.12.0: one button (XInput bit, kPadLT / kPadRT) in the labels of the pad in use  // "RB + Left" in the labels of the pad in use; "RB+Left" for settings.ini

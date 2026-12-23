@@ -87,7 +87,7 @@ float fromDeg(double deg) { return float(game::rotIsDegrees() ? deg : deg * kD);
 Vector3 toGame(const rflight::V& v) { return v3(-v.x, v.z, v.y); }
 rflight::V toSim(Vector3 v) { return {-double(v.x), double(v.z), double(v.y)}; }
 
-// ---- the link to the app: Desktop\Riptide Flight Files\notes.json ----
+// ---- the link to the app: Desktop\Riptide Motion Files\notes.json (Riptide Flight Files before 1.22.0) ----
 const char* const kArms[4] = {"sides", "right", "left", "both"};
 std::wstring g_notes;       // the file ("" not found)
 double g_nextLook = 0;
@@ -110,7 +110,8 @@ std::wstring findNotes() {
     if (!home.empty()) desks.push_back(home + L"\\Desktop"), desks.push_back(home + L"\\OneDrive\\Desktop");
     if (!one.empty()) desks.push_back(one + L"\\Desktop");
     for (const std::wstring& d : desks)
-        if (GetFileAttributesW((d + L"\\Riptide Flight Files").c_str()) != INVALID_FILE_ATTRIBUTES) return d + L"\\Riptide Flight Files\\notes.json";
+        for (const wchar_t* folder : {L"\\Riptide Motion Files", L"\\Riptide Flight Files"})
+            if (GetFileAttributesW((d + folder).c_str()) != INVALID_FILE_ATTRIBUTES) return d + folder + L"\\notes.json";
     return L"";
 }
 std::string readText(const std::wstring& f) {
@@ -376,7 +377,15 @@ void rideCamera(const Ped& me, float dt, double yaw, double pitch, const planeri
     if (v.shake > 0 && g_o.shake) g_shakeAt = g_now - std::max(0., -std::log(std::min(1., v.shake)) / 5);
     const double t = g_now - g_shakeAt, shake = g_o.shake && t < 2 ? std::exp(-5 * t) : 0;
     const Vector3 dir = v3(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
-    Vector3 look = add(hips, v3(0, 0, .3f)), hit{}, n{};
+    // On something that falls you swing round its middle as it tumbles: the camera goes with the fall and takes that in slowly.
+    static Vector3 lag{}, armWas{};
+    static bool was = false;
+    const Vector3 arm = sub(hips, v.middle);
+    if (v.tumbling && was) lag = sub(lag, sub(arm, armWas));
+    was = v.tumbling, armWas = arm;
+    lag = mul(lag, std::exp(-2.5f * dt));
+    if (const float l = len(lag); l > 2.2f) lag = mul(lag, 2.2f / l);
+    Vector3 look = add(add(hips, lag), v3(0, 0, .3f)), hit{}, n{};
     g_back += (float(v.back) * g_o.camDist / 100.f - g_back) * (1.f - std::exp(-3.f * dt));
     // The plane itself in the way: the camera comes nearer, but not at every twitch, and it takes its time going back.
     float open = 99;
@@ -548,7 +557,7 @@ void placeBody(const Ped& me, float w) {
     // The game's order: pitch about its right, inside roll about ahead, inside turn about up (rotation order 2).
     const double pitch = std::asin(clampd(ahead.z, -1, 1));
     double roll, turn;
-    if (std::fabs(ahead.z) < .9999f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
+    if (std::fabs(ahead.z) < .9999998f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
     else roll = 0, turn = std::atan2(right.y, right.x);
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
@@ -564,7 +573,7 @@ void showRide(const Ped& me, float dt, const planeride::Show& s) {
     g_put = sub(toGame(s.hips), add(add(mul(right, h.x), mul(ahead, h.y)), mul(up, h.z)));
     const double pitch = std::asin(rflight::clampd(ahead.z, -1, 1));
     double roll = 0, turn = 0;
-    if (std::fabs(ahead.z) < .9999f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
+    if (std::fabs(ahead.z) < .9999998f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
     else turn = std::atan2(right.y, right.x);
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
@@ -623,7 +632,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
             showRide(me, dt, show);
             // Looking round yourself is the end of its turning by itself.
             g_byItself = std::max(0., g_byItself - std::fabs(moved) * 6 - dt * (planeride::holding() ? .45 : 0));
-            const double k = (1 - std::exp(-2.6 * dt)) * std::min(1., g_byItself * 2);
+            const double k = view.tumbling ? 0 : (1 - std::exp(-2.6 * dt)) * std::min(1., g_byItself * 2);
             g_yawOff += view.yawAlong + std::remainder(view.yaw - camYaw - g_yawOff - view.yawAlong, 2 * 3.14159265358979) * k;
             g_pitchOff += (view.pitch - pitch - g_pitchOff) * k;
             rideCamera(me, dt, camYaw + g_yawOff, rflight::clampd(pitch + g_pitchOff, -1.45, 1.45), view, toGame(show.hips));
@@ -805,9 +814,9 @@ int buildMenu(int* landForce) {
             util::notify("Flight settings restored");
         });
     ui::get(tuneM)
-        .toggle("Linked to the App", &g_o.linked, "Tuning changed in the Riptide Flight app shows here within two seconds, and what you change here shows in "
+        .toggle("Linked to the App", &g_o.linked, "Tuning changed in the Riptide Motion app shows here within two seconds, and what you change here shows in "
                 "the app.", [] { g_seen = FILETIME{}, g_nextLook = 0; })
-        .info("App", "The Riptide Flight Files folder on your desktop.", [] {
+        .info("App", "The Riptide Motion Files folder on your desktop.", [] {
             return std::string(!g_o.linked ? "off" : !g_notes.empty() ? "linked" : "not found on the desktop"); })
         .list("Boost Arms", &g_o.boostArms, {"Arms by Your Sides", "Right Fist Forward", "Left Fist Forward", "Both Fists Forward"}, "How you hold your arms while "
               "boosting, however fast. The other three bring both fists forward from the second speed.", [] { tell(); })

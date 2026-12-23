@@ -4,10 +4,10 @@
 // paint and parts on it. garage_tree.h reads that tree, a few records a frame (when the page opens and its last reading
 // is old, on Look Again, and before a ScooterBros delivery), and the page lists the garages and the cars in each.
 //
-// A delivered car is a copy: the car is made, put on the preset it started from (its mod kit's standard one when no
-// record names it), then gets the paint and parts its record lists, in the game's own order (script 973ba46b, f_19ae15:
-// colours first), each read back from its slot and tried again if it didn't take. Keys and the shops' "Restore ..." jobs
-// aren't parts and stay off. Nothing is ever written to the inventory, and the copy isn't tied to the record, so the
+// A delivered car is a copy: the car is made, put on the preset it started from (the one its record holds as an item,
+// else its mod kit's standard one), then gets the paint and parts its record lists, in the game's own order (script
+// 973ba46b, f_19ae15: colours first), each read back and tried again if it didn't take. Keys and the shops' "Restore ..."
+// jobs aren't parts and stay off. Nothing is ever written to the inventory, and the copy isn't tied to the record, so the
 // game never takes it for the real one.
 //
 // ScooterBros' highlighted car: the app keeps the car's record id, and the game's own lookup gives the inventory GUID
@@ -20,7 +20,9 @@
 #include "kerosene.h"
 #include "persist.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 namespace delivery {
@@ -147,6 +149,20 @@ struct Order {
     bool own = false;  // false: a car that isn't in the garages (the model's standard build)
 };
 
+// Is it on? A part: in its slot, or on the car's list. A factory paint or paint type: by what it leaves on the car, the
+// primary paint (its colour, when the item is another one) or the finish. Unknown: the game doesn't say what it leaves.
+enum class On { Yes, No, Unknown };
+On isOn(const Vehicle& v, const garage::Fit& f, uint32_t paint, int64_t* got) {
+    const uint32_t slot = garage::paintSlotOf(f.slot);
+    *got = vshop::readSlot(v, slot ? slot : f.slot);
+    if (!slot) return vshop::hasPart(v, f.slot, f.part) ? On::Yes : On::No;
+    if (!paint || *got < 0) return On::Unknown;
+    if (*got == int64_t(paint)) return On::Yes;
+    uint8_t a[3] = {}, b[3] = {};
+    return f.slot == garage::kFactoryPaint && *got && vmods::itemColour(paint, &a[0], &a[1], &a[2]) &&
+                   vmods::itemColour(uint32_t(*got), &b[0], &b[1], &b[2]) && !memcmp(a, b, 3) ? On::Yes : On::No;
+}
+
 // Worker fiber: waits. True when everything its record lists is on it.
 bool dress(const Vehicle& v, const Order& o) {
     if (!o.own || !game::exists(v)) return true;
@@ -163,9 +179,11 @@ bool dress(const Vehicle& v, const Order& o) {
     const double ready = util::now() - t0;
 
     // The kit, with the preset the car started from: its record only lists what differs from it.
+    const uint32_t ownPreset = o.car.preset();
     const uint32_t kitWas = vpresets::kitOf(v);
-    uint32_t preset = o.preset ? o.preset : o.kit && game::nativeOk(kStandardPreset) ? vh::invoke<uint32_t>(kStandardPreset, o.kit, 0, uint64_t(0)) : 0;
-    const char* presetFrom = o.preset ? "its record" : preset ? "the kit's standard" : "our list";
+    uint32_t preset = ownPreset ? ownPreset : o.preset ? o.preset :
+                      o.kit && game::nativeOk(kStandardPreset) ? vh::invoke<uint32_t>(kStandardPreset, o.kit, 0, uint64_t(0)) : 0;
+    const char* presetFrom = ownPreset ? "an item on its record" : o.preset ? "its record" : preset ? "the kit's standard" : "our list";
     if (!preset && o.kit != kitWas && o.car.info->model)
         for (const vshop::Kit& k : vshop::kitsOf(o.car.info->model))
             if (k.kit == o.kit && !k.presets.empty()) preset = k.presets.front();
@@ -174,24 +192,44 @@ bool dress(const Vehicle& v, const Order& o) {
         for (int i = 0; i < 10 && game::exists(v); ++i) WAIT(0);
         util::log("delivery: test: 0BD67FB8D7739376(car, %08X, %08X, 1) gave %d, kit now %08X", o.kit, preset, int(r), vpresets::kitOf(v));
     }
+    const std::vector<uint32_t> before = ownPreset ? vpresets::items(v) : std::vector<uint32_t>();
+    bool based = !ownPreset;
     if (preset && vpresets::supported()) {
-        vpresets::applyKeepingBody(v, preset);
+        based = vpresets::applyKeepingBody(v, preset) || based;
         WAIT(300);  // the game swaps the parts over the next frames
     }
     if (!game::exists(v)) return false;
+    if (ownPreset) {
+        const uint32_t kitNow = vpresets::kitOf(v);  // 0: unknown
+        based = based && (!kitNow || kitNow == o.kit);
+        std::vector<uint32_t> now = vpresets::items(v);
+        size_t fresh = 0;
+        for (uint32_t h : now) fresh += std::find(before.begin(), before.end(), h) == before.end();
+        util::log("delivery: %s: base version %08X %s: %zu parts before, %zu now, %zu of them new", o.name.c_str(), ownPreset,
+                  based ? "applied" : "NOT APPLIED", before.size(), now.size(), fresh);
+    }
     vshop::forgetCar();
 
     std::vector<garage::Entry> unmatched;
     const std::vector<garage::Fit> plan = garage::plan(o.car, vshop::slotOf, &unmatched);
     std::vector<int> tries(plan.size(), 0);
+    std::vector<uint32_t> paint(plan.size(), 0);
+    for (size_t i = 0; i < plan.size(); ++i)
+        if (garage::paintSlotOf(plan[i].slot)) paint[i] = garage::paintIn(plan[i].slot, plan[i].part, vpresets::insideOf);
+    int64_t got = -1;
     int rounds = 0;
     for (; rounds < 4; ++rounds) {
         int fitted = 0;
         for (size_t i = 0; i < plan.size() && game::exists(v); ++i) {
             const garage::Fit& f = plan[i];
-            if (f.covered && rounds) continue;  // a later one has its slot now
-            if (vshop::hasPart(v, f.slot, f.part)) continue;
-            vshop::fitNow(v, f.slot, f.part);
+            // A later one takes its slot. A colour under another one stays off: two in one go can leave the car with neither.
+            if (f.covered && (rounds || paint[i])) continue;
+            const On on = isOn(v, f, paint[i], &got);
+            if (on == On::Yes || (on == On::Unknown && rounds)) continue;  // one it can't check goes on once
+            // Another paint or finish still there after the first try: that one off, then the one in this job on by itself. With
+            // nothing there, the job again.
+            if (tries[i] && paint[i] && got > 0) vshop::swapNow(v, garage::paintSlotOf(f.slot), paint[i]);
+            else vshop::fitNow(v, f.slot, f.part);
             ++tries[i];
             if (++fitted % 6 == 0) WAIT(0);
         }
@@ -202,17 +240,18 @@ bool dress(const Vehicle& v, const Order& o) {
         vshop::forgetCar();
     }
 
-    int want = 0, have = 0;
+    int want = 0, have = 0, unknown = 0;
     std::string lines;
     for (size_t i = 0; i < plan.size(); ++i) {
         const garage::Fit& f = plan[i];
-        const int64_t got = vshop::readSlot(v, f.slot);
-        const bool ok = vshop::hasPart(v, f.slot, f.part);
-        if (!f.covered) ++want, have += ok;
-        lines += util::fmt("\n    %s: %s | item %08X part %08X slot %08X | reads %s | %s, %d tries", vshop::slotName(f.slot).c_str(),
-                           vshop::partName(f.part).c_str(), f.item, f.part, f.slot,
+        const On on = isOn(v, f, paint[i], &got);
+        if (!f.covered) on == On::Unknown ? ++unknown : (++want, have += on == On::Yes);
+        const std::string as = garage::paintSlotOf(f.slot) ? util::fmt(" (as %08X in %08X)", paint[i], garage::paintSlotOf(f.slot)) : "";
+        lines += util::fmt("\n    %s: %s | item %08X part %08X slot %08X%s | reads %s | %s, %d tries", vshop::slotName(f.slot).c_str(),
+                           vshop::partName(f.part).c_str(), f.item, f.part, f.slot, as.c_str(),
                            got < 0 ? "?" : util::fmt("%08X", uint32_t(got)).c_str(),
-                           ok ? "on" : f.covered ? "covered by a later part for this slot" : "NOT ON", tries[i]);
+                           on == On::Yes ? "on" : f.covered ? "covered by a later part for this slot" :
+                           on == On::Unknown ? "fitted, can't be checked" : "NOT ON", tries[i]);
     }
     int repairs = 0;
     for (const garage::Entry& e : o.car.entries) repairs += e.kind == garage::Kind::Repair;
@@ -220,9 +259,9 @@ bool dress(const Vehicle& v, const Order& o) {
         lines += util::fmt("\n    not matched: item %08X (inventory slot %08X, part %08X)%s", e.item, e.slot, e.part,
                            e.part ? ": the game gives no slot for it" : ": not a mod part (a key, or not in the catalog)");
     util::log("delivery: %s from %s, item %08X: ready after %.1f s, kit %08X (was %08X, now %08X), preset %08X (%s); %zu on record, "
-              "%d of %d parts on after %d rounds, %d repair entries left out, %zu not matched",
+              "%d of %d parts on after %d rounds, %d that can't be checked, %d repair entries left out, %zu not matched",
               o.name.c_str(), o.place.c_str(), o.item, ready, o.kit, kitWas, vpresets::kitOf(v), preset,
-              presetFrom, o.car.entries.size(), have, want, rounds, repairs, unmatched.size());
+              presetFrom, o.car.entries.size(), have, want, rounds, unknown, repairs, unmatched.size());
     logBlock(lines);
     // The car's whole record, once per delivery: what the game keeps beside the parts (nothing here is written).
     inv::PartRec raw;
@@ -233,7 +272,8 @@ bool dress(const Vehicle& v, const Order& o) {
     }
     if (vtrackers::enabled()) vtrackers::watch(v, true, o.name);  // the standard preset may have brought one
     if (have < want) util::notify("%s: %d of %d parts went on (the log lists the rest)", o.name.c_str(), have, want);
-    return have == want;
+    if (!based) util::notify("%s: its base version didn't go on, so some of it may differ", o.name.c_str());
+    return have == want && based;
 }
 
 void nextToYou(const Order& o) {

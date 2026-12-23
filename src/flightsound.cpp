@@ -1,7 +1,7 @@
 // Riptide Flight's sounds (1.20.1): wind that grows with your speed, the roar of a boost, and the take-off, whoosh and
-// landings; and Superhuman's blows. The same recordings as in the desktop app (src/sounds, made by tools/gen_flight_sounds.py
-// and gen_fight_sounds.py), played by the same
-// rules (its sound.js), through XAudio2 next to the game's own sound.
+// landings; and Superhuman's blows. Mixed from real recordings of stone, steel, glass, blasts and air by tools/mix_sounds.py
+// (1.22.0; all public domain, licenses/sounds.txt), a few takes of each so no two in a row are the same, and played through
+// XAudio2 next to the game's own sound.
 //
 // The wind is handed over a tenth of a second at a time from tick(), kSlices ahead so a slow frame leaves no gap in it:
 // when the game stops calling (paused, loading, or Riptide taken out), it runs dry by itself. The samples and the player are kept for as long as the game runs, so nothing
@@ -20,34 +20,39 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 namespace flightsound {
 namespace {
-constexpr int kRate = 32000, kSlice = kRate / 10, kSlices = 8;
+constexpr int kRate = 48000, kSlice = kRate / 10, kSlices = 8;
 // Everything at once must stay under full scale, or it crackles (1.20.4): room on the output, the wind steps back while a
 // whoosh or a landing plays, and sounds on top of each other are each a little quieter. The app has the same (sound.js).
 constexpr float kRoom = .62f, kStepBack = .45f, kTogether = .6f;
-constexpr int kFirst = 2001;  // Riptide.rc: 2001 wind, 2002 rush, the Sound list, then the laser
-struct Clip { const int16_t* at = nullptr; uint32_t n = 0; };
-Clip g_clip[3 + kSounds];  // wind, rush, the Sound list, the laser eyes' hum
+constexpr int kFirst = 2001;  // Riptide.rc: 2001 wind, 2002 rush, 2003 the laser, then the takes of each Sound in turn
+constexpr int kTakes[] = {3, 1, 3, 2, 2, 4, 3, 2, 3, 2, 2};  // as many as Riptide.rc has of each
+static_assert(std::size(kTakes) == size_t(kSounds));
+constexpr int takesBefore(int s) { return s ? takesBefore(s - 1) + kTakes[s - 1] : 0; }
+constexpr int kClips = 3 + takesBefore(kSounds);
+struct Clip { const int16_t* at = nullptr; uint32_t n = 0; uint16_t ch = 1; };  // n: samples per channel
+Clip g_clip[kClips];
 IXAudio2* g_engine = nullptr;
 struct Loop { IXAudio2SourceVoice* v = nullptr; uint32_t at = 0; float vol = 0, rate = 1; } g_loop[3];
-IXAudio2SourceVoice* g_once[8] = {};
-UINT32 g_outs = 2;           // the output's channels, and how a sound in the middle goes to them
-float g_middle[XAUDIO2_MAX_AUDIO_CHANNELS] = {};
-int16_t g_still[kRate / 4];  // silence, for the time a far-off sound needs to get here
+struct Once { IXAudio2SourceVoice* v = nullptr; uint16_t ch = 1; } g_once[14];  // the first eight for one channel, the rest for two
+UINT32 g_outs = 2;           // the output's channels, and how a sound in the middle goes to them: one channel's, two channels'
+float g_middle[2][2 * XAUDIO2_MAX_AUDIO_CHANNELS] = {};
+int16_t g_still[2 * (kRate / 4)];  // silence, for the time a far-off sound needs to get here
 float g_back = 0;  // 1 as a sound starts, then fading: how far the wind has stepped back
 std::atomic<int> g_state{0};  // 0 not asked for, 1 starting, 2 ready, 3 no sound here
 double g_was = 0;
 
 // The samples of a .wav: its data chunk, and nothing after it. A file can carry more (a content tag of 5.7 KB behind ours);
 // until 1.20.5 that was played too, a tenth of a second of loud noise each time round: the crackling.
-bool samples(const void* file, DWORD size, const void** at, DWORD* bytes) {
+bool samples(const void* file, DWORD size, const void** at, DWORD* bytes, uint16_t* channels) {
     const auto* p = static_cast<const char*>(file);
     if (size < 12 || std::memcmp(p, "RIFF", 4) != 0 || std::memcmp(p + 8, "WAVE", 4) != 0) return false;
     for (uint64_t i = 12; i + 8 <= size;) {
         uint32_t n = 0;
         std::memcpy(&n, p + i + 4, 4);
+        if (std::memcmp(p + i, "fmt ", 4) == 0 && i + 12 <= size) std::memcpy(channels, p + i + 10, 2);
         if (std::memcmp(p + i, "data", 4) == 0) {
-            *at = p + i + 8, *bytes = DWORD(std::min<uint64_t>(n, size - i - 8)) & ~1u;
-            return *bytes > 0;
+            *at = p + i + 8, *bytes = DWORD(std::min<uint64_t>(n, size - i - 8)) & ~3u;
+            return *bytes > 0 && (*channels == 1 || *channels == 2);
         }
         i += 8 + uint64_t(n) + (n & 1);
     }
@@ -61,15 +66,16 @@ bool load(int i) {
     const void* p = h ? LockResource(h) : nullptr;
     const void* at = nullptr;
     DWORD bytes = 0;
-    if (!p || !samples(p, size, &at, &bytes)) return false;
+    uint16_t ch = 0;
+    if (!p || !samples(p, size, &at, &bytes, &ch)) return false;
     auto* copy = static_cast<int16_t*>(HeapAlloc(GetProcessHeap(), 0, bytes));
     if (!copy) return false;
     std::memcpy(copy, at, bytes);
-    g_clip[i] = {copy, uint32_t(bytes / 2)};
+    g_clip[i] = {copy, uint32_t(bytes / 2 / ch), ch};
     return true;
 }
 bool start() {
-    for (int i = 0; i < 3 + kSounds; ++i) {
+    for (int i = 0; i < kClips; ++i) {
         if (!load(i)) return false;
     }
     using Create = HRESULT(WINAPI*)(IXAudio2**, UINT32, XAUDIO2_PROCESSOR);
@@ -82,13 +88,19 @@ bool start() {
     XAUDIO2_VOICE_DETAILS od{};
     out->GetVoiceDetails(&od);
     g_outs = std::min<UINT32>(od.InputChannels, XAUDIO2_MAX_AUDIO_CHANNELS);
-    WAVEFORMATEX f{};
-    f.wFormatTag = WAVE_FORMAT_PCM, f.nChannels = 1, f.nSamplesPerSec = kRate, f.wBitsPerSample = 16, f.nBlockAlign = 2, f.nAvgBytesPerSec = kRate * 2;
-    for (Loop& l : g_loop)
-        if (FAILED(g_engine->CreateSourceVoice(&l.v, &f, 0, 4.f)) || FAILED(l.v->Start())) return false;
-    for (auto& v : g_once)
-        if (FAILED(g_engine->CreateSourceVoice(&v, &f, XAUDIO2_VOICE_USEFILTER, 4.f))) return false;
-    g_once[0]->GetOutputMatrix(nullptr, 1, g_outs, g_middle);
+    const auto voice = [](IXAudio2SourceVoice** v, uint16_t ch, UINT32 flags) {
+        WAVEFORMATEX f{};
+        f.wFormatTag = WAVE_FORMAT_PCM, f.nChannels = ch, f.nSamplesPerSec = kRate, f.wBitsPerSample = 16;
+        f.nBlockAlign = WORD(ch * 2), f.nAvgBytesPerSec = DWORD(kRate) * ch * 2;
+        return SUCCEEDED(g_engine->CreateSourceVoice(v, &f, flags, 4.f));
+    };
+    for (int i = 0; i < 3; ++i)
+        if (!voice(&g_loop[i].v, g_clip[i].ch, 0) || FAILED(g_loop[i].v->Start())) return false;
+    for (size_t i = 0; i < std::size(g_once); ++i) {
+        g_once[i].ch = i < 8 ? 1 : 2;
+        if (!voice(&g_once[i].v, g_once[i].ch, XAUDIO2_VOICE_USEFILTER)) return false;
+    }
+    for (const Once* o : {&g_once[0], &g_once[8]}) o->v->GetOutputMatrix(nullptr, o->ch, g_outs, g_middle[o->ch - 1]);
     return true;
 }
 float ramp(float a, float b, float v) {
@@ -106,7 +118,7 @@ void feed(Loop& l, const Clip& c) {
     for (UINT32 q = queued(l.v); q < UINT32(kSlices); ++q) {
         XAUDIO2_BUFFER b{};
         const uint32_t n = std::min<uint32_t>(kSlice, c.n - l.at);
-        b.AudioBytes = n * 2, b.pAudioData = reinterpret_cast<const BYTE*>(c.at + l.at);
+        b.AudioBytes = n * c.ch * 2, b.pAudioData = reinterpret_cast<const BYTE*>(c.at + size_t(l.at) * c.ch);
         if (FAILED(l.v->SubmitSourceBuffer(&b))) return;
         l.at = (l.at + n) % c.n;
     }
@@ -131,34 +143,40 @@ struct Way { float loud = 1, cut = 1, side = 0, late = 0; };
 void start(Sound which, float volume, float rate, const Way& way) {
     volume = std::fmin(volume, 1.f) * way.loud;
     if (g_state.load() != 2 || g_volume <= 0.f || volume <= .01f) return;
+    static int last[kSounds] = {};  // another take than the last time
+    static uint32_t dice = GetTickCount() | 1;
+    dice ^= dice << 13, dice ^= dice >> 17, dice ^= dice << 5;
+    int& take = last[which];
+    if (kTakes[which] > 1) take = (take + 1 + int(dice % uint32_t(kTakes[which] - 1))) % kTakes[which];
+    const Clip& c = g_clip[3 + takesBefore(which) + take];
     IXAudio2SourceVoice* v = nullptr;  // one that has finished: cutting a sound off is a click
     int others = 0;
-    for (IXAudio2SourceVoice* o : g_once) {
-        if (queued(o)) ++others;
-        else if (!v) v = o;
+    for (const Once& o : g_once) {
+        if (queued(o.v)) ++others;
+        else if (!v && o.ch == c.ch) v = o.v;
     }
     if (!v) return;
-    const Clip& c = g_clip[2 + int(which)];
     v->SetVolume(volume * master(g_volume) / (1.f + kTogether * float(others)));
     v->SetFrequencyRatio(rate);
     const XAUDIO2_FILTER_PARAMETERS dull{LowPassFilter, way.cut, 1.f};  // at 1 it lets everything through
     v->SetFilterParameters(&dull);
-    float m[XAUDIO2_MAX_AUDIO_CHANNELS];
-    std::memcpy(m, g_middle, sizeof m);
-    if (g_outs >= 2) m[0] *= std::fmin(1.f, 1.f - way.side), m[1] *= std::fmin(1.f, 1.f + way.side);
-    v->SetOutputMatrix(nullptr, 1, g_outs, m);
+    float m[2 * XAUDIO2_MAX_AUDIO_CHANNELS];
+    std::memcpy(m, g_middle[c.ch - 1], sizeof m);
+    if (g_outs >= 2)
+        for (int i = 0; i < c.ch; ++i) m[i] *= std::fmin(1.f, 1.f - way.side), m[c.ch + i] *= std::fmin(1.f, 1.f + way.side);
+    v->SetOutputMatrix(nullptr, c.ch, g_outs, m);
     if (const uint32_t wait = uint32_t(way.late * rate * kRate); wait > 64) {
-        const uint32_t times = wait / uint32_t(std::size(g_still)) + 1;
+        const uint32_t times = wait / uint32_t(std::size(g_still) / 2) + 1;
         XAUDIO2_BUFFER q{};
-        q.AudioBytes = wait / times * 2, q.pAudioData = reinterpret_cast<const BYTE*>(g_still), q.LoopCount = times - 1;
+        q.AudioBytes = wait / times * c.ch * 2, q.pAudioData = reinterpret_cast<const BYTE*>(g_still), q.LoopCount = times - 1;
         v->SubmitSourceBuffer(&q);
     }
     XAUDIO2_BUFFER b{};
-    b.Flags = XAUDIO2_END_OF_STREAM, b.AudioBytes = c.n * 2, b.pAudioData = reinterpret_cast<const BYTE*>(c.at);
+    b.Flags = XAUDIO2_END_OF_STREAM, b.AudioBytes = c.n * c.ch * 2, b.pAudioData = reinterpret_cast<const BYTE*>(c.at);
     if (SUCCEEDED(v->SubmitSourceBuffer(&b))) v->Start(), g_back = std::fmax(g_back, way.loud);
 #ifdef KEROSENE_LAB
-    static const char* const kName[] = {"Whoosh", "TakeOff", "Land", "Step", "Punch", "Punch2", "Punch3", "Metal", "Metal2", "Clap", "Glass", "Glass2", "Blast"};
-    util::log("lab: sound %s at %.2f, rate %.2f, side %.2f, dull %.2f, %.2f s late", kName[which], volume, rate, way.side, way.cut, way.late);
+    static const char* const kName[] = {"Whoosh", "TakeOff", "Land", "Wall", "Step", "Punch", "Car", "Crash", "Glass", "Clap", "Blast"};
+    util::log("lab: sound %s %d at %.2f, rate %.2f, side %.2f, dull %.2f, %.2f s late", kName[which], take + 1, volume, rate, way.side, way.cut, way.late);
 #endif
 }
 }  // namespace
@@ -213,6 +231,6 @@ void laser(bool on, double now) {
     l.vol += ((on ? .55f : 0.f) - l.vol) * (1.f - std::exp(-(on ? 30.f : 12.f) * dt));
     if (l.vol < .002f && !on) return;  // silent: runs dry
     l.v->SetVolume(l.vol * master(g_volume));
-    feed(l, g_clip[2 + kSounds]);
+    feed(l, g_clip[2]);
 }
 }  // namespace flightsound

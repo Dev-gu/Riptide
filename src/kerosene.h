@@ -121,6 +121,7 @@ bool spawnedByKerosene(const Entity& e);      // made by createPed / createVehic
 bool streetEntity(const Entity& e);           // the street's own (population types 1-5) or Kerosene's: not a mission's or a scene's
 bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out);  // worker fiber only (waits)
 bool createPed(uint64_t key, Vector3 pos, float heading, Ped* out);          // worker fiber only (waits)
+bool createHelperVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out);  // worker fiber only; addons not told
 bool createHelperPed(uint64_t key, Vector3 pos, float heading, Ped* out);    // the same, addons not told (a ped Kerosene uses and deletes)
 bool createObject(uint64_t key, Vector3 pos, Object* out, bool dynamic = false);  // worker fiber only (waits); 0.12.0, Spawn by Hash; dynamic: 0.14.1, vspawn::object
 bool groundZ(Vector3 at, float* z);
@@ -340,6 +341,7 @@ void endBatch();
 void forgetCar();  // read the car's mod component again (after a preset changed its kit)
 // 1.21.0, Garage Delivery: the same fit with no check queued and no notification (the caller reads it back itself).
 bool fitNow(const Vehicle& v, uint32_t slot, uint32_t item);  // false: the slot can't be changed at all
+void swapNow(const Vehicle& v, uint32_t slot, uint32_t item);  // the old one off first, whatever the slot holds
 bool hasPart(const Vehicle& v, uint32_t slot, uint32_t item);  // read back: in its slot, or on the car's part list
 // Spawn by Hash (0.12.0): a part by its item hash.
 uint32_t slotOf(uint32_t item);  // the slot the game puts it in (0: not a mod part, or unknown off build 1.0.2.1)
@@ -371,6 +373,7 @@ bool bodyless(uint32_t preset);                     // a police preset whose par
 // apply(), and for a bodyless preset put back the parts it took off (the body): worker fiber (waits a few frames)
 bool applyKeepingBody(const Vehicle& v, uint32_t preset);
 uint32_t kitOf(const Vehicle& v);                   // its mod kit (logs), 0 if unknown
+uint32_t insideOf(uint32_t item);                    // the first mod item in an item (a factory paint's respray), 0: none
 uint32_t matchParts(const Vehicle& v, const std::vector<uint32_t>& candidates, const std::vector<uint32_t>& parts);  // applies each in turn
 std::string encode(const Setup& s);                 // vehicles.txt's 4th column
 Setup decode(const std::string& text);
@@ -731,7 +734,7 @@ std::string state();
 void labDump();
 }  // namespace laser
 namespace flightsound {
-enum Sound { Whoosh, TakeOff, Land, Step, Punch, Punch2, Punch3, Metal, Metal2, Clap, Glass, Glass2, Blast, kSounds };
+enum Sound { Whoosh, TakeOff, Land, Wall, Step, Punch, Car, Crash, Glass, Clap, Blast, kSounds };  // each has takes: Riptide.rc
 extern float g_volume;      // 0-2, the menu's Flight Sounds
 void ready();               // starts the player, once, in the background
 void play(Sound which, float volume, float rate = 1.f);  // your own: always near

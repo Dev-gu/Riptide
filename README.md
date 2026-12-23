@@ -16,6 +16,14 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 **Community:** help, bug reports and update news on the [Riptide Fluxer server](https://fluxer.gg/EyETemWB).
 
+## What's new in 1.22
+
+- **All new sounds** for landings, punches, cars, glass, blasts and flight, mixed from real recordings (public domain, listed in
+  [src/sounds/SOURCES.txt](src/sounds/SOURCES.txt)).
+- **A steady grip**: hold on to a plane or helicopter as it falls and you no longer shake or slide off it.
+- **The menu's buttons never make you fly**: opening or closing the menu with the controller doesn't take off or land any more.
+- **Garage Delivery** gives cars their right paint, and the parts of the special version they were bought as.
+
 ## What's new in 1.21
 
 - **Riptide Motion**: Super Strength fights with Riptide's own punches and kicks, and mixes in three abilities by itself:

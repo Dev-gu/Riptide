@@ -29,6 +29,8 @@ inline const GarageItem* garageItem(uint32_t id) { return byId(kGarageItems, id)
 inline uint32_t partOf(uint32_t id) { const ModItem* m = byId(kModItems, id); return m ? m->part : 0; }
 inline bool isRestore(uint32_t id) { return std::binary_search(std::begin(kRestoreItems), std::end(kRestoreItems), id); }
 
+inline bool isPreset(uint32_t id) { return std::binary_search(std::begin(kPresetItems), std::end(kPresetItems), id); }
+
 constexpr uint32_t kGarageSlot = 0xE99F1E83u;
 constexpr uint32_t kStorageSlot = 0x48C26615u;         // slotid_garage: the record that holds a garage's cars
 constexpr uint32_t kVehicleStorageSlot = 0x54952067u;  // slotid_vehicle_storage
@@ -36,12 +38,14 @@ constexpr uint32_t kWardrobe = 0x350BCC77u;            // a character's clothes,
 
 struct Rec { uint32_t item = 0, slot = 0, kids = 0; uint64_t guid[2] = {}; };
 
-enum class Kind { Part, Repair, NotAPart };  // NotAPart: keys and the like, or an item this build's catalog doesn't have
+// Preset: the car's base version (the game files' preset record names this very item and the car's own kit): `part` is the
+// preset's hash. NotAPart: keys and the like, or an item this build's catalog doesn't have.
+enum class Kind { Part, Preset, Repair, NotAPart };
 struct Entry { uint32_t item = 0, slot = 0, part = 0; Kind kind = Kind::NotAPart; };
 inline Entry entryOf(const Rec& r) {
     Entry e{r.item, r.slot, partOf(r.item), Kind::NotAPart};
     if (isRestore(r.item)) e.kind = Kind::Repair;
-    else if (e.part) e.kind = Kind::Part;
+    else if (e.part) e.kind = isPreset(r.item) ? Kind::Preset : Kind::Part;
     return e;
 }
 
@@ -51,6 +55,11 @@ struct Car {
     const CarItem* info = nullptr;
     int place = -1;  // index in Tree::places
     std::vector<Entry> entries;
+    // The preset its record names, 0 when it names none.
+    uint32_t preset() const {
+        for (const Entry& e : entries) if (e.kind == Kind::Preset) return e.part;
+        return 0;
+    }
 };
 struct Place {
     uint32_t item = 0;
@@ -175,6 +184,19 @@ class Walker {
     }
 };
 
+// Factory paint and paint type are jobs, not parts: the game never keeps them in their own slot (its scripts leave these
+// two slots out when they look for a part on a car, 973ba46b f_179d8f). A factory paint holds a respray, which holds the
+// primary paint; a paint type holds the finish. That is how the game tells which one a car has (973ba46b f_233d1), so
+// that's how they are checked here.
+constexpr uint32_t kFactoryPaint = 0x45080836u, kPaintType = 0x1B060A0Cu;
+constexpr uint32_t kPrimaryPaint = 0xFDB508CBu, kFinish = 0xC22B0BD3u;
+inline uint32_t paintSlotOf(uint32_t slot) { return slot == kFactoryPaint ? kPrimaryPaint : slot == kPaintType ? kFinish : 0; }
+// What the job leaves on the car. inside: the first item in an item (0: none, or the game doesn't say).
+template <class Inside> uint32_t paintIn(uint32_t slot, uint32_t part, Inside inside) {
+    const uint32_t first = inside(part);
+    return slot == kFactoryPaint && first ? inside(first) : first;
+}
+
 // What to fit, in order: paint first (the game's f_19ae15 sets the colours before the parts), then wheels, then the
 // rest. slotOf: the slot the game puts a part in (0: the game doesn't take it as a part).
 struct Fit { uint32_t item = 0, part = 0, slot = 0; int rank = 0; bool covered = false; };  // covered: a later one has its slot
@@ -196,14 +218,17 @@ inline int rankOf(uint32_t slot, uint32_t part) {
 template <class SlotOf> std::vector<Fit> plan(const Car& car, SlotOf slotOf, std::vector<Entry>* unmatched) {
     std::vector<Fit> out;
     for (const Entry& e : car.entries) {
-        if (e.kind == Kind::Repair) continue;
+        if (e.kind == Kind::Repair || e.kind == Kind::Preset) continue;
         const uint32_t slot = e.part ? slotOf(e.part) : 0;
         if (e.kind != Kind::Part || !slot || slot == e.part) { if (unmatched) unmatched->push_back(e); continue; }
         out.push_back({e.item, e.part, slot, rankOf(slot, e.part), false});
     }
     std::stable_sort(out.begin(), out.end(), [](const Fit& a, const Fit& b) { return a.rank < b.rank; });
     for (size_t i = 0; i < out.size(); ++i)
-        for (size_t j = i + 1; j < out.size(); ++j) out[i].covered = out[i].covered || out[j].slot == out[i].slot;
+        for (size_t j = i + 1; j < out.size(); ++j) {
+            const uint32_t paint = paintSlotOf(out[i].slot);
+            out[i].covered = out[i].covered || out[j].slot == out[i].slot || (paint && out[j].slot == paint);
+        }
     return out;
 }
 }  // namespace garage

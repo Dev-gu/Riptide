@@ -1428,6 +1428,14 @@ bool comboPressed(int c) {
     return settings.padWindow <= 0 || (g_comboFresh & c) == c;
 }
 }  // namespace
+int padCombosInUse(int* out, int max) {
+    int all[int(Hotkey::Count) + 128], n = 0, k = 0;
+    for (int h = 0; h < int(Hotkey::Count); ++h) all[n++] = padCombo(Hotkey(h));
+    n += keybinds::padCombos(all + n, 64);
+    n += input::padCombos(all + n, 64);
+    for (int i = 0; i < n && k < max; ++i) if (validCombo(all[i])) out[k++] = all[i];
+    return k;
+}
 int padCombo(Hotkey h) {
     const int c = settings.pads[int(h)];
     if (validCombo(c)) return c;

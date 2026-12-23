@@ -5,6 +5,7 @@
 #include "money.h"
 #include "notracker.h"
 #include "persist.h"
+#include "planeride.h"
 #include "shkeys.h"
 #include "superhuman.h"
 #include "drivetrain.h"
@@ -287,11 +288,13 @@ void uiMain() {
                 spooner::recoverAfterReload();
                 sandbox::recoverAfterReload();
                 flightfx::recoverAfterReload();
+                planeride::recoverAfterReload();
                 recovered = true;
             }
             PERF("pads::tick", pads::tick());       // the pad reader's log lines; the game's GameInput filter (pads.cpp)
             PERF("hud::draw", hud::draw(now));    // 0.13.5: addons' HUD widgets, first, so the menu is drawn over them
             PERF("ui::tick", ui::tick(now, dt));  // input first: features below read this frame's keys
+            shkeys::poll(now);
             if (ui::hotkeyPressed(ui::Hotkey::CleanMode)) {
                 ui::settings.cleanMode = !ui::settings.cleanMode;
                 if (!ui::settings.cleanMode) util::notify("Clean recording mode off");

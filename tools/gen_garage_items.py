@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PARTS = os.path.join(HERE, "..", "data", "vehicle_parts.txt")
 OUT = os.path.join(HERE, "..", "src", "garage_items.inc")
 MOD, VEHICLE, GARAGE = 0x7A5E4819, 0xDD245B9C, 0x6D0143F0  # classes (h16) and the garage type (h12)
+PRESET = 0x336F2D56  # type (h12): a vehicle preset kept as an item; its h40 is the preset's hash, not a part
 
 
 def joaat(s):
@@ -64,6 +65,9 @@ def main():
         mods = sorted((i for i in items if i["h16"] == MOD), key=lambda i: i["id"])
         restore = [i for i in mods if names.get(i["h40"], "").startswith("Restore ")]
         f.write("".join("0x%08Xu,\n" % i["id"] for i in restore))
+        f.write("};\n// A car's base version: the item's hash below is a vehicle preset, not a part, and no slot takes it.\n"
+                "constexpr uint32_t kPresetItems[] = {\n")
+        f.write("".join("0x%08Xu,\n" % i["id"] for i in mods if i["h12"] == PRESET))
         f.write("};\n// Mod items: id, part hash (what the fit natives and vehicle_parts.txt use), sorted by id.\nconstexpr ModItem kModItems[] = {\n")
         row = 0
         for i in mods:

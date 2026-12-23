@@ -25,6 +25,10 @@ Wallet method (MIT) - KillianG/gta6-mod-sdk (src/game/wallet.cpp) and letilav0/V
   1.0.2.1, and KillianG's byte checks before any call. Kerosene's code (src/wallet.cpp) is its own.
   https://github.com/KillianG/gta6-mod-sdk  https://github.com/letilav0/VISE
 
+Riptide's sounds (CC0 1.0, public domain) - mixed from recordings by Kenney (kenney.nl), Ben Burnes, Team Forbidden (Warfork),
+Fugue State Audio, Wyzowl, garsipal and the packs collected by lavender.pet, from https://github.com/Robj1925/free-sfx-library
+  Every recording is listed in src/sounds/SOURCES.txt. https://creativecommons.org/publicdomain/zero/1.0/
+
 Fix Game Weather (used as research; 0.13.0) - the launch build's stuck weather
   - lowbit, ps5-gta6-weather (GPL-3.0, https://github.com/lowbit/ps5-gta6-weather): the season left on winter, the
     script weather locks and holds that never end, and where the PS5 01.002.001 build keeps them.

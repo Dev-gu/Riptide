@@ -30,6 +30,7 @@ namespace {
 constexpr uint64_t kPossible = 0xC16C62D9131B10A7ull;
 constexpr uint64_t kApply = 0x6641A3E95C5A9BCFull;
 constexpr uint64_t kItemsOn = 0xA94B764BC661FD57ull;
+constexpr uint64_t kInside = 0xA10B60B3B7652E54ull;  // (item, out*) -> BOOL: the items in an item, same array layout
 constexpr uint32_t kBodyless[] = {0x526BC3A0u, 0x6459677Bu, 0x691E2C3Bu};  // sorted (binary search)
 // What each of them must keep: the parts of the model's plain kit that its police kit doesn't have at all (each kit's
 // item list in vehicleinfo.zmt, research/vehicles/NOTES.md). Everything else the preset takes off (the plain livery
@@ -97,6 +98,14 @@ bool bodyless(uint32_t preset) { return std::binary_search(std::begin(kBodyless)
 std::vector<uint32_t> possible(const Vehicle& v) { return arrayCall(kPossible, v); }
 
 std::vector<uint32_t> items(const Vehicle& v) { return arrayCall(kItemsOn, v); }
+
+uint32_t insideOf(uint32_t item) {
+    if (!item || !game::nativeOk(kInside)) return 0;
+    alignas(16) uint64_t buf[8] = {};
+    if (!vh::invoke<BOOL>(kInside, uint64_t(item), reinterpret_cast<Any>(buf))) return 0;
+    const std::vector<uint32_t> in = readHashes(buf[0]);
+    return in.empty() ? 0 : in.front();
+}
 
 bool apply(const Vehicle& v, uint32_t preset) {
     if (!game::exists(v) || !preset || !game::nativeOk(kApply)) return false;

@@ -15,6 +15,8 @@ struct View {
     double yawAlong = 0;        // radians the plane turned this frame: the camera goes along
     double yaw = 0, pitch = 0;  // where it is best seen from, radians
     double back = 4.6;          // m behind you
+    bool tumbling = false;      // it falls: the camera follows where it goes, not how it turns
+    Vector3 middle{};           // of what falls
     double shake = 0;           // since this frame, 0 to 1.1
 };
 
@@ -29,6 +31,7 @@ void wrecks(const Ped& me, double now, float dt);  // every frame: burning plane
 void heat(bool held);           // the laser eyes' own button
 bool beams(Vector3* at, Vector3* out);  // your eyes burn: where, and which way the hull faces there
 void reset();
+void recoverAfterReload();      // the hidden copy an unloaded Riptide left: removed
 void labState();
 #ifdef KEROSENE_LAB
 void labAct(const std::string& what, const std::string& value);

@@ -1,5 +1,29 @@
 # Riptide changelog
 
+## 1.22.0 (2026-12-23)
+
+**All new sounds, a steady grip on falling planes, and the menu's buttons never make you fly.**
+
+- Holding on to a plane or helicopter that has blown up no longer shakes. It still falls by the game's own physics, and you,
+  the plane, the fire and the camera are now always in the same place at the same time. The camera goes with the fall and
+  no longer with every tumble.
+- You hold on to a falling plane until it really hits the ground, a building or the water, and kick off it as it does. You used to
+  jump off shortly before, and an airliner counted as crashed right after it blew up.
+- Opening or closing the menu with the controller never takes off or lands any more, whichever of the two buttons comes first
+  and whichever two you picked for the menu. What you hold as the menu closes only counts again once you have let it go. This
+  is so for every button on the Hotkeys page.
+- New sounds for the powers, mixed from real recordings (CC0, listed in src/sounds/SOURCES.txt): landings, walls, punches,
+  cars, glass, blasts, take-off and flight. Most have several takes, so the same one never plays twice in a row.
+- Garage Delivery: some cars have a base version of their own on record, the look and parts they came with. It was taken for a
+  part that never went on; now the car starts from it, and its own paint and parts go on top.
+- Garage Delivery: factory paint and paint type are checked by the colour and finish the car ends up with, so the notice
+  no longer says parts are missing when the paint is right. A paint that really didn't go on is still reported.
+- Fixed: cars with two paints on record (their first one and the one you had put on) could come out in the wrong colour, or
+  with no paint at all. They now get the one you see in your garage.
+- Fixed: a plane flying slowly was taken for one standing on the ground and hung in the air after it blew up.
+- The desktop app is now called Riptide Motion; its folder is found under the new name and the old one.
+- Known: a car with no body paint on record, like the Carbonizzare, can still come out in the wrong colour.
+
 ## 1.21.2 (2026-12-22)
 
 **Punching is on the game's own button, every Superhuman button can be changed, and shot-down planes fall by themselves.**
