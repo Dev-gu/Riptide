@@ -1,4 +1,4 @@
-"""Carry Aiden's settings over into Riptide's data folder.
+"""Carry your settings over into Riptide's data folder.
 
   python migrate.py <out Riptide folder> [--kerosene DIR] [--modsdk DIR] [--menyoo-outfits DIR] [--vicex DIR]
 

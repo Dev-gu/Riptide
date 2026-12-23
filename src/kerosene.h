@@ -74,6 +74,8 @@ Entity mover();            // the vehicle when driving, else the player
 bool exists(const Entity& e);
 bool isPed(const Entity& e);
 Vector3 coords(const Entity& e);
+Vector3 bone(const Entity& ped, int tag);  // where a bone is; 0,0,0: they have none like it, or no body right now
+extern bool g_boneTest;  // lab: as if GET_PED_BONE_COORDS had been switched off
 float heading(const Entity& e);               // radians in GTA VI
 Vector3 offset(const Entity& e, float x, float y, float z);
 void teleport(const Entity& e, Vector3 p);
@@ -155,7 +157,7 @@ std::vector<Vehicle> vehiclesNear(const Ped& who, int max);   // the vehicles in
 // Camera maths. Rotation units of the camera natives are found out in game (see game.cpp).
 bool worldToScreen(Vector3 w, float* sx, float* sy);
 bool rotIsDegrees();                           // best current knowledge
-bool rotUnitsKnown();                          // learnRotationUnits has decided (until then rotIsDegrees guesses degrees)
+bool rotUnitsKnown();                          // learnRotationUnits has decided (until then rotIsDegrees guesses radians)
 void learnRotationUnits();                     // call each frame while the gameplay camera renders
 Vector3 rotToDir(Vector3 rot);                 // forward vector of a camera rotation (order 2)
 

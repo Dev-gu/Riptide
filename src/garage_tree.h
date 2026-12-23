@@ -1,5 +1,5 @@
-// Garage Delivery's reading of the save's garages (1.21.0): pure logic, no natives, tested offline against a real
-// inventory dump (tests/garage_tree_test.cpp).
+// Garage Delivery's reading of the save's garages (1.21.0): pure logic, no natives, so it can be tested
+// offline.
 //
 // The inventory is a tree of records: item, slot, GUID, children. A garage is a record in the garage slot (E99F1E83); under
 // it a node, a storage (slotid_garage) and the cars. Vehicle Storage (slotid_vehicle_storage) holds more storages. A car is

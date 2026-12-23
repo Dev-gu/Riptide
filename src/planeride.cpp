@@ -100,9 +100,10 @@ struct Search {
     std::atomic<bool> dropped{false};
     V from, to, eye;
     Hit hit;
-    double side = 1, k = 1;
+    double side = 1, k = 1, nose = 99;  // nose: how far its box reaches ahead
     int way = 1;                 // -1: facing the tail, on a hood
     bool got = false, top = false, ok = false;
+    bool cab = false;            // a car or truck: never lower than the driver's head when it's the roof
     int rays = 0, met = 0;  // met: how many of them hit it
     Holds holds;
 };
@@ -122,12 +123,28 @@ void think(std::shared_ptr<Search> s) {
         if (s->got && back) h->p = about(h->p), h->n = about(h->n);
         return s->got;
     };
+    const auto onCab = [&](const V& eye, Holds* out) {
+        for (const double d : {1.4, .9, 1.9}) {
+            Holds q;
+            if (holds(ray, eye + V{0, 0, d}, 1, s->k, true, &q) && q.o.y > eye.y + .1) return *out = q, true;
+        }
+        return false;
+    };
     if (back) {
         const V eye = about(s->eye);
         Holds& h = s->holds;
-        s->ok = holds(ray, eye, 1, s->k, true, &h) || holds(ray, eye + V{0, 0, 2.6}, 1, s->k, true, &h);  // no hood: on the roof
+        s->ok = holds(ray, eye, 1, s->k, true, &h);
+        if (!s->ok || -h.o.z > s->nose - .45) {  // no hood, or all he found is the grille of a truck: on the roof
+            Holds roof;
+            if (s->cab && onCab(eye, &roof)) h = roof, s->ok = true;
+            else if (holds(ray, eye + V{0, 0, 2.6}, 1, s->k, true, &roof)) h = roof, s->ok = true;
+        }
         h.o = about(h.o), h.x = about(h.x), h.y = about(h.y), h.z = about(h.z);
-    } else s->ok = holds(ray, s->eye, s->side, s->k, s->top, &s->holds);
+    } else {
+        s->ok = holds(ray, s->eye, s->side, s->k, s->top, &s->holds);
+        Holds roof;  // a flatbed or a pickup: behind the cab he'd be down between it and the load
+        if (s->cab && (!s->ok || s->holds.o.y < s->eye.y) && onCab(s->eye, &roof)) s->holds = roof, s->ok = true;
+    }
     s->state.store(3, std::memory_order_release);
 }
 bool serve(Search& s, const Entity& plane, const Ped& me, double ms) {  // true: it is done
@@ -269,8 +286,9 @@ V headOf(const Entity& plane) {  // the pilot's head, or where it would be
     if (has) seat = ax.in(sub(toSim(ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(plane, b)), ax.o)), out = seat + V{0, .6, -.06};
     const Ped pilot = VEHICLE::GET_PED_IN_VEHICLE_SEAT(plane, -1);
     if (pilot.valid() && game::exists(pilot)) {
-        const V h = ax.in(sub(toSim(PED::GET_PED_BONE_COORDS(pilot, hero::boneTag("SKEL_Head"), Vector3{})), ax.o));
-        if (!has || length(sub(h, seat)) < 1.6) return h;
+        const Vector3 at = game::bone(pilot, hero::boneTag("SKEL_Head"));
+        const V h = ax.in(sub(toSim(at), ax.o));
+        if (game::dist(at, game::coords(pilot)) < 2.5f && (!has || length(sub(h, seat)) < 1.6)) return h;
     }
     if (has) return out;
     engine::Vec3 mn, mx;
@@ -680,15 +698,18 @@ void look(const Ped& me) {  // for the holds
             return look(me);
         }
         g_search = std::make_shared<Search>();
-        g_search->eye = g_eye, g_search->side = g_side, g_search->k = g_k, g_search->top = g_hold.top, g_search->way = lying(g_plane.kind) ? g_way : 1;
+        g_search->eye = g_eye, g_search->side = g_side, g_search->k = g_k, g_search->top = g_hold.top, g_search->way = lying(g_plane.kind) ? g_way : 1, g_search->nose = g_plane.high.z, g_search->cab = g_plane.kind == Kind::Road;
         g_search->eye.x = std::fabs(g_eye.x) * g_side;
         std::thread(think, g_search).detach();
     }
     if (!serve(*g_search, g_plane.e, me, 2.2)) return;
     Known n{g_k, g_search->ok, g_search->holds};
-    if (const double far_ = length(sub(g_pos, g_plane.axes().out(g_eye))); !n.ok && far_ > 30 && g_t < 6) {  // too far away the game has no shape for it yet
+    if (const double far_ = length(sub(g_pos, g_plane.axes().out(g_eye))); !n.ok && (far_ > 30 || !g_search->met || (far_ > 12 && g_search->met * 8 < g_search->rays)) && g_t < 6) {  // too far away the game has no shape for it yet (a car's can come as late as 20 m)
         util::log("plane ride: no hold seen from %.0f m (%d of %d rays met it), looking again closer by", far_, g_search->met, g_search->rays);
         g_search.reset(), g_retry = g_t + .15;
+        return;
+    } else if (!n.ok && !g_search->met) {  // never seen at all: that says nothing about the next one of its kind
+        g_search.reset(), g_none = true;
         return;
     }
     const Holds& h = n.holds;
@@ -795,7 +816,7 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
         const Axes h = holdAxes(g_plane);
         for (int s = 0; s < 2; ++s) {
             const int b = g_side < 0 ? 1 - s : s;
-            const double a = length(sub(h.in(sub(toSim(PED::GET_PED_BONE_COORDS(me, kHand[b], Vector3{})), h.o)), g_he.palmAt(s))), f = length(sub(h.in(sub(toSim(PED::GET_PED_BONE_COORDS(me, kFoot[b], Vector3{})), h.o)), g_he.ank[s]));
+            const double a = length(sub(h.in(sub(toSim(game::bone(me, kHand[b])), h.o)), g_he.palmAt(s))), f = length(sub(h.in(sub(toSim(game::bone(me, kFoot[b])), h.o)), g_he.ank[s]));
             if (g_seen.was[s] && g_he.grips(s)) g_seen.hand = std::max(g_seen.hand, a), g_seen.sum += a, ++g_seen.n;
             if (g_seen.was[s] && g_he.burn < .01) g_seen.foot = std::max(g_seen.foot, f);
             g_seen.was[s] = g_he.grips(s);

@@ -485,7 +485,7 @@ double g_checkFace = 0;
 void checkFacing(const Ped& me, float dt) {
     if (g_faceKnown || g_weight < .99f || std::fabs(g_sim.fl.bank) > 12 || std::fabs(g_sim.turn) > 25) return;
     if ((g_checkFace += dt) < .4) return;
-    const Vector3 l = PED::GET_PED_BONE_COORDS(me, hero::boneTag("SKEL_L_THIGH"), v3(0, 0, 0)), r = PED::GET_PED_BONE_COORDS(me, hero::boneTag("SKEL_R_THIGH"), v3(0, 0, 0));
+    const Vector3 l = game::bone(me, hero::boneTag("SKEL_L_THIGH")), r = game::bone(me, hero::boneTag("SKEL_R_THIGH"));
     const Vector3 d = sub(l, r);
     if (len(d) < .05f || len(d) > .6f) return;
     const double left = g_sim.yaw + g_sim.fl.x[rflight::j_pelvisYaw] * kD, wx = -std::cos(left), wy = -std::sin(left);

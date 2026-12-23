@@ -26,7 +26,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 - **Sounds with a place in the world**: far away means quieter and later. New punch, impact and rubble sounds.
 - **Water spray** when you fly low and fast over water.
 - **Garage Delivery** lists every garage with each car on its own row, and cars come with their own paint, wheels and parts
-  (new, not yet tested in the game).
+  (new).
 
 ## What's new in 1.20
 

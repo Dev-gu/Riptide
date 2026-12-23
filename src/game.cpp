@@ -68,6 +68,67 @@ Entity mover() {
 bool exists(const Entity& e) { return e.valid() && ENTITY::DOES_ENTITY_EXIST(e); }
 bool isPed(const Entity& e) { return exists(e) && ENTITY::IS_ENTITY_A_PED(e); }
 Vector3 coords(const Entity& e) { return ENTITY::GET_ENTITY_COORDS(e, FALSE); }
+
+// Bones, always asked for here (1.21.1). GET_PED_BONE_COORDS faults on everyone the game keeps without a drawable (114 of
+// 114 tried in game, and nobody else; up to half of a crowd), and ViceHook switches a native off for the session after three
+// faults in a row: then every bone reads 0,0,0, yours too, and the laser eyes, the grabbing and the blows are gone. So:
+// nobody without a drawable is asked, a miss is followed by a read of your own body (which ends the row), and whoever has no
+// body is left alone for two seconds. Should the native be off all the same, the bone's index and the entity's bone
+// positions are the second way.
+bool g_boneTest = false;
+namespace {
+struct NoBody { Entity e; uint64_t until; };
+std::vector<NoBody> g_noBody;
+Entity g_bodyOf;
+uint64_t g_bodyAt = 0;
+bool g_boneOff = false;
+bool someplace(const Vector3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && (v.x != 0.f || v.y != 0.f || v.z != 0.f); }
+Vector3 boneFirst(const Entity& p, int tag) { return g_boneTest ? Vector3{} : PED::GET_PED_BONE_COORDS(p, tag, Vector3{}); }
+Vector3 boneSecond(const Entity& p, int tag) {
+    const int i = PED::GET_PED_BONE_INDEX(p, tag);
+    const Vector3 v = i >= 0 ? ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(p, i) : Vector3{};
+    return someplace(v) && dist(v, coords(p)) < 4.f ? v : Vector3{};
+}
+}  // namespace
+Vector3 bone(const Entity& p, int tag) {
+    static const int kPelvis = int(util::joaat("skel_pelvis"));
+    const uint64_t now = GetTickCount64();
+    const Entity me = PLAYER::PLAYER_PED_ID();
+    const bool mine = p == me;
+    if (!mine) {
+        for (size_t i = 0; i < g_noBody.size();) {
+            if (now >= g_noBody[i].until) { g_noBody.erase(g_noBody.begin() + long(i)); continue; }
+            if (g_noBody[i].e == p) return {};
+            ++i;
+        }
+        if (!(g_bodyOf == p) || now != g_bodyAt) {
+            if (!exists(p) || !ENTITY::IS_ENTITY_A_PED(p) || !ENTITY::DOES_ENTITY_HAVE_DRAWABLE(p)) return {};
+            g_bodyOf = p, g_bodyAt = now;
+        }
+    }
+    if (g_boneOff) return boneSecond(p, tag);
+    Vector3 v = boneFirst(p, tag);
+    if (someplace(v)) return v;
+    // Nothing: no such bone, no body, or the native is off. Your own hips tell, and end a row of faults.
+    if (!someplace(boneFirst(me, kPelvis))) {
+        static int gone = 0;
+        static uint64_t last = 0;
+        if (now - last > 100) last = now, ++gone;  // (a moment without a body of your own isn't it yet)
+        if (gone >= 3 && someplace(boneSecond(me, kPelvis))) g_boneOff = true, util::log("bones: GET_PED_BONE_COORDS gives nothing any more: read by index from now on");
+        return boneSecond(p, tag);
+    }
+    if (mine || tag == kPelvis ? false : someplace(boneFirst(p, kPelvis))) return {};  // a body without that bone (an animal)
+    if (mine) return {};
+    if (tag != kPelvis) boneFirst(me, kPelvis);
+    g_noBody.push_back({p, now + 2000}), g_bodyOf = Entity{};
+    static int said = 0;
+    if (said < 12) {
+        ++said;
+        util::log("bones: nobody there to ask: model %016llX, %.0f m away, dead %d, physics %d, ready %d; left alone for 2 s", (unsigned long long)modelOf(p), dist(coords(p), coords(me)),
+                  int(ENTITY::IS_ENTITY_DEAD(p)), int(ENTITY::DOES_ENTITY_HAVE_PHYSICS(p)), int(PED::IS_PED_READY_TO_RENDER(p)));
+    }
+    return {};
+}
 float heading(const Entity& e) { return ENTITY::GET_ENTITY_HEADING(e); }
 Vector3 vec(float x, float y, float z) { return Vector3{x, y, z, 0.f}; }
 Vector3 offset(const Entity& e, float x, float y, float z) {
@@ -1732,14 +1793,20 @@ void learnRotationUnits() {
     if (!p.valid()) return;
     Vector3 cam = CAM::GET_GAMEPLAY_CAM_COORD();
     Vector3 rot = CAM::GET_GAMEPLAY_CAM_ROT(2);
+    // Degrees need proof: an angle past a full turn in radians. Where the camera looks isn't enough. A camera turned
+    // north and off you for a dozen frames (next to a car just delivered) once passed for degrees, and every flight and
+    // hold was twisted until the game was started again (2026-12-22).
+    const float most = (std::max)((std::max)(std::fabs(rot.x), std::fabs(rot.y)), std::fabs(rot.z));
+    if (most > 6.4f && most < 721.f) {
+        if (++g_degVotes >= 12) { g_units = 1; util::log("camera rotations are degrees"); }
+        return;
+    }
     Vector3 tgt = coords(p);
     tgt.z += 0.4f;
     Vector3 d = norm(vec(tgt.x - cam.x, tgt.y - cam.y, tgt.z - cam.z));
     float dd = dot(dirFrom(rot, true), d), dr = dot(dirFrom(rot, false), d);
     if (std::fabs(dd - dr) < 0.4f) return;  // this angle can't tell them apart
-    if (dd > 0.8f && dd > dr) ++g_degVotes;
     if (dr > 0.8f && dr > dd) ++g_radVotes;
-    if (g_degVotes >= 12 && g_degVotes > g_radVotes * 4) { g_units = 1; util::log("camera rotations are degrees"); }
     if (g_radVotes >= 12 && g_radVotes > g_degVotes * 4) { g_units = 2; util::log("camera rotations are radians"); }
 }
 

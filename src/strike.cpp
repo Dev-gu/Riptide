@@ -126,7 +126,9 @@ bool person(const Entity& p) {
 // Lying, sitting or knocked down: their head is no higher than a table.
 bool low(const Ped& p, float floor) {
     static const int kHead = hero::boneTag("SKEL_Head");
-    return PED::IS_PED_RAGDOLL(p) || PED::GET_PED_BONE_COORDS(p, kHead, v3(0, 0, 0)).z - floor < .85f;
+    if (PED::IS_PED_RAGDOLL(p)) return true;
+    const Vector3 head = game::bone(p, kHead), c = game::coords(p);
+    return (len(sub(head, c)) < 2.5f ? head.z : c.z + .65f) - floor < .85f;
 }
 Target pick(const Ped& me, float yaw, float reach, float carReach, float narrow) {
     const Vector3 at = game::coords(me), dir = way(yaw);
@@ -169,8 +171,9 @@ bool spotOf(const Ped& me, Move m, V* at, double* high) {
     if (g_aim.kind == Kind::Person) {
         static const int kHead = hero::boneTag("SKEL_Head"), kChest = hero::boneTag("SKEL_Spine2");
         const bool body = m == m_kick || m == m_dash;
-        const Vector3 head = PED::GET_PED_BONE_COORDS(g_aim.e, kHead, v3(0, 0, 0)), chest = PED::GET_PED_BONE_COORDS(g_aim.e, kChest, v3(0, 0, 0)), c = game::coords(g_aim.e);
-        if (len(sub(head, c)) > 2.5f || len(sub(chest, c)) > 2.5f) return false;
+        const Vector3 c = game::coords(g_aim.e);
+        Vector3 head = game::bone(g_aim.e, kHead), chest = game::bone(g_aim.e, kChest);
+        if (len(sub(head, c)) > 2.5f || len(sub(chest, c)) > 2.5f) head = add(c, v3(0, 0, .65f)), chest = add(c, v3(0, 0, .35f));
         // a dash meets them high on the chest and a kick lower down it, both as far up a person as in the app
         const Vector3 b = body ? add(chest, mul(sub(head, chest), m == m_dash ? .65f : .2f)) : head;
         const Vector3 d = sub(b, hips);
@@ -228,14 +231,14 @@ void lookBack(const Ped& me) {
     if (!g_check.on || g_weight < .99f) { g_check.on = false; return; }
     static const int kFoot[2] = {hero::boneTag("SKEL_L_Toe0"), hero::boneTag("SKEL_R_Toe0")}, kFist[2] = {hero::boneTag("SKEL_L_Finger21"), hero::boneTag("SKEL_R_Finger21")};
     for (int s = 0; s < 2; ++s) {
-        const Vector3 b = PED::GET_PED_BONE_COORDS(me, kFoot[s], v3(0, 0, 0));
+        const Vector3 b = game::bone(me, kFoot[s]);
         if (g_check.planted[s]) {
             g_seen.foot = std::max<double>(g_seen.foot, flat(sub(b, g_check.foot[s])));
             if (g_seen.was[s]) g_seen.slide = std::max<double>(g_seen.slide, flat(sub(b, g_seen.last[s])));
         }
         g_seen.last[s] = b, g_seen.was[s] = g_check.planted[s];
     }
-    if (g_check.w > .98) g_seen.fist = std::max<double>(g_seen.fist, len(sub(PED::GET_PED_BONE_COORDS(me, kFist[kMove[g_f.last].on & 1 ? 0 : 1], v3(0, 0, 0)), g_check.spot)));
+    if (g_check.w > .98) g_seen.fist = std::max<double>(g_seen.fist, len(sub(game::bone(me, kFist[kMove[g_f.last].on & 1 ? 0 : 1]), g_check.spot)));
     g_check.on = false;
 }
 void remember() {
@@ -290,7 +293,7 @@ void takeOver(const Ped& me) {
     rfight::Rig rig = rfight::kStandIn;
     if (!flightpose::rig(me, &rig)) util::log("motion: this body can't be measured, the stand-in's sizes are used");
     static const int kHips = hero::boneTag("SKEL_Pelvis"), kToe[2] = {hero::boneTag("SKEL_L_Toe0"), hero::boneTag("SKEL_R_Toe0")};
-    V hips = toApp(PED::GET_PED_BONE_COORDS(me, kHips, v3(0, 0, 0)));
+    V hips = toApp(game::bone(me, kHips));
     if (std::hypot(hips.x, hips.z) > .6) hips = {};
     g_f.reset(rig, hips, g_yaw);
     flightfx::ready(at);  // the dust and loose stones a ground smash needs
@@ -301,7 +304,7 @@ void takeOver(const Ped& me) {
     if (!(speed < 60) || speed > ENTITY::GET_ENTITY_SPEED(me) + 2) v = {};
     g_f.hv = {-v.x * k, 0, v.y * k};
     for (int s = 0; s < 2; ++s) {
-        const V p = toApp(PED::GET_PED_BONE_COORDS(me, kToe[s], v3(0, 0, 0)));
+        const V p = toApp(game::bone(me, kToe[s]));
         const double dx = p.x - hips.x, dz = p.z - hips.z, l = std::hypot(dx, dz), most = .5 * rig.h;
         if (l < 1.5) g_f.feet[s].p = {hips.x + dx * std::min(1., most / std::max(l, 1e-6)), 0, hips.z + dz * std::min(1., most / std::max(l, 1e-6))};
         g_footZ[s] = g_floor;

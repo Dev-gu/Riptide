@@ -309,7 +309,7 @@ bool isHuman(H p) { return PED::IS_PED_HUMAN(E(p)) != FALSE; }
 bool headPosition(H p, Vec3* out) {
     static const int kHead = int(util::joaat("skel_head"));
     const Vector3 o = game::coords(E(p));
-    const Vector3 b = PED::GET_PED_BONE_COORDS(E(p), kHead, game::vec(0, 0, 0));
+    const Vector3 b = game::bone(E(p), kHead);
     if (b.x == 0.f && b.y == 0.f && b.z == 0.f) return false;
     if (game::dist(b, o) > 3.f) return false;
     *out = toVec3(b);

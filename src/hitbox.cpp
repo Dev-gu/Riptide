@@ -182,7 +182,7 @@ void readBones(const Entity& p, Vector3 out[B_COUNT], bool have[B_COUNT]) {
     initBones();
     const Vector3 o = game::coords(p);
     for (int i = 0; i < B_COUNT; ++i) {
-        out[i] = PED::GET_PED_BONE_COORDS(p, g_boneId[i], v3(0, 0, 0));
+        out[i] = game::bone(p, g_boneId[i]);
         have[i] = !(out[i].x == 0.f && out[i].y == 0.f && out[i].z == 0.f) && len(sub(out[i], o)) < 4.f;
     }
 }

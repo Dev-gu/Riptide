@@ -29,6 +29,8 @@
 #include "player_ped.h"
 #include "sh_powers.h"
 
+namespace game { Vector3 bone(const Entity& ped, int tag); }  // game.cpp: the only way to ask for a bone
+
 namespace ui { bool keyDown(int vk); }  // core.h: input as ViceHook reports it
 
 // Riptide's merged pad reader (core.h), declared here because this file doesn't include the menu's headers.
@@ -593,7 +595,7 @@ void tickLimbs(const Ped& me, uint64_t now) {
     const bool running = ENTITY::GET_ENTITY_SPEED(me) > 2.5f;
     for (int i = 0; i < 4; ++i) {
         Limb& l = g_limbs[i];
-        const Vector3 w = PED::GET_PED_BONE_COORDS(me, int(joaat(l.bone)), vec(0, 0, 0));
+        const Vector3 w = game::bone(me, int(joaat(l.bone)));
         const Vector3 p = ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(me, w);
         const bool sane = std::fabs(p.x) < 2.f && std::fabs(p.y) < 2.f && std::fabs(p.z) < 2.f;
         if (l.has && sane && dt > 0.001f && dt < 0.2f) {
@@ -625,8 +627,8 @@ void tickLimbs(const Ped& me, uint64_t now) {
 // Their body: the head bone, the hips, and points between and below (a hand is ~0.2 m from what it touches).
 float limbTouch(const Entity& e, uint64_t now, uint64_t within, bool* face) {
     static const int kHeadB = int(joaat("skel_head")), kHipsB = int(joaat("skel_pelvis"));
-    const Vector3 h = PED::GET_PED_BONE_COORDS(e, kHeadB, vec(0, 0, 0));
-    const Vector3 hp = PED::GET_PED_BONE_COORDS(e, kHipsB, vec(0, 0, 0));
+    const Vector3 h = game::bone(e, kHeadB);
+    const Vector3 hp = game::bone(e, kHipsB);
     const Vector3 root = ENTITY::GET_ENTITY_COORDS(e, FALSE);
     if (!nearPed(h, root) || !nearPed(hp, root)) return 99.f;
     const auto mix = [&](float k) { return vec(hp.x + (h.x - hp.x) * k, hp.y + (h.y - hp.y) * k, hp.z + (h.z - hp.z) * k); };
@@ -847,7 +849,7 @@ Part partHit(const Entity& e, int* boneOut, float* heightOut) {
     const bool knownHead = bone == 885341815 || bone == 31086 || bone == 39317 || bone == 12844 || bone == 21030 ||
                            bone == 14283;
     const Vector3 root = ENTITY::GET_ENTITY_COORDS(e, FALSE);
-    Vector3 w = PED::GET_PED_BONE_COORDS(e, bone, vec(0, 0, 0));
+    Vector3 w = game::bone(e, bone);
     if (!nearPed(w, root)) {
         const int idx = PED::GET_PED_BONE_INDEX(e, bone);
         if (idx >= 0) w = ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(e, idx);
@@ -906,7 +908,7 @@ int g_burstLogs = 0;
 
 bool burstHead(const Ped& me, const Entity& e) {
     static const int kHeadBone = int(joaat("skel_head"));
-    const Vector3 h = PED::GET_PED_BONE_COORDS(e, kHeadBone, vec(0, 0, 0));
+    const Vector3 h = game::bone(e, kHeadBone);
     const Vector3 m = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float dx = m.x - h.x, dy = m.y - h.y;
     const float l = std::sqrt(dx * dx + dy * dy);
@@ -937,14 +939,14 @@ const char* burstLimb(const Ped& me, const Entity& e, const Hit& hit, uint64_t n
     Vector3 at{};
     bool named = false;
     if ((hit.part == kArm || hit.part == kLeg) && hit.bone) {
-        at = PED::GET_PED_BONE_COORDS(e, hit.bone, vec(0, 0, 0));
+        at = game::bone(e, hit.bone);
         named = nearPed(at, root);
     }
     const Seg* best = nullptr;
     Vector3 p{};
     float bestD = 1e9f;
     for (const Seg& s : kSegs) {
-        const Vector3 a = PED::GET_PED_BONE_COORDS(e, s.a, vec(0, 0, 0)), b = PED::GET_PED_BONE_COORDS(e, s.b, vec(0, 0, 0));
+        const Vector3 a = game::bone(e, s.a), b = game::bone(e, s.b);
         if (!nearPed(a, root) || !nearPed(b, root)) continue;
         const Vector3 mid = vec((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
         float d = 1e8f;
@@ -961,7 +963,7 @@ const char* burstLimb(const Ped& me, const Entity& e, const Hit& hit, uint64_t n
     }
     if (!best) return nullptr;
     // Outward from their hips, and towards you.
-    const Vector3 hips = PED::GET_PED_BONE_COORDS(e, kHipsB, vec(0, 0, 0));
+    const Vector3 hips = game::bone(e, kHipsB);
     const Vector3 mid = nearPed(hips, root) ? hips : root;
     float ox = p.x - mid.x, oy = p.y - mid.y, tx = m.x - p.x, ty = m.y - p.y;
     const float ol = std::sqrt(ox * ox + oy * oy), tl = std::sqrt(tx * tx + ty * ty);
@@ -1250,7 +1252,7 @@ void startFling(const Ped& me, const Entity& e, bool car, const char* why, int l
 // Turns a limp body, and measures how far it has turned (hips to head).
 void spinBody(Fling& f) {
     static const int kHips = int(joaat("skel_pelvis")), kHead = int(joaat("skel_head"));
-    const Vector3 a = PED::GET_PED_BONE_COORDS(f.e, kHips, vec(0, 0, 0)), b = PED::GET_PED_BONE_COORDS(f.e, kHead, vec(0, 0, 0));
+    const Vector3 a = game::bone(f.e, kHips), b = game::bone(f.e, kHead);
     Vector3 ax = vec(b.x - a.x, b.y - a.y, b.z - a.z);
     const float l = std::sqrt(ax.x * ax.x + ax.y * ax.y + ax.z * ax.z);
     if (l > 0.1f && l < 2.f) {

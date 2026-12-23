@@ -1,5 +1,19 @@
 # Riptide changelog
 
+## 1.21.1 (2026-12-22)
+
+**Hotfix: the laser eyes no longer break while you play.**
+
+- Laser eyes, grabbing and Riptide's own blows could all stop until the game was restarted. Riptide had asked the game for
+  the body of someone who had none any more, three times in a row, and ViceHook then switched that question off. People
+  without a body are left alone now, and there is a second way to find a body should it ever be switched off again.
+- Flying and grabbing could be twisted for a whole session, hanging upside down or facing the sky: Riptide sometimes
+  mistook the unit of the game's angles while it was starting up. It can't any more.
+- Some cars couldn't be grabbed at all after one try from far away. Riptide now keeps looking as you get closer.
+- On trucks and pickups you land on the cab's roof, no longer on the grille or between the cab and the load.
+- Garage Delivery is tested in the game now. Known: on a few cars one part doesn't go on, and the "x of y parts" notice can
+  count the paint as missing although the color is right.
+
 ## 1.21.0 (2026-12-22)
 
 **Riptide Motion: Super Strength fights with moves of its own, and has three new abilities.**

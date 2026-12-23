@@ -407,9 +407,9 @@ Ped personOnTheWay(Vector3 from, Vector3 dir, float reach, Vector3* at) {
     Ped best;
     float first = reach;
     for (const Ped& p : near_) {
-        if (!game::exists(p)) continue;
+        if (!game::exists(p) || !ENTITY::DOES_ENTITY_HAVE_DRAWABLE(p)) continue;
         const Vector3 o = game::coords(p);
-        Vector3 top = PED::GET_PED_BONE_COORDS(p, kHead, v3(0, 0, 0)), low = mul(add(PED::GET_PED_BONE_COORDS(p, kFoot[0], v3(0, 0, 0)), PED::GET_PED_BONE_COORDS(p, kFoot[1], v3(0, 0, 0))), .5f);
+        Vector3 top = game::bone(p, kHead), low = mul(add(game::bone(p, kFoot[0]), game::bone(p, kFoot[1])), .5f);
         if (len(sub(top, o)) > 2.5f || len(sub(low, o)) > 2.5f) top = add(o, v3(0, 0, .7f)), low = add(o, v3(0, 0, -.9f));
         // The closest the line comes to them, head to feet (standing or lying).
         float bestD = 1e9f, along = 0;
@@ -438,13 +438,13 @@ const char* tearOff(const Ped& me, const Ped& p, Vector3 at, uint32_t* off) {
         {"left thigh", tagOf("skel_l_thigh"), tagOf("skel_l_calf")}, {"right thigh", tagOf("skel_r_thigh"), tagOf("skel_r_calf")},
         {"head", tagOf("skel_head"), tagOf("skel_head")},
     };
-    const Vector3 root = game::coords(p), hips = PED::GET_PED_BONE_COORDS(p, tagOf("skel_pelvis"), v3(0, 0, 0));
+    const Vector3 root = game::coords(p), hips = game::bone(p, tagOf("skel_pelvis"));
     int best = -1;
     float bestD = 1e9f;
     Vector3 mid{};
     for (int i = 0; i < 9; ++i) {
         if (*off & (1u << i)) continue;
-        const Vector3 a = PED::GET_PED_BONE_COORDS(p, kParts[i].a, v3(0, 0, 0)), b = PED::GET_PED_BONE_COORDS(p, kParts[i].b, v3(0, 0, 0));
+        const Vector3 a = game::bone(p, kParts[i].a), b = game::bone(p, kParts[i].b);
         const float da = len(sub(a, root)), db = len(sub(b, root));
         if (da < .01f || da > 2.5f || db < .01f || db > 2.5f) continue;  // an animal: no such bone
         const Vector3 m = mul(add(a, b), .5f);
@@ -557,7 +557,7 @@ float radiusOf(const Entity& e, bool ped) {
 }
 Vector3 torso(const Ped& p) {
     static const int kChest = tagOf("skel_spine2");
-    const Vector3 o = game::coords(p), c = PED::GET_PED_BONE_COORDS(p, kChest, v3(0, 0, 0));
+    const Vector3 o = game::coords(p), c = game::bone(p, kChest);
     return len(sub(c, o)) < 2.f && len(sub(c, o)) > .001f ? c : o;
 }
 // Everyone and everything there is roughly ahead, a few times a second.
@@ -578,6 +578,7 @@ void lookRound(Vector3 cam, Vector3 dir) {
             const Vector3 d = sub(game::coords(e), cam);
             const float l = len(d);
             if (l > reachOf(ped) + 10.f || (l > 25.f && dot3(d, dir) < l * .8f) || !fun::fairTarget(e) || ENTITY::IS_ENTITY_DEAD(e)) continue;
+            if (!ENTITY::DOES_ENTITY_HAVE_DRAWABLE(e)) continue;  // there, but not to be seen (up to half of a crowd)
             if (ped && PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE)) continue;
             g_nearby.push_back({e, ped});
         }
@@ -669,7 +670,7 @@ bool autoLock(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip,
             follow(me, eyes, dt);
             const Vector3 d = sub(t.at, cam);
             const float off = std::max(0.f, degrees(d, dir) - std::atan(t.radius / std::max(len(d), .1f)) * 57.29578f), far_ = len(sub(t.at, eyes));
-            const char* why = off > kLetGo ? "you looked away" : far_ > reachOf(t.ped) * 1.15f ? "too far away" : t.ped && PED::IS_PED_IN_ANY_VEHICLE(t.e, FALSE, FALSE, FALSE) ? "got into a car" : nullptr;
+            const char* why = !ENTITY::DOES_ENTITY_HAVE_DRAWABLE(t.e) ? "gone from sight" : off > kLetGo ? "you looked away" : far_ > reachOf(t.ped) * 1.15f ? "too far away" : t.ped && PED::IS_PED_IN_ANY_VEHICLE(t.e, FALSE, FALSE, FALSE) ? "got into a car" : nullptr;
             if (!why && g_now >= t.look) {
                 t.look = g_now + .1;
                 if (inSight(me, eyes, t.at, t.e, t.radius)) t.seen = g_now;
@@ -734,10 +735,12 @@ void tickLasers(const Ped& me, bool held, float dt) {
     Vector3 cam{}, dir{}, spot{}, out{};
     aimLine(&cam, &dir);
     const bool burns = riding && planeride::beams(&spot, &out);
-    const Vector3 head = PED::GET_PED_BONE_COORDS(me, 21030, v3(0, 0, 0));
-    Vector3 eyes[2] = {PED::GET_PED_BONE_COORDS(me, kEyeL, v3(0, 0, 0)), PED::GET_PED_BONE_COORDS(me, kEyeR, v3(0, 0, 0))};
+    Vector3 head = game::bone(me, 21030);
+    if (len(sub(head, game::coords(me))) > 2.5f) head = game::bone(me, tagOf("skel_head"));
+    if (len(sub(head, game::coords(me))) > 2.5f) head = game::offset(me, 0, .1f, .65f);  // never from the map's origin
+    Vector3 eyes[2] = {game::bone(me, kEyeL), game::bone(me, kEyeR)};
     const float apart = len(sub(eyes[0], eyes[1]));
-    if (apart < .03f || apart > .12f || len(sub(eyes[0], head)) > .35f) {  // a model without those bones: near the front of the head
+    if (!(apart > .03f && apart < .12f) || len(sub(eyes[0], head)) > .35f) {  // a model without those bones: near the front of the head
         const Vector3 right = norm(v3(dir.y, -dir.x, 0.f)), face = add(add(head, mul(dir, .1f)), v3(0, 0, .06f));
         eyes[0] = sub(face, mul(right, .032f)), eyes[1] = add(face, mul(right, .032f));
     }
@@ -973,9 +976,30 @@ void labState() {
 // lab: hero [land|heat on|heat off|reload|anim]
 void labAct(const std::string& a, const std::string& b, const std::string& c, const std::string& d, const std::string& e_) {
     if (a == "move") return strike::labMove(b);
+    if (a == "nobone") return void(game::g_boneTest = b == "on");  // as if ViceHook had switched GET_PED_BONE_COORDS off
     if (a == "land" || a == "fly") g_labPress = aFly;
     else if (a == "heat") g_labHeat = b == "on";
 #ifdef KEROSENE_LAB
+    else if (a == "bones") {  // hero bones [all]: asks everyone in the world for their head, the raw way; all: also those without a drawable
+        static std::vector<Entity> all(2048);
+        const int n = std::min(worldGetAll(VH_WORLD_PEDS, all.data(), int(all.size())), int(all.size()));
+        int good = 0, none = 0, bare = 0;
+        const Ped me = game::me();
+        for (int i = 0; i < n; ++i) {
+            const Entity p = all[size_t(i)];
+            if (!game::exists(p)) { ++none; continue; }
+            const int drawn = ENTITY::DOES_ENTITY_HAVE_DRAWABLE(p) != 0, body = ENTITY::DOES_ENTITY_HAVE_PHYSICS(p) != 0, ready = PED::IS_PED_READY_TO_RENDER(p) != 0;
+            bare += !drawn;
+            if (!drawn && b != "all") continue;
+            const Vector3 h = PED::GET_PED_BONE_COORDS(p, tagOf("skel_head"), v3(0, 0, 0)), c = game::coords(p);
+            const bool ok = h.x != 0.f || h.y != 0.f;
+            PED::GET_PED_BONE_COORDS(me, tagOf("skel_head"), v3(0, 0, 0));  // ends a row of faults
+            good += ok;
+            if (!ok || !drawn || !body || !ready) util::log("lab: bones: %s %.0f m: drawable %d physics %d ready %d dead %d inside %d by index %d model %016llX", ok ? "head" : "NOTHING", len(sub(c, game::coords(me))), drawn, body, ready,
+                int(ENTITY::IS_ENTITY_DEAD(p)), int(PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)), b == "all" ? -9 : PED::GET_PED_BONE_INDEX(p, tagOf("skel_head")), (unsigned long long)game::modelOf(p));
+        }
+        util::log("lab: bones: %d people, %d heads, %d without a drawable, %d gone", n, good, bare, none);
+    }
     else if (a == "ride") return planeride::labAct(b, c);
 #endif
     else if (a == "laser") {  // hero laser lag|linear|debug|bright|width|glow|light N | dump: how the beams are drawn
@@ -993,7 +1017,7 @@ void labAct(const std::string& a, const std::string& b, const std::string& c, co
 #ifdef KEROSENE_LAB
     else if (a == "limb") {  // hero limb shot WEAPON|blast TYPE|scale VALUE  BONE  [DAMAGE or SIZE]: one try at taking BONE off the aim target
         const int bone = tagOf(d.c_str());
-        const Vector3 at = PED::GET_PED_BONE_COORDS(labAimAt, bone, v3(0, 0, 0));
+        const Vector3 at = game::bone(labAimAt, bone);
         const float v = float(std::atof(e_.c_str()));
         const Ped me = game::me();
         const Vector3 from = add(at, mul(norm(add(sub(game::coords(me), at), v3(0, 0, .5f))), .5f));
