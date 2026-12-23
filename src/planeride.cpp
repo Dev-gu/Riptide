@@ -7,7 +7,8 @@
 // The body is rride.h, the same as in the Riptide Motion desktop app (tests/rride_test.cpp holds the two together); this
 // file is the app's rides.js in the game. Any plane will do: what you hold on to is found on its real shape with rays, once
 // for each model and side. From the lock on Riptide carries the plane itself, frozen and moved every frame, as the
-// flight carries you, so that you, the plane and the camera are always in the same place at the same time.
+// flight carries you, so that you, the plane and the camera are always in the same place at the same time. Once a plane or
+// helicopter blows up in the air it is the game's again and falls by the game's physics (fall()).
 #include "planeride.h"
 
 #include "sh_powers.h"
@@ -178,9 +179,14 @@ struct Carried {
     bool air = true, wreck = false, mine = false, owned = false, loose = false;  // owned: something else had claimed it before; loose: the game still drives it
     double course = 0, ride = 0, leanP = 0, leanR = 0, vy = 0, spin = 0, tip = 0, tipV = 0, sunk = 0;  // on the ground or the water: which way it goes, how high it sits, how it sits, up and down, turning, nodding
     int way = 1;
-    Q q;
+    Q q, q0;                      // q0: at the last look, as the game had it
     double turned = 0;            // radians, this frame
     double wreckAt = 0, left = 0;
+    // Blown up in the air (1.21.2): the game's physics has it from then on, Riptide only looks where it is.
+    bool falling = false;
+    int looks = 0;
+    V turning, was;               // radians/s about the world's axes; its speed the frame before
+    double dtWas = 0, gap = 0;    // gap: the most the hull was away from where you held on to it, m
     std::vector<Fire> fires;
     Axes axes() const { Axes a; a.o = pos, a.x = rot(q, {1, 0, 0}), a.y = rot(q, {0, 1, 0}), a.z = rot(q, {0, 0, 1}); return a; }
 };
@@ -200,6 +206,8 @@ Rig g_rig;
 Rider g_he;
 Holds g_hold;
 V g_pos, g_vel, g_fast, g_spot, g_o, g_freeV;  // you: the hips and their speed; what pushes them; where the beams go; the spot you let go of
+Axes g_frame;                     // the hold's frame as you let go of something that falls: it tumbles on without you
+bool g_keep = false;
 bool g_free = false, g_was = true, g_burning = false, g_locked = false;
 int g_blows = 3, g_asked = 0, g_hits = 0, g_lastMove = -1;
 std::string g_last;
@@ -375,7 +383,7 @@ void take(Carried& p, const Entity& e, double side) {
     p.mine = true;
 }
 void place(const Carried& p) {
-    if (p.wreck || p.loose || !game::exists(p.e)) return;
+    if (p.wreck || p.loose || p.falling || !game::exists(p.e)) return;
     Vector3 r;
     turnTo(&r, p.q);
     ENTITY::FREEZE_ENTITY_POSITION(p.e, TRUE);
@@ -385,8 +393,7 @@ void place(const Carried& p) {
 void letFly(Carried& p) {  // the game has it back
     if (!p.mine || !game::exists(p.e)) return;
     p.mine = false;
-    ENTITY::FREEZE_ENTITY_POSITION(p.e, FALSE);
-    ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(p.vel));
+    if (!p.falling) ENTITY::FREEZE_ENTITY_POSITION(p.e, FALSE), ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(p.vel));
     if (p.owned) return;  // yours, or a mission's: it stays theirs
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p.e, FALSE, TRUE);
     Entity e = p.e;
@@ -459,14 +466,22 @@ void blowUp(Carried& p, const V& spot) {
         const double heavy = clampd(p.len / 4.6, .8, 2.4);
         p.vy = std::max(p.vy, 0.) + (p.kind == Kind::Boat ? 2.4 : 3.6) / heavy, p.tipV += (p.way < 0 ? 95 : -80) / heavy, p.spin = (roll(2) ? 1 : -1) * (12 + roll(26)) / heavy;
     }
+    if (p.air && !lying(p.kind)) {  // the game's own fall: it gets its speed and its turning, and nothing after that
+        p.falling = true, p.looks = 0, p.was = p.vel;
+        VEHICLE::SET_VEHICLE_ENGINE_ON(p.e, FALSE, TRUE, TRUE);
+        ENTITY::FREEZE_ENTITY_POSITION(p.e, FALSE);
+        ENTITY::SET_ENTITY_DYNAMIC(p.e, TRUE), PHYSICS::ACTIVATE_PHYSICS(p.e);
+        ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(p.vel)), ENTITY::SET_ENTITY_ANGULAR_VELOCITY(p.e, toGame(p.turning));
+    }
     VEHICLE::EXPLODE_VEHICLE(p.e, TRUE, FALSE, Entity{});
     FIRE::ADD_EXPLOSION(toGame(at), 7, 1.f, TRUE, FALSE, 0.f);
     light(p, spot);
     for (const uint32_t what : {fx::kTorn, fx::kGlass, fx::kMetal}) burst(p, what, spot, 4.f);
     flightsound::playAt(flightsound::Blast, toGame(at), 1.f);
-    util::log("plane ride: it blows up, %.0f m/s, %.0f m long%s", p.v, p.len, p.air ? "" : p.kind == Kind::Boat ? ", on the water" : ", on the ground");
+    util::log("plane ride: it blows up, %.0f m/s, turning %.0f degrees/s, %.0f m long%s", p.v, length(p.turning) / kD, p.len, p.air ? "" : p.kind == Kind::Boat ? ", on the water" : ", on the ground");
 }
 void crash(Carried& p, const V& at, const V& n) {
+    if (p.falling) util::log("plane ride: it fell for %.1f s and hits at %.0f m/s; the hull was %.2f m off your hands at most", p.t - p.dead, length(p.was), p.gap);
     p.wreck = true, p.wreckAt = g_now;
     const bool ground = n.y > .6;
     FIRE::ADD_EXPLOSION(toGame(at), 7, 1.f, TRUE, FALSE, .6f);
@@ -476,9 +491,62 @@ void crash(Carried& p, const V& at, const V& n) {
     flightsound::playAt(flightsound::Blast, toGame(at), 1.f, .8f), flightsound::playAt(flightsound::Land, toGame(at), 1.f, .8f);
     putOut(p);
     // The wreck slides on with what is left of its speed, along what it hit.
-    p.vel = (sub(p.vel, n * std::min(0., rflight::dot(p.vel, n)))) * .3;
+    if (!p.falling) p.vel = (sub(p.vel, n * std::min(0., rflight::dot(p.vel, n)))) * .3;  // (one that fell goes on as the game has it)
     letFly(p);
     util::log("plane ride: it hits the %s", g_wet ? "water" : ground ? "ground" : "side of something");
+}
+double reachOf(const Carried& p, const Axes& a, const V& way) {  // from its middle to its outermost point that way
+    const V h = sub(p.high, p.low) * .5;
+    return std::fabs(rflight::dot(a.x, way)) * h.x + std::fabs(rflight::dot(a.y, way)) * h.y + std::fabs(rflight::dot(a.z, way)) * h.z;
+}
+Entity g_apart;  // you and what falls don't push each other
+double g_apartUntil = 0;
+// One frame of the game's own fall: where it is now, whether it has hit something, and where it will be when this frame is drawn.
+// dt: since the last look. False: it has hit (`at`, `n`).
+bool fall(Carried& p, double dt, V* at, V* n) {
+    const Q qWas = p.q0;
+    const V expected = p.was + V{0, -9.8 * dt, 0}, before = p.was, acc = p.acc;
+    const double t = p.t;
+    p.t += dt;
+    read(p);
+    g_apart = p.e, g_apartUntil = g_now + 2;
+    if (p.looks < 3 && length(p.vel) < length(p.was) * .5) {  // let go of this very frame: the speed it had hasn't reached it yet
+        ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(p.was));
+        p.vel = p.was, p.v = length(p.vel);
+    }
+    if (p.looks > 0 && dt > 1e-4) {  // how it turns, from the last two looks
+        Q d = rflight::mul(p.q, conj(qWas));
+        if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
+        const double s = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), a = 2 * std::atan2(s, d.w);
+        const V w = s > 1e-9 ? V{d.x, d.y, d.z} * (a / s / dt) : V{};
+        p.turning = p.turning + sub(w, p.turning) * .6;
+        V pull = sub(p.vel, before) * (1 / dt);
+        if (const double l = length(pull); l > 45) pull = pull * (45 / l);
+        p.acc = acc + sub(pull, acc) * (1 - std::exp(-12 * dt));
+    }
+    p.q0 = p.q;
+    p.turned = clampd(p.turning.y, -.6, .6) * dt;  // the camera goes round with it, but never tumbles
+    // --- has it hit?
+    const Axes a = p.axes();
+    const V mid = a.out((p.high + p.low) * .5), down{0, -1, 0};
+    const double deep = reachOf(p, a, down);
+    double w;
+    g_wet = false;
+    bool met = false;
+    if (t - p.dead > .12) {
+        if (waterAt(mid, &w) && mid.y - deep * .6 < w && mid.y > w - 30) *at = {mid.x, w, mid.z}, *n = {0, 1, 0}, met = g_wet = true;
+        const bool bumped = ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(p.e) || length(sub(p.vel, expected)) > std::max(5., length(before) * .2);
+        if (!met) met = worldHit(p.e, mid, mid + down * (bumped ? deep + 1.5 : deep * .3 + .3), at, n);
+        if (const V way = unit(before); !met && bumped && length(before) > 3) met = worldHit(p.e, mid, mid + way * (reachOf(p, a, way) + 2), at, n);
+    }
+    ++p.looks;
+    if (met) return false;
+    p.was = p.vel;
+    // --- a free vehicle moves on by its speed times this frame's time before it is drawn
+    const double ahead = clampd(MISC::GET_FRAME_TIME(), 0, .06);
+    p.pos = p.pos + p.vel * ahead;
+    if (const double l = length(p.turning); l > 1e-3) p.q = rflight::mul(axis(p.turning * (1 / l), l * ahead / kD), p.q);
+    return true;
 }
 // The same for what stands on the ground or lies in the water: it follows the road up and down, and falls where there is none.
 bool roll(Carried& p, double dt) {
@@ -551,6 +619,11 @@ bool roll(Carried& p, double dt) {
 bool drift(Carried& p, double dt) {
     if (p.wreck) return false;
     if (lying(p.kind)) return roll(p, dt);
+    if (p.falling) {  // the rest of the frame it blew up in; from the next one on fall() looks where it is
+        if (!p.looks) p.t += dt, p.pos = p.pos + p.vel * dt;
+        return true;
+    }
+    const Q q0 = p.q;
     const bool heli = p.kind == Kind::Heli;
     p.t += dt;
     const V was = p.vel;
@@ -578,6 +651,12 @@ bool drift(Carried& p, double dt) {
     p.vel = to, p.pos = p.pos + p.vel * dt;
     if (dt > 0) p.acc = p.acc + sub(sub(p.vel, was) * (1 / dt), p.acc) * (1 - std::exp(-12 * dt));
     p.q = rflight::mul(axis({0, 1, 0}, p.yaw), rflight::mul(axis({1, 0, 0}, -p.pitch), axis({0, 0, 1}, -p.roll)));
+    if (dt > 1e-4) {  // how it turns, for the moment the game gets it back
+        Q d = rflight::mul(p.q, conj(q0));
+        if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
+        p.turning = p.turning + sub(V{d.x, d.y, d.z} * (2 / dt), p.turning) * (1 - std::exp(-10 * dt));
+        if (const double l = length(p.turning); l > 1.5) p.turning = p.turning * (1.5 / l);
+    }
     return true;
 }
 // What is ahead of it: it climbs over the city, and a burning one ends there. False: it has crashed.
@@ -614,6 +693,7 @@ void leave() {  // you're off it: a burning one goes down by itself, a whole one
     g_plane = Carried{};
 }
 Axes holdAxes(const Carried& p) {  // the hold's frame in the world (its x is his left hand on the plane's left, mirrored on the right)
+    if (g_free && g_keep) return g_frame;
     const Axes a = p.axes();
     Axes h;
     h.o = a.out(g_hold.o), h.x = a.dir(g_hold.x), h.y = a.dir(g_hold.y), h.z = a.dir(g_hold.z);
@@ -621,6 +701,11 @@ Axes holdAxes(const Carried& p) {  // the hold's frame in the world (its x is hi
 }
 Q holdTurn(const Axes& h) { return rflight::cols(h.x * g_side, h.y, h.z); }
 V outOf(const Axes& h, const V& p) { return (g_free ? g_o : h.o) + h.dir(p); }
+void off() {  // you're off it, from here and with its speed
+    if (g_free) return;
+    const Axes h = holdAxes(g_plane);
+    g_o = h.o, g_freeV = g_plane.vel, g_frame = h, g_keep = g_plane.falling, g_free = true;
+}
 void armed(const rflight::Sim& sim, double* x) {  // the arms come forward for the plane before he is there
     for (int i = 0; i < kJoints; ++i) x[i] = sim.fl.x[i];
     if (!g_locked || g_stage != Stage::In) return;
@@ -778,7 +863,7 @@ bool lock(const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hi
     g_side = fighter(g_model) || lying(kind) || from_.x >= 0 ? 1 : -1;
     g_way = lying(kind) && from_.z > g_eye.z ? -1 : 1;  // from the front: on the hood
     take(g_plane, e, g_side);
-    g_stage = Stage::In, g_t = 0, g_found = g_none = false, g_locked = false, g_free = false, g_after = 0, g_burnt = 0, g_fuse = 0, g_burning = false;
+    g_stage = Stage::In, g_t = 0, g_found = g_none = false, g_locked = false, g_free = g_keep = false, g_after = 0, g_burnt = 0, g_fuse = 0, g_burning = false;
     g_hits = g_asked = 0, g_lastMove = -1, g_held = -1, g_was = true, g_caught = -1, g_shake = 0, g_retry = 0, g_seeYaw = g_seePitch = 0;
     static const int kFew[] = {1, 2, 2, 3, 3}, kMore[] = {1, 2, 3, 3, 4, 5};
     g_blows = features::strengthLevel() >= 2 ? kFew[roll(5)] : kMore[roll(6)];
@@ -805,11 +890,28 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
     if (!alive && g_stage == Stage::In) { drop(), g_stage = Stage::Off, g_plane = Carried{}; return false; }
     const auto thrownOff = [&] {  // the plane has ended under him
         if (g_stage != Stage::On || g_free) return;
-        g_free = true, g_o = holdAxes(g_plane).o, g_freeV = g_plane.vel;
+        off();
         if (holding()) g_he.leap();
         else if (g_he.phase == rride::Phase::Catch) g_vel = g_plane.vel, g_stage = Stage::Off;
     };
     if (!alive) g_plane.mine = false, thrownOff();
+    if (alive && g_plane.falling && g_plane.mine && !g_plane.wreck) {
+        V at, n;
+        const Axes seen = holdAxes(g_plane);  // where the last frame showed your hold
+        const Carried drawn = g_plane;
+        const bool going = fall(g_plane, dt_, &at, &n);
+        if (!g_free && drawn.looks > 0) {  // against where the hull really was
+            Carried real = g_plane;
+            real.q = g_plane.q0, real.pos = toSim(game::coords(g_plane.e));
+            g_plane.gap = std::max(g_plane.gap, length(sub(holdAxes(real).o, seen.o)));
+        }
+        if (!going) {  // you're thrown clear, along what it hit
+            const V v = g_plane.was;
+            g_plane.vel = sub(v, n * std::min(0., rflight::dot(v, n))) * .6 + n * 4;
+            thrownOff();
+            crash(g_plane, at, n);
+        } else if (!g_free && length(g_plane.turning) > 7) util::log("plane ride: it whirls you off"), thrownOff();
+    }
 #ifdef KEROSENE_LAB
     if (holding() && alive && !g_free) {
         static const int kHand[2] = {hero::boneTag("SKEL_L_Hand"), hero::boneTag("SKEL_R_Hand")}, kFoot[2] = {hero::boneTag("SKEL_L_Foot"), hero::boneTag("SKEL_R_Foot")};
@@ -894,7 +996,7 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
                 if (power > 0 && g_burnt > 110. / power) blast();
             }
             if (g_fuse > 0 && (g_fuse -= dt) <= 0) blast();
-            if (g_he.events & ev_off && !g_free) g_free = true, g_o = h.o, g_freeV = g_plane.vel;
+            if (g_he.events & ev_off) off();
             if (g_free) g_freeV = g_freeV * std::exp(-1.15 * dt), g_o = g_o + g_freeV * dt;
             if (g_he.phase == rride::Phase::Leap && g_he.t > kLeap - .42) {  // over into flying again
                 if (g_after <= 0) {
@@ -917,13 +1019,28 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
         }
     }
     if (g_plane.mine) {
-        if (!lookOut(g_plane, dt_)) {  // it ends here, and you're off it at the last moment
+        if (g_plane.falling) {
+            burnOn(g_plane);
+            if (holding()) {  // about half a second before it hits he jumps by himself
+                const V v = g_plane.vel * .5 + V{0, -1.2, 0}, from = holdAxes(g_plane).o, mid = g_plane.axes().out((g_plane.high + g_plane.low) * .5);
+                V at, n;
+                if (worldHit(g_plane.e, from, from + v, &at, &n) || worldHit(g_plane.e, mid, mid + v + V{0, -reachOf(g_plane, g_plane.axes(), {0, 1, 0}), 0}, &at, &n)) g_he.leap();
+            }
+        } else if (!lookOut(g_plane, dt_)) {  // it ends here, and you're off it at the last moment
             thrownOff();
         } else {
             place(g_plane), burnOn(g_plane);
             V at, n;  // the ground comes: he jumps by himself
             if (g_plane.dead >= 0 && g_plane.air && holding() && worldHit(g_plane.e, g_plane.pos, g_plane.pos + g_plane.vel * 1.2 + V{0, g_plane.low.y, 0}, &at, &n)) g_he.leap();
             if (g_plane.sunk > .9 && holding()) g_he.leap();
+        }
+    }
+    if (g_free && g_keep) {  // never into the ground, or under the water
+        const V hips = g_after > 0 ? g_pos : outOf(g_frame, g_he.hips);
+        V at, n;
+        if (worldHit(g_plane.e, hips + V{0, 1.3, 0}, hips + V{0, -1.1, 0}, &at, &n) && n.y > .3) {
+            const double up = at.y + 1.1 - hips.y;
+            if (up > 0) g_o.y += up, g_pos.y += up, g_freeV.y = std::max(g_freeV.y, 1.), g_vel.y = std::max(g_vel.y, 1.);
         }
     }
     if (events & ev_caught) {
@@ -980,12 +1097,17 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
 
 void wrecks(const Ped& me, double now, float dt) {
     g_now = now;
+    if (now < g_apartUntil && game::exists(g_apart)) ENTITY::SET_ENTITY_NO_COLLISION_ENTITY(me, g_apart, FALSE);
     for (size_t i = 0; i < g_wrecks.size();) {
         Carried& p = g_wrecks[i];
         p.left += dt;
         bool done = !game::exists(p.e);
-        for (double left = std::min(dt, .06f); left > 1e-6 && !done; left -= 1. / 60) drift(p, std::min(left, 1. / 60));
-        if (!done && lookOut(p, dt)) place(p), burnOn(p);
+        if (p.falling && !done) {  // only looked at: it falls by itself, and burns
+            V at, n;
+            if (fall(p, dt, &at, &n)) burnOn(p);
+            else crash(p, at, n);
+        } else for (double left = std::min(dt, .06f); left > 1e-6 && !done; left -= 1. / 60) drift(p, std::min(left, 1. / 60));
+        if (!done && !p.falling && lookOut(p, dt)) place(p), burnOn(p);
         done |= p.wreck || p.left > 40 || (!p.air && p.left > 12);
         if (!done) { ++i; continue; }
         putOut(p), letFly(p);

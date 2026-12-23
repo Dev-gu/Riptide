@@ -11,6 +11,7 @@
 
 #include "kerosene.h"
 #include "persist.h"
+#include "shkeys.h"
 #include "sh_powers.h"
 #include "superhuman.h"
 
@@ -90,8 +91,11 @@ In readInput(bool blocked) {
     const auto k = [](int vk) { return ui::keyDown(vk) || (GetAsyncKeyState(vk) & 0x8000) != 0; };
     util::Pad p{};
     if (!util::padState(&p)) p = util::Pad{};
-    in.attack = k(VK_LBUTTON) || k('R') || (p.buttons & 0x2000) || p.rightTrigger > 80;
-    in.close = k(VK_SPACE) || k('X') || (p.buttons & 0x4000);
+    // The game's own attack buttons: left click, R, the right trigger, and X, which is a punch with someone to hit and a jump
+    // otherwise. B is the crouch and stays that (1.21.2). A button of your own from the Hotkeys page always attacks.
+    using namespace shkeys;
+    in.attack = k(VK_LBUTTON) || k('R') || p.rightTrigger > 80 || (own(Attack) && padDown(Attack) > .3f) || (ownKey(Attack) && keyDown(Attack) > 0);
+    in.close = (!ownKey(Attack) && (k(VK_SPACE) || k('X'))) || (!own(Attack) && padDown(Attack) > .3f);
     const float sx = p.lx / 32767.f, sy = p.ly / 32767.f, l = std::hypot(sx, sy);
     in.x = float(k('D')) - float(k('A')) + (l > .25f ? sx : 0), in.y = float(k('W')) - float(k('S')) + (l > .25f ? sy : 0);
     return in;
@@ -731,9 +735,25 @@ void tickScene(const Ped& me, float dt, bool can, bool ground) {
 
 bool active() { return g_phase == Phase::Move; }
 uint32_t hiddenButtons() { return g_hide; }
+// Ground Smash, Thunderclap or Dash Punch from a button of its own: as soon as he is free for it.
+int g_ask = -1;
+double g_askAt = 0;
+void askFor(bool blocked) {
+    static const int kOf[3][2] = {{shkeys::Smash, m_smash}, {shkeys::Clap, m_clap}, {shkeys::Dash, m_dash}};
+    for (const auto& a : kOf) if (shkeys::pressed(a[0]) && !blocked) g_ask = a[1], g_askAt = g_now;
+    if (g_now - g_askAt > .8) g_ask = -1;
+}
+void doAsked(const Ped& me, float yaw) {
+    const Move m = Move(g_ask);
+    g_ask = -1;
+    Target t = pick(me, yaw, 4, 3.1f, .1f);
+    if (t.kind == Kind::None || m == m_dash) if (const Target away = pick(me, yaw, 9, 8, .8f); away.kind != Kind::None) t = away;
+    begin(me, m, t, t.kind != Kind::None ? yawTo(sub(game::coords(t.e), game::coords(me))) : yaw);
+}
 
 void tick(const Ped& me, double now, float dt, float stand, bool flying, bool blocked) {
     g_now = now, g_hide = 0;
+    askFor(blocked || flying);
     dt = clampf(dt * world::speed(), 0, .05f);
     if (flying) {  // the flight has the body: whatever was playing gives it up at once
         stop();
@@ -792,11 +812,16 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
     if (std::hypot(in.x, in.y) > .5f) yaw = rad(CAM::GET_GAMEPLAY_CAM_ROT(2).z) + std::atan2(-in.x, in.y);
     const bool fighting = now - g_lastAt < 3;
     static double nextLook = 0;
-    static bool someone = false, beside = false;
-    if (now >= nextLook) nextLook = now + .1, someone = pick(me, yaw, 4, 1.6f, .3f).kind != Kind::None, beside = someone && besideYou(me, yaw);
-    // B is the game's crouch and X (Space) its jump: they stay the game's until there is someone to hit or a fight is on.
-    const bool mine = beside || g_phase == Phase::Move;
-    if (!blocked && (someone || fighting || g_phase == Phase::Move)) g_hide = 0x2000 | (mine ? 0x4000 : 0);
+    static bool someone = false, beside = false, away = false;
+    if (now >= nextLook) nextLook = now + .1, someone = pick(me, yaw, 4, 1.6f, .3f).kind != Kind::None, beside = someone && besideYou(me, yaw), away = g_dash && pick(me, yaw, 9, 8, .8f).kind != Kind::None;
+    // X (Space) is the game's jump too: it is a punch with someone right in front, and on a controller in a fight also for the
+    // next one, as far as a dash goes. With nobody to hit it jumps.
+    const bool brawl = fighting || PED::IS_PED_IN_MELEE_COMBAT(me);
+    const bool mine = beside || g_phase == Phase::Move || (ui::usingPad() && brawl && (someone || away));
+    if (!blocked) {
+        if (shkeys::own(shkeys::Attack) ? someone || fighting || g_phase == Phase::Move : mine) g_hide |= shkeys::padBit(shkeys::Attack);
+        for (const int a : {shkeys::Smash, shkeys::Clap, shkeys::Dash}) g_hide |= shkeys::padBit(a);
+    }
     g_noJump = !blocked && mine;
     if (g_noJump) restricted::ownInputs(true, true), PAD::DISABLE_CONTROL_ACTION(0, util::joaat("INPUT_JUMP"), TRUE);
     // X on a keyboard is the game's draw/holster key too: it brought a gun out behind a punch, and the next press was the game's own.
@@ -805,7 +830,7 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
     // A press is good for a moment, so one that comes as you land or get up still counts; held down, it starts as soon as
     // there is someone to hit.
     static double pressed = -1;
-    const bool holding = g_held >= 0 && now - g_held > .3 && (in.attack || (in.close && mine)) && someone;
+    const bool holding = g_held >= 0 && now - g_held > .3 && ((in.attack && someone) || (in.close && mine && (someone || away)));
     if (attack || (close && mine) || (holding && g_phase != Phase::Move)) pressed = now;
     bool want = pressed >= 0 && now - pressed < .25;
     // The game started a punch of its own all the same (a key of its own, a counter): one of Riptide's takes its place.
@@ -828,12 +853,14 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
         // Held down, it goes on for as long as there is someone left to hit.
         if (g_held >= 0 && now - g_held > .3 && g_f.t >= free && !g_queued)
             g_queued = pick(me, yaw, 4, 3.1f, .1f).kind != Kind::None || (g_dash && pick(me, yaw, 9, 8, .8f).kind != Kind::None);
-        if (g_queued && g_f.t >= free) attackNext(me, yaw);
+        if (g_ask >= 0 && g_f.t >= free) doAsked(me, yaw);
+        else if (g_queued && g_f.t >= free) attackNext(me, yaw);
     } else if (g_lab >= 0 && ground) {
         Target t = pick(me, yaw, 4, 3.1f, .1f);
         if (t.kind == Kind::None || g_lab == m_dash) if (const Target away = pick(me, yaw, 9, 8, .8f); away.kind != Kind::None) t = away;
         begin(me, g_lab, t, yaw), g_lab = -1;
-    } else if (want && ground) pressed = -1, attackNext(me, yaw);
+    } else if (g_ask >= 0 && ground) doAsked(me, yaw);
+    else if (want && ground) pressed = -1, attackNext(me, yaw);
     if (g_phase == Phase::Move) play(me, dt, in);
 }
 
@@ -867,7 +894,8 @@ int buildMenu() {
         .info("Status", "With empty hands, attacking plays Riptide's own moves instead of the game's: no disarms, no guns snatched. On whenever Super Strength is.",
               [] { return std::string(g_broken ? "not on this game version" : superhuman::strengthOn() ? "on" : "Super Strength is off"); })
         .info("Attack", "Tap for one move after another, or hold it to keep going. Which move comes is random, and suits what's going on.",
-              [] { return std::string("Left Click / B / RT, or Space / X up close"); })
+              [] { return shkeys::own(shkeys::Attack) || shkeys::ownKey(shkeys::Attack) ? shkeys::text(shkeys::Attack) + ", Left Click / RT" : std::string("Left Click / X (RT too)"); })
+        .link("Hotkeys", shkeys::menu(), "Your own attack button, and one each for Ground Smash, Thunderclap and Dash Punch if you want.").markNew("1.21.2")
         .toggle("Ground Smash", &g_smash, "Mixed in by itself, more often with people round you: both fists into the ground, and everything near is thrown.")
         .toggle("Thunderclap", &g_clap, "Mixed in by itself, more often with several in front of you: a clap that blows them all away.")
         .toggle("Dash Punch", &g_dash, "Mixed in by itself when the next one, person or car, is out of reach, or when you sprint: a rush at them, fist first.");

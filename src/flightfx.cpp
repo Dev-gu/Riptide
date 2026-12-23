@@ -124,7 +124,7 @@ void tickDust(double now) {
 // ---- low over water: the air you push along tears spray off it, as a jet's does ----
 // Every few metres a pair of puffs goes off on the water where you are, and goes off again further out a moment later, so
 // the two rows open into a V that stays behind and settles; very low there is a plume in the middle as well.
-struct Wash { Vector3 at, side; float k, wide; double next; int stage, n; bool plume; };
+struct Wash { Vector3 at, side; float k, wide; double next; int stage, n; float plume, big; };  // plume: how much of one, 0 to 1
 std::vector<Wash> g_wash;
 Vector3 g_washAt{};
 float g_washLeft = 0;       // metres until the next pair
@@ -145,13 +145,13 @@ void tickWash(double now) {
     for (size_t i = 0; i < g_wash.size() && left > 0;) {
         Wash& w = g_wash[i];
         if (now < w.next) { ++i; continue; }
-        const float far_ = w.wide + kOut[w.stage] * (.5f + .7f * w.k), size = (.22f + .42f * w.k) * (1.f + .45f * w.stage), alpha = (.10f + .30f * w.k) * (1.f - .3f * w.stage);
+        const float far_ = w.wide + kOut[w.stage] * (.5f + .7f * w.k), size = (.22f + .42f * w.k) * (1.f + .45f * w.stage) * w.big, alpha = (.10f + .30f * w.k) * (1.f - .3f * w.stage);
         for (int s = 0; s < 2; ++s) {
             if (w.stage && ((w.n + s + w.stage) & 1)) continue;  // further out every other one will do
             const float jitter = float(hash(w.n, s, w.stage) - .5) * .8f;
             sprayPuff(kPuff, add(w.at, add(mul(w.side, (s ? -1.f : 1.f) * (far_ + jitter)), v3(0, 0, .08f + .25f * w.k * float(hash(w.n, s, 7))))), size, alpha), --left;
         }
-        if (!w.stage && w.plume) sprayPuff(g_plume, add(w.at, v3(0, 0, .2f + .9f * w.k * float(hash(w.n, 3, 3)))), .4f + .6f * w.k, .14f + .34f * w.k), --left;
+        if (!w.stage && w.plume > .05f) sprayPuff(g_plume, add(w.at, v3(0, 0, .2f + .9f * w.k * float(hash(w.n, 3, 3)))), (.4f + .6f * w.k) * w.big, (.14f + .34f * w.k) * w.plume), --left;
         const double at = w.next - kAge[w.stage];
         if (++w.stage < 3) w.next = at + kAge[w.stage], ++i;
         else g_wash.erase(g_wash.begin() + long(i));
@@ -375,7 +375,8 @@ void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float cr
 void overWater(const Vector3& me, const Vector3& vel, float water, double now, float dt) {
     (void)dt;
     const float speed = std::sqrt(vel.x * vel.x + vel.y * vel.y), high = me.z - water;
-    const bool on = g_set.spray && g_set.dustAmount > 0.f && water > -1e4f && speed > 32.f && high < 14.f && high > -1.f && dustReady();
+    const float reach = clampf(16.f + speed * .16f, 22.f, 60.f);  // how high up it still starts: the faster, the higher
+    const bool on = g_set.spray && g_set.dustAmount > 0.f && water > -1e4f && speed > 24.f && high < reach && high > -1.f && dustReady();
     const Vector3 was = g_washAt;
     g_washAt = me;
     if (!on) { g_washOn = false; return; }
@@ -388,8 +389,10 @@ void overWater(const Vector3& me, const Vector3& vel, float water, double now, f
         util::log("flight effects: spray: the plume is %s", h > 0 ? "a hydrant's mist" : "the dust's burst, tinted");
     }
     if (!g_washOn) g_washOn = true, g_washLeft = 0.f, util::log("flight effects: spray over water, %.0f m/s, %.1f m up", speed, high);
-    const float near_ = clampf(1.f - std::max(high, 0.f) / 14.f, 0.f, 1.f), k = clampf((speed - 25.f) / 95.f, 0.f, 1.f) * near_ * near_ * std::sqrt(std::max(.25f, g_set.dustAmount));
-    if (k < .03f) return;
+    const auto fade = [](float a, float b, float x) { const float u = clampf((x - a) / (b - a), 0.f, 1.f); return 1.f - u * u * (3.f - 2.f * u); };  // 1 up to a, 0 from b
+    const float up = std::max(high, 0.f), k = clampf((speed - 18.f) / 62.f, 0.f, 1.f) * fade(reach / 3.f, reach, up) * std::sqrt(std::max(.25f, g_set.dustAmount));
+    if (k < .01f) return;
+    const float plume = fade(reach * .15f, reach * .35f, up), big = 1.f + .6f * up / reach;
     const Vector3 step = sub(me, was);
     const float went = std::sqrt(step.x * step.x + step.y * step.y);
     if (went < .01f || went > 150.f) return;
@@ -397,7 +400,7 @@ void overWater(const Vector3& me, const Vector3& vel, float water, double now, f
     const float apart = std::max({3.f, speed / 25.f, went * .5f});  // two pairs a frame at most
     for (; g_washLeft <= went; g_washLeft += apart) {
         const Vector3 at = add(was, mul(step, g_washLeft / went));
-        g_wash.push_back({v3(at.x, at.y, water), side, std::min(k, 1.f), 1.f + .35f * std::max(high, 0.f), now, 0, ++g_washN, high < 4.f});
+        g_wash.push_back({v3(at.x, at.y, water), side, std::min(k, 1.f), std::min(1.f + .35f * up, 7.f), now, 0, ++g_washN, plume, big});
     }
     g_washLeft -= went;
 }

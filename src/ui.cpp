@@ -1515,7 +1515,8 @@ static void noteTyped(int vk, BOOL alt) {
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) {
     if (key >= 256) return;
     if (g_capturing && !isUp && g_captureRaw) {
-        if (wasDown) return;
+        if (isPadKey(int(key))) { g_down[key] = true; return; }  // the pad's buttons: captureTick, which knows what was held already
+        if (wasDown || g_captured >= 0) return;
         g_captured = key == VK_ESCAPE ? 0 : int(key);
         if (key != VK_ESCAPE) g_swallowUp = int(key);
         return;
@@ -1600,6 +1601,15 @@ static void captureTick(double now) {
             else g_capLone = true;
             g_capFirst = 0;
         }
+    }
+    if (g_captured < 0 && g_captureRaw) {  // 1.21.2: one button, from any pad Riptide reads (not only those ViceHook passes on as keys)
+        const WORD fresh = WORD(g_padNow & ~g_padSwallow & ~g_padPrev);
+        static const struct { WORD bit; int vk; } kOne[] = {
+            {0x1000, VK_GAMEPAD_A}, {0x2000, VK_GAMEPAD_B}, {0x4000, VK_GAMEPAD_X}, {0x8000, VK_GAMEPAD_Y}, {0x0100, VK_GAMEPAD_LEFT_SHOULDER},
+            {0x0200, VK_GAMEPAD_RIGHT_SHOULDER}, {kPadLT, VK_GAMEPAD_LEFT_TRIGGER}, {kPadRT, VK_GAMEPAD_RIGHT_TRIGGER}, {0x0001, VK_GAMEPAD_DPAD_UP},
+            {0x0002, VK_GAMEPAD_DPAD_DOWN}, {0x0004, VK_GAMEPAD_DPAD_LEFT}, {0x0008, VK_GAMEPAD_DPAD_RIGHT}, {0x0010, VK_GAMEPAD_MENU},
+            {0x0020, VK_GAMEPAD_VIEW}, {0x0040, VK_GAMEPAD_LEFT_THUMBSTICK_BUTTON}, {0x0080, VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON}};
+        for (const auto& k : kOne) if (fresh & k.bit) { g_captured = k.vk; break; }
     }
     int got = g_captured;
     if (got < 0 && now - g_captureSince > 10.0) got = 0;  // nothing pressed: give up

@@ -141,6 +141,7 @@ void save() {
 
 void guardFor(double secs) { features::guardFor(uint64_t(secs * 1000.0)); }
 
+void setStrength(bool on) { g_s.on[mods::kStrength] = on, save(); }
 bool strengthOn() { return g_loaded && g_s.on[mods::kStrength]; }
 bool jumpOn() { return g_s.on[mods::kJump]; }
 bool fastRunOn() { return g_s.on[mods::kFastRun]; }

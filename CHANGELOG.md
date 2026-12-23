@@ -1,5 +1,19 @@
 # Riptide changelog
 
+## 1.21.2 (2026-12-22)
+
+**Punching is on the game's own button, every Superhuman button can be changed, and shot-down planes fall by themselves.**
+
+- On a controller you punch with X, the game's own button for it (and RT). It punches with someone right in front of you, and
+  in a fight also at the next one further off; with nobody to hit it stays the jump. B is only the crouch again.
+- New: Player > Superhuman > Riptide Motion > Hotkeys. Your own key and controller button for flying, attacking and the laser
+  eyes, and, if you want, one each for Ground Smash, Thunderclap and Dash Punch, and for switching Super Strength, Flight and
+  Auto Lock on and off. Buttons you had already changed are kept.
+- Fixed: the Superhero and Hulk Mode controller buttons couldn't be changed. A single button was never taken.
+- A plane or helicopter that blows up in the air now falls by the game's own physics. Riptide used to steer it down. You can
+  still hold on to it, and you jump off just before it hits.
+- Water spray starts much higher up, and the faster you fly the higher: from about 30 m at 100 m/s and 60 m at the top speeds.
+
 ## 1.21.1 (2026-12-22)
 
 **Hotfix: the laser eyes no longer break while you play.**

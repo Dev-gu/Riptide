@@ -646,6 +646,7 @@ int boneTag(const std::string& name);  // a SKEL_ name -> the game's bone tag
 void flyInto(const Ped& me, Vector3 at, Vector3* vel);
 void throwAt(const Entity& e, Vector3 v, Vector3 turn = {});  // a person or car sent off at v (m/s), turning over (rad/s)
 void shockwave(Vector3 ground, float speed);  // the superhero landing's: everything round you thrown out
+bool* autoLockOn();       // the laser eyes' Auto Lock
 bool* flightOn();        // Superhuman's Flight toggle (1.19.1: flight lives in Player > Superhuman)
 int flightMenu();        // the Flight Settings page
 std::string howToFly();

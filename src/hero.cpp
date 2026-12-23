@@ -11,6 +11,7 @@
 #include "laserheat.h"
 #include "planeride.h"
 #include "persist.h"
+#include "shkeys.h"
 #include "superhuman.h"
 
 #include <cmath>
@@ -38,19 +39,8 @@ struct Opts {
 Opts g_o;
 const Opts kDefaults{};
 
-enum Act { aFly, aHeat, aCount };
-struct Bind { const char* label; const char* ini; int defKey, defPad; const char* desc; };
-const Bind kBinds[aCount] = {
-    {"Fly / Land", "fly", VK_CAPITAL, VK_GAMEPAD_DPAD_LEFT,
-     "Take off, or land where you are."},
-    {"Laser Eyes", "heat", 'B', VK_GAMEPAD_DPAD_UP, "Hold to fire your laser eyes at what the camera looks at."},
-};
-int g_key[aCount], g_pad[aCount];
-bool g_was[aCount];
-const bool g_defaultsSet = [] {
-    for (int a = 0; a < aCount; ++a) g_key[a] = kBinds[a].defKey, g_pad[a] = kBinds[a].defPad;
-    return true;
-}();
+enum Act { aFly = shkeys::Fly, aHeat = shkeys::Laser };
+bool g_was[shkeys::Count];
 int g_labPress = -1;
 bool g_labHeat = false;
 
@@ -204,13 +194,7 @@ void throwWhatWeHit(const Ped& me, float speed) {
 }
 
 // ---- input -----------------------------------------------------------------------------------------------------
-bool down(int a) {
-    const bool rb = builder::keyHeld(VK_GAMEPAD_RIGHT_SHOULDER);  // RB + d-pad is the menu's and the guards' shortcut
-    // Hulk Mode keeps d-pad right and down (grab, stomp) while it's on.
-    const bool hulkPad = hulk::active() && (g_pad[a] == VK_GAMEPAD_DPAD_RIGHT || g_pad[a] == VK_GAMEPAD_DPAD_DOWN);
-    const bool padOk = g_pad[a] && !hulkPad && !(rb && g_pad[a] >= VK_GAMEPAD_DPAD_UP && g_pad[a] <= VK_GAMEPAD_DPAD_RIGHT);
-    return (g_key[a] && builder::keyHeld(g_key[a])) || (padOk && builder::keyHeld(g_pad[a]));
-}
+bool down(int a) { return shkeys::down(a); }
 bool pressed(int a) {
     if (g_labPress == a) { g_labPress = -1; return true; }
     const bool d = down(a);
@@ -813,45 +797,6 @@ void tickLasers(const Ped& me, bool held, float dt) {
 }  // namespace
 namespace {
 
-// ---- Controls pages (Hulk Mode's rows) ---------------------------------------------------------------------------
-int g_waiting = -1;
-void bindRows(ui::Menu& m, bool pad) {
-    for (int a = 0; a < aCount; ++a) {
-        const int slot = a + (pad ? 100 : 0);
-        m.action(kBinds[a].label, std::string(kBinds[a].desc) + (pad ? " Press this, then the controller button you want (Esc cancels)."
-                                                                       : " Press this, then the key or mouse button you want (Esc cancels)."),
-                 [a, pad, slot] {
-                     g_waiting = slot;
-                     ui::refresh();
-                     ui::captureAnyKey([a, pad](int vk) {
-                         g_waiting = -1;
-                         if (!vk) return ui::refresh();
-                         const bool isPad = vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;
-                         if (isPad != pad) {
-                             util::notify(pad ? "That's a keyboard key: press a controller button" : "That's a controller button: use the Controller page");
-                             return ui::refresh();
-                         }
-                         int* slots = pad ? g_pad : g_key;
-                         for (int j = 0; j < aCount; ++j)
-                             if (j != a && slots[j] == vk) slots[j] = 0;
-                         slots[a] = vk;
-                         g_was[a] = true;
-                         util::notify("Superhero %s: %s", kBinds[a].label, builder::keyText(vk).c_str());
-                         ui::refresh();
-                     });
-                 })
-            .val([a, pad, slot] {
-                if (g_waiting == slot && ui::capturingKey()) return std::string(pad ? "Press a button..." : "Press a key...");
-                const int k = pad ? g_pad[a] : g_key[a];
-                return k ? builder::keyText(k) : std::string("none");
-            });
-    }
-    m.action(pad ? "Reset Controller Buttons" : "Reset Keys", "Every one back to its default.", [pad] {
-        for (int a = 0; a < aCount; ++a) (pad ? g_pad : g_key)[a] = pad ? kBinds[a].defPad : kBinds[a].defKey;
-        ui::refresh();
-    });
-}
-
 const persist::Reg kPrefs([] {
     persist::addBool("hero_flight", &g_o.flight);
     persist::addBool("hero_heat", &g_o.heat);
@@ -868,13 +813,6 @@ const persist::Reg kPrefs([] {
     persist::addInt("laser_light", &laser::look().light, 0, 200);
     persist::addBool("laser_sparks", &laser::look().sparks);
     persist::addBool("laser_scorch", &laser::look().scorch);
-    static std::string names[aCount * 2];
-    for (int a = 0; a < aCount; ++a) {
-        names[a * 2] = std::string("hero_key_") + kBinds[a].ini;
-        names[a * 2 + 1] = std::string("hero_pad_") + kBinds[a].ini;
-        persist::addInt(names[a * 2].c_str(), &g_key[a], 0, 255);
-        persist::addInt(names[a * 2 + 1].c_str(), &g_pad[a], 0, 255);
-    }
 });
 }  // namespace
 
@@ -901,6 +839,7 @@ void tick(double now, float dt) {
     if (!game::exists(me)) return;
     // Typing, the menu, Builder Mode (its own X, N, B, G keys) and a vehicle (N is Drivetrain's neutral) keep the keys.
     const bool typing = ui::textInputActive() || ui::capturingKey() || ui::isOpen() || builder::active() || game::vehicle().valid();
+    shkeys::tick(typing);
     const bool fly = pressed(aFly) && !typing;
     g_superpowers = superpowersLoaded(now);
     spReadState();
@@ -919,12 +858,10 @@ void tick(double now, float dt) {
     if (!typing) {
         uint32_t mine = 0;
         const bool air = rfly::active(), foot = PED::IS_PED_ON_FOOT(me) != FALSE;
-        const auto bit = [](int vk) -> uint32_t {
-            return vk == VK_GAMEPAD_DPAD_UP ? 1u : vk == VK_GAMEPAD_DPAD_DOWN ? 2u : vk == VK_GAMEPAD_DPAD_LEFT ? 4u : vk == VK_GAMEPAD_DPAD_RIGHT ? 8u : 0u;
-        };
-        if (g_o.heat && (foot || air)) mine |= bit(g_pad[aHeat]);
-        if (g_o.flight && air) mine |= bit(g_pad[aFly]);
-        if (air && planeride::on()) mine |= 0x4000u;  // X grabs a plane, and hits it
+        if (g_o.heat && (foot || air)) mine |= shkeys::padBit(aHeat);
+        if (g_o.flight && (air || shkeys::own(aFly))) mine |= shkeys::padBit(aFly);
+        if (air) for (const int a : {shkeys::Speed, shkeys::Boost, shkeys::Up, shkeys::Down}) if (shkeys::own(a)) mine |= shkeys::padBit(a);
+        if (air && planeride::on()) mine |= shkeys::padBit(shkeys::Grab);  // X grabs a plane, and hits it
         mine |= strike::hiddenButtons();
         if (mine) pads::hideButtons(mine);
     }
@@ -1041,14 +978,13 @@ void labAct(const std::string& a, const std::string& b, const std::string& c, co
 }
 
 int g_flightMenuId = -1;  // Riptide Flight's page, the one Superhuman links to
+bool* autoLockOn() { return &g_o.autoLock; }
 bool* flightOn() { return &g_o.flight; }
 int flightMenu() { return g_flightMenuId; }
 std::string howToFly() { return rfly::howToFly(); }
 
 int buildMenu() {
     const int id = ui::create("Superhero", "hero");
-    const int keysM = ui::create("Superhero Keys", "hero_keys");
-    const int padM = ui::create("Superhero Controller", "hero_pad");
     ui::Menu& m = ui::get(id);
     m.info("Beams", "The beams are drawn inside the game's own picture, right after DLSS (or DLSS Ray Reconstruction): they need DLSS on in your launcher.", [] { return laser::state(); });
     m.toggle("Laser Eyes", &g_o.heat, "Hold the Laser Eyes key to burn what the camera looks at, on foot and in flight. "
@@ -1066,19 +1002,15 @@ int buildMenu() {
         .toggle("Burn Marks", &laser::look().scorch, "The beams leave a dark line on walls and ground for 20 seconds.")
         .toggle("Side Camera In Flight", &g_sideCam, "While you fire in the air the camera moves to the side, so you see what you aim at.")
         .info("Laser Eyes Key", "Hold to fire where the camera looks.",
-              [] { return builder::keyText(g_key[aHeat]) + " / " + builder::keyText(g_pad[aHeat]); })
+              [] { return shkeys::text(aHeat); })
         .info("Last", "The last thing that happened.", [] { return g_last.empty() ? std::string("-") : g_last; })
-        .link("Keys", keysM, "Change the keyboard keys.")
-        .link("Controller", padM, "Change the controller buttons.")
-        .action("Restore Defaults", "Every Superhero setting and key back to how it first played.", [] {
+        .link("Hotkeys", shkeys::menu(), "Your own keys and controller buttons for the laser eyes, flight and fighting.").markNew("1.21.2")
+        .action("Restore Defaults", "Every setting on this page back to how it first played. The buttons have their own in Hotkeys.", [] {
             g_o = kDefaults, g_sideCam = true;
             laser::look() = laser::Look();
-            for (int a = 0; a < aCount; ++a) g_key[a] = kBinds[a].defKey, g_pad[a] = kBinds[a].defPad;
             ui::refresh();
             util::notify("Superhero settings restored");
         });
-    bindRows(ui::get(keysM), false);
-    bindRows(ui::get(padM), true);
     g_flightMenuId = rfly::buildMenu(&g_o.landForce);
     return id;
 }

@@ -209,11 +209,15 @@ other mod uses it).
 | No Clip | F11 |
 | First Person | F5 |
 | Hulk Mode: kick, grab / throw, stomp | Y, H, N (controller: R3, d-pad right, d-pad down) |
+| Superhuman: attack | Left click (controller: X with someone to hit, or RT) |
 | Ghost Observer | F6 |
 | Clean recording (hide everything Riptide draws) | F12 |
 
 Every key can be changed in **Settings > Hotkeys**. darner keeps F1-F3 and F7-F9 for itself, so Riptide won't
 let a hotkey be set to those.
+
+Flight, fighting and the laser eyes have their own page: **Player > Superhuman > Riptide Motion > Hotkeys**, with a key and a
+controller button for each move, and optional ones for Ground Smash, Thunderclap and Dash Punch.
 
 ### Builder Mode keys
 

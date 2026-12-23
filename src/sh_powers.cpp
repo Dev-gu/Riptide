@@ -513,7 +513,7 @@ constexpr uint64_t kSwing = 900;        // ms a melee move can set something off
 constexpr uint64_t kVehicleCalm = 2500; // ms after a vehicle before touching things can fling them
 constexpr uint64_t kAttackWindow = 1200; // ms after you press attack that a shove can still count
 uint64_t g_attackAt = 0;                 // the last time an attack button was down
-// Melee on keyboard and mouse: the left button or R; on a pad: B or the right trigger.
+// Melee on keyboard and mouse: the left button or R; on a pad: the right trigger, and X (closePressed).
 // Under LARP the mouse buttons reach Riptide only through ViceHook's key callback (ui::keyDown), never
 // GetAsyncKeyState, so both are asked (before 1.5.3 a left-click punch never counted as pressed there).
 bool attackPressed() {
@@ -522,7 +522,7 @@ bool attackPressed() {
     // the game's own attack control, whatever key or button it's bound to (LARP maps its own keys)
     if (PAD::IS_CONTROL_PRESSED(0, 0x07CE1E61u)) return true;  // joaat("INPUT_ATTACK")
     util::Pad pad{};
-    return util::padState(&pad) && ((pad.buttons & 0x2000 /* XINPUT_GAMEPAD_B */) || pad.rightTrigger > 80);
+    return util::padState(&pad) && pad.rightTrigger > 80;  // (B is the crouch; X is closePressed)
 }
 // A punch or kick of yours just happened: a melee move started, the game had you in a melee move or a fist fight,
 // or an attack button was down, in the last 1.5 s. Damage on a car only counts as your hit with this (a burning car
@@ -530,7 +530,7 @@ bool attackPressed() {
 // 1.6.0: an attack you pressed in the last 1.5 s, nothing else. The game's own melee flags stay on after a fight
 // and come on by themselves in a crowd or next to a bike, and with them damage from a bump threw people and cars
 // (Dev-gu, 2026-12-14: "still falsely triggering"). Every punch or kick of yours is an attack press (the left
-// button, R, the pad's B or right trigger, or whatever the game's attack control is bound to).
+// button, R, the pad's X or right trigger, or whatever the game's attack control is bound to).
 // A pad's X (Space or X on the keyboard under Vodka) is a punch too when you stand next to someone, and a jump otherwise
 // (seen in game with a pad, 2026-12-15: 23 damage, "not thrown"; the game's melee move flag stays off during it). It
 // doesn't count when the press made you jump.

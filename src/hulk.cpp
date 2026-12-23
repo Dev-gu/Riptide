@@ -585,7 +585,7 @@ void bindRows(ui::Menu& m, bool pad) {
                  [a, pad, slot] {
                      g_waiting = slot;
                      ui::refresh();
-                     ui::captureAnyKey([a, pad](int vk) {
+                     ui::captureRawKey([a, pad](int vk) {
                          g_waiting = -1;
                          if (!vk) return ui::refresh();
                          const bool isPad = vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT;

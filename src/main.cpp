@@ -5,6 +5,7 @@
 #include "money.h"
 #include "notracker.h"
 #include "persist.h"
+#include "shkeys.h"
 #include "superhuman.h"
 #include "drivetrain.h"
 
@@ -144,6 +145,7 @@ void buildMenus() {
     const int motionM = ui::create("Riptide Motion", "riptide_motion"), movesM = strike::buildMenu();
     ui::get(motionM)
         .link("Fighting Moves", movesM, "Super Strength's own punches, kicks and abilities, mixed at random as you attack.").markNew("1.21.0")
+        .link("Hotkeys", shkeys::menu(), "Your own keys and controller buttons for flight, fighting and the laser eyes.").markNew("1.21.2")
         .link("Flight", hero::flightMenu(), "Every flying move, tuning shared with the desktop app, dust, ground cracks, speed and camera.");
     ui::get(superM)
         .toggle("Flight", hero::flightOn(), "Fly like Superman. " + hero::howToFly())

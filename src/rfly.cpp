@@ -10,6 +10,7 @@
 // game runs, and what you change here is written there, so the two always fly the same.
 #include "kerosene.h"
 #include "persist.h"
+#include "shkeys.h"
 #include "planeride.h"
 #include "rflight.h"
 #include "superhuman.h"
@@ -236,20 +237,23 @@ In readInput(bool blocked) {
     double lx, ly;
     dead(pad.lx, pad.ly, &lx, &ly);
     in.x = rflight::clampd(k('D') - k('A') + lx, -1, 1), in.y = rflight::clampd(k('W') - k('S') + ly, -1, 1);
-    in.up = std::max(k(VK_SPACE), pad.rightTrigger / 255.);
-    in.down = std::max(std::max(k(VK_CONTROL), k('C')), pad.leftTrigger / 255.);
-    in.boost = k(VK_SHIFT) > 0 || (pad.buttons & 0x0040);  // a left stick click
-    const bool s2 = g_tapSpace(k(VK_SPACE) > 0), a2 = g_tapA((pad.buttons & 0x1000) != 0);
-    bool e = false;
-    g_tapE(k('E') > 0, &e);
-    in.faster = e || s2 || a2;
-    in.hit = k('X') > 0 || (pad.buttons & 0x4000);  // on a plane: a blow, held: the laser eyes
+    using namespace shkeys;  // the Hotkeys page says which button is which
+    const auto held = [&](int a) { return std::max(keys ? double(keyDown(a)) : 0., blocked ? 0. : double(padDown(a))); };
+    in.up = held(Up);
+    in.down = std::max(held(Down), ownKey(Down) ? 0. : k('C'));
+    in.boost = held(Boost) > .3;  // a left stick click
+    const bool twice = shkeys::pad(Speed) == VK_GAMEPAD_A;  // A twice; any other button once
+    bool e = false, once = false;
+    const bool s2 = g_tapSpace(k(VK_SPACE) > 0) && shkeys::key(Up) == VK_SPACE, a2 = g_tapA(!blocked && padDown(Speed) > .3f, &once);
+    g_tapE(keys && keyDown(Speed) > 0, &e);
+    in.faster = e || s2 || (twice ? a2 : once);
+    in.hit = held(Grab) > .3;  // on a plane: a blow, held: the laser eyes
 #ifdef KEROSENE_LAB
     const planeride::Buttons lab = planeride::labButtons();
     in.hit |= lab.hit, in.jump |= lab.jump;
 #endif
     in.grab = in.hit && !g_grabWas, g_grabWas = in.hit;
-    const bool j = k(VK_SPACE) > 0 || (pad.buttons & 0x1000);
+    const bool j = held(LetGo) > .3;
     in.jump |= j && !g_jumpWas, g_jumpWas = j;
     return in;
 }
@@ -769,17 +773,18 @@ int buildMenu(int* landForce) {
     const int id = ui::create("Flight", "hero_flight"), tuneM = ui::create("Flight Tuning", "hero_flight"), movesM = ui::create("Flight Moves", "hero_flight");
     flightfx::Settings& fx = flightfx::settings();
     ui::get(id)
-        .toggle("Flight", hero::flightOn(), "Press Fly (d-pad left / Caps Lock) to take off, and again to land.")
+        .toggle("Flight", hero::flightOn(), "Press Fly (d-pad left / Caps Lock, or your own button from Hotkeys) to take off, and again to land.")
         .info("Status", "Riptide Motion poses your character's own skeleton, which needs the game version it was made for.",
               [] { return std::string(g_broken ? "not on this game version" : g_phase == Phase::Flying ? "flying" : flightpose::running() ? "ready" : "ready to try"); })
         .link("Moves and Controls", movesM, "Every move, and how to do it.")
+        .link("Hotkeys", shkeys::menu(), "Your own keys and controller buttons for flight, fighting and the laser eyes.").markNew("1.21.2")
         .link("Tuning", tuneM, "Boost arms, quickness, looseness, hover movement, lean, wind and how far out the arms are: the same sliders as in the app.")
         .integer("Speed", &g_o.speed, 50, 300, 10, "%d%%", "100%: as in the app. Cruise 47 km/h, boost 173, then 288, 432, 594, 1,008, 1,609 (1,000 mph) and 3,218 km/h (2,000 mph), the most there is.")
         .toggle("Hard Turns", &g_o.hardTurns, "Holding a full left or right while boosting tightens into a hard turn, up on your edge.")
         .toggle("Grab Vehicles", &planeride::on(), "X as you fly locks on to the plane, helicopter, boat, car or truck you look at: you fly up and hold on to it. Then every X is a blow until it blows up, holding X burns it with your laser eyes, and Space or A jumps off.")
         .toggle("Dust", &fx.dust, "Dust rolls out from under you as you slam into the ground; the harder you hit, the more.")
         .integer("Dust Amount", &g_o.dust, 25, 200, 25, "%d%%", "How thick the dust is. 100%: as in the app.")
-        .toggle("Water Spray", &fx.spray, "Fly low and fast over water and the air you push along tears spray off it, in two rows that open behind you. The lower and faster, the more.")
+        .toggle("Water Spray", &fx.spray, "Fly fast over water and the air you push along tears spray off it, in two rows that open behind you. The faster you are, the higher up it starts: from about 30 m at 100 m/s, and 60 m at the top speeds.")
         .toggle("Ground Cracks", &fx.cracks, "Slamming into the ground cracks it for 12 seconds.")
         .list("Crack Look", &fx.crackLook, {"Dark Cracks", "Sharp Lines", "Shards Only"}, "The cracks are marks the game itself puts on the ground. Sharp Lines are thinner and cleaner, but shine in bright sun.")
         .toggle("Broken Ground", &fx.rubble, "Pieces of the ground are pushed up along the cracks.")
@@ -814,23 +819,23 @@ int buildMenu(int* landForce) {
         .integer("Wind on Clothes", &g_o.clothes, 0, 200, 5, "%d%%", "How hard the wind pulls at clothes and hair as you fly.")
         .integer("Wind on the Legs", &g_o.wind, 0, 300, 5, "%d%%", "How much the wind moves your legs at speed.", [] { tell(); });
     ui::get(movesM)
-        .info("Take Off", "Crouch, push, launch. Pressed in the air, you launch from there.", [] { return std::string("Caps Lock / D-Pad Left"); })
+        .info("Take Off", "Crouch, push, launch. Pressed in the air, you launch from there.", [] { return shkeys::text(shkeys::Fly); })
         .info("Hover", "Let go of everything.", [] { return std::string("let go"); })
         .info("Cruise", "Upright, leaning into it. Look up or down and you climb or sink as you go.", [] { return std::string("W / Left Stick"); })
         .info("Side Cruise", "Glide left or right while you face ahead; the far arm balances.", [] { return std::string("A D / Left Stick"); })
         .info("Back", "Fly backwards.", [] { return std::string("S / Left Stick"); })
-        .info("Up and Down", "Climb and sink slowly.", [] { return std::string("Space Ctrl / RT LT"); })
-        .info("Boost", "Coil up, then long and straight, arms by your sides. You fly where you look: straight up, or head first down.", [] { return std::string("E, Hold Shift / A A, Hold L3"); })
-        .info("Faster", "The same again while boosting: seven speeds, up to 2,000 mph (3,218 km/h).", [] { return std::string("E / A A"); })
+        .info("Up and Down", "Climb and sink slowly.", [] { return shkeys::text(shkeys::Up) + ", " + shkeys::text(shkeys::Down); })
+        .info("Boost", "Coil up, then long and straight, arms by your sides. You fly where you look: straight up, or head first down.", [] { return shkeys::text(shkeys::Speed) + ", hold " + shkeys::text(shkeys::Boost); })
+        .info("Faster", "The same again while boosting: seven speeds, up to 2,000 mph (3,218 km/h).", [] { return shkeys::text(shkeys::Speed); })
         .info("Banked Turn", "Turn while boosting: a little left or right.", [] { return std::string("Tap A D / Stick a little"); })
         .info("Hard Turn", "Up on your edge, arms in, the inside knee tucked.", [] { return std::string("Hold A D / Stick all the way"); })
         .info("Hard Stop", "Let go of the boost: legs swing through, arms open.", [] { return std::string("let go of boost"); })
-        .info("Grab a Plane", "Look at a plane or helicopter and press X: you fly up, grab it next to the cockpit and hold on. Fighters from on top, airliners by the nose.", [] { return std::string("X / X"); })
-        .info("Grab a Car or Boat", "The same as you fly past one. From the front you land on the hood, from behind on the roof. A car brakes under you, a boat keeps going.", [] { return std::string("X / X"); })
-        .info("Hit It", "Every press is another blow; after one to five of them it blows up, and you ride it down.", [] { return std::string("X / X"); })
-        .info("Burn It", "Your laser eyes at the cockpit until it blows up.", [] { return std::string("Hold X / Hold X"); })
-        .info("Jump Off", "Off it and flying again. Just before a plane hits the ground you do that by yourself.", [] { return std::string("Space / A"); })
-        .info("Light Landing", "From any height: down slowly, toes first. Quiet, so nobody notices.", [] { return std::string("Caps Lock / D-Pad Left"); })
+        .info("Grab a Plane", "Look at a plane or helicopter and press X: you fly up, grab it next to the cockpit and hold on. Fighters from on top, airliners by the nose.", [] { return shkeys::text(shkeys::Grab); })
+        .info("Grab a Car or Boat", "The same as you fly past one. From the front you land on the hood, from behind on the roof. A car brakes under you, a boat keeps going.", [] { return shkeys::text(shkeys::Grab); })
+        .info("Hit It", "Every press is another blow; after one to five of them it blows up, and you ride it down.", [] { return shkeys::text(shkeys::Grab); })
+        .info("Burn It", "Your laser eyes at the cockpit until it blows up.", [] { return "Hold " + shkeys::text(shkeys::Grab); })
+        .info("Jump Off", "Off it and flying again. Just before a plane hits the ground you do that by yourself.", [] { return shkeys::text(shkeys::LetGo); })
+        .info("Light Landing", "From any height: down slowly, toes first. Quiet, so nobody notices.", [] { return shkeys::text(shkeys::Fly); })
         .info("Ground Slam", "Boost straight into the ground: fist down, cracks in the ground, look up, stand.", [] { return std::string("Boost into the ground"); });
     return id;
 }
