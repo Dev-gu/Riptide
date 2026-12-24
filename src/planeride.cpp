@@ -12,7 +12,6 @@
 // hidden copy of it, the double: the game moves the double, and the plane you see, you, the fires and the camera are all put
 // where the double was at one and the same look. As you let go the plane itself takes the double's place and is the game's.
 #include "planeride.h"
-#include "leftovers.h"
 
 #include "rtoss.h"
 
@@ -392,18 +391,8 @@ void read(Carried& p, const Entity& e) {  // where it is and how it moves, from 
     p.roll0 = std::atan2(up.x, up.y) / kD;  // rolled by -roll about the nose
     p.pitch = p.pitch0, p.roll = p.roll0, p.q = rflight::cols(a.x, a.y, a.z);
 }
-void putOut(Carried& p);
 void take(Carried& p, const Entity& e, double side) {
     p = Carried{};
-    // Taken again on its way down: it is only in your hands from here on. Watched as a falling one too, it blew up in the
-    // middle of the next blow and was given back to the game while you held it (1.23.1: a truck, a helicopter).
-    bool again = false, owned = false;
-    for (size_t i = 0; i < g_wrecks.size();) {
-        if (!(g_wrecks[i].e == e)) { ++i; continue; }
-        if (g_wrecks[i].mine) again = true, owned = g_wrecks[i].owned;
-        putOut(g_wrecks[i]);
-        g_wrecks.erase(g_wrecks.begin() + i);
-    }
     p.e = e, p.side = side, p.kind = kindOf(game::modelOf(e)), p.way = g_way;
     read(p, e);
     engine::Vec3 mn, mx;
@@ -418,7 +407,7 @@ void take(Carried& p, const Entity& e, double side) {
     }
     // What drives goes on driving until you land on it: nobody notices a hand's breadth on the way in.
     if (lying(p.kind)) p.air = false, p.loose = true;
-    p.owned = again ? owned : ENTITY::IS_ENTITY_A_MISSION_ENTITY(e) != FALSE;
+    p.owned = ENTITY::IS_ENTITY_A_MISSION_ENTITY(e);
     if (!p.owned) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
     p.mine = true;
 }
@@ -594,7 +583,6 @@ void rumble(double k, int ms) {
 void blowUp(Carried& p, const V& spot) {
     if (p.dead >= 0) return;
     p.dead = p.t;
-    leftovers::note(p.e);
     const V at = p.axes().out(spot);
     if (lying(p.kind)) {  // it jumps, and what speed it has left throws it round
         const double heavy = clampd(p.len / 4.6, .8, 2.4);
@@ -616,7 +604,6 @@ void blowUp(Carried& p, const V& spot) {
 void crash(Carried& p, const V& at, const V& n) {
     if (p.falling) util::log("plane ride: it fell for %.1f s and hits at %.0f m/s; the hull was %.2f m off your hands at most (%s)", p.t - p.dead, length(p.was), p.gap, p.touched.c_str());
     handOver(p);
-    leftovers::note(p.e);
     if (p.whole && game::exists(p.e)) p.whole = false, VEHICLE::EXPLODE_VEHICLE(p.e, TRUE, FALSE, Entity{});
     p.wreck = true, p.wreckAt = g_now;
     const bool ground = n.y > .6;
