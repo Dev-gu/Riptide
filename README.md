@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/portwatch/banner.jpg" alt="Riptide: the neon logo over three supercars on Ocean Beach" width="900"></p>
 
-<p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b> &middot; <a href="https://fluxer.gg/EyETemWB">join the Fluxer server</a><br>
+<p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b> &middot; <a href="https://discord.gg/UdTrCn8K4A">join the Discord</a> or the <a href="https://fluxer.gg/EyETemWB">Fluxer server</a><br>
 Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
 
 <p align="center"><img src="docs/screenshots/menu-beach.jpg" alt="Riptide's main menu in game, on Ocean Beach" width="820"></p>
@@ -14,7 +14,7 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
-**Community:** help, bug reports and update news on the [Riptide Fluxer server](https://fluxer.gg/EyETemWB).
+**Community:** help, bug reports and update news on the [Riptide Discord](https://discord.gg/UdTrCn8K4A) and the [Riptide Fluxer server](https://fluxer.gg/EyETemWB). Videos on [YouTube](https://www.youtube.com/@RiptideMod).
 
 ## What's new in 1.23
 
