@@ -1,5 +1,12 @@
 # Riptide changelog
 
+## 1.24.1 (2026-12-24)
+
+**Burst Through blows vehicles up again.**
+
+- Go through a vehicle with A (V) and it blows up, as it did before 1.24.0. What you throw, swing or hammer is still left to the game's own physics.
+- The flames on a wreck that falls far away from you stay on it.
+
 ## 1.24.0 (2026-12-24)
 
 **Lift anything over your head, break the sound barrier, and planes that keep flying.**

@@ -22,7 +22,8 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
   ground or in the air. Fly or walk with it, throw it (Y or X) or put it down (A / Space).
 - **Sonic Boom**: a cone of cloud bursts open round you as you break the sound barrier. It needs DLSS on.
 - **Planes keep flying** their own way while you hold on to them.
-- **The game's own physics** for everything you throw, swing, hammer or burst through: it tumbles, crumples and stays there.
+- **The game's own physics** for everything you throw, swing or hammer: it tumbles, crumples and stays there. Bursting
+  through a vehicle with A still blows it up.
 - **Target Ring** round what your next move will take, and it reaches much farther with something in your hands.
 - **Your camera stays yours**: no move turns it any more.
 

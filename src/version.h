@@ -15,9 +15,9 @@
 #define KEROSENE_ABOUT          "Riptide, a story-mode mod menu for ViceHook (based on Kerosene)"
 #define KEROSENE_VERSION_MAJOR  1
 #define KEROSENE_VERSION_MINOR  24
-#define KEROSENE_VERSION_PATCH  0
+#define KEROSENE_VERSION_PATCH  1
 #define KEROSENE_VERSION_TAG    ""
-#define KEROSENE_VERSION_STRING "1.24.0"
+#define KEROSENE_VERSION_STRING "1.24.1"
 #endif
 #define RIPTIDE_BASED_ON        "Riptide 0.14.2-alpha"
 

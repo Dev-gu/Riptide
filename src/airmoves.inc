@@ -542,17 +542,23 @@ template <class Fall> bool tumble(Carried& p, double dt, bool there, Fall hits, 
     return p.slow > .8 || p.left > 25;
 }
 // The vehicle is the game's from here on, at that speed: thrown, let go of, hammered or burst through (Dev-gu, 2026-12-24: the
-// game's physics for all of it, and no blast of ours). broken: glass and metal come off it where it was hit.
-void sendOff(const V& speed, const V& turning, bool broken, const V& spot, const Entity& foe) {
+// game's physics for all of it, and no blast of ours, but for what is burst through). broken: glass and metal come off it where
+// it was hit. boom: it blows up there and then, and falls burning.
+void sendOff(const V& speed, const V& turning, bool broken, const V& spot, const Entity& foe, bool boom = false) {
     Carried p = g_plane;
     g_plane = Carried{};
     if (!p.mine || !game::exists(p.e)) return;
     p.loose = p.letGo = p.doubled = false, p.falling = p.air = true, p.has0 = false, p.looks = 0;
-    p.vel = p.was = p.sent = speed, p.v = length(speed), p.turning = turning, p.dead = p.t, p.whole = p.thrown = true, p.foe = foe, p.left = 0;
+    p.vel = p.was = p.sent = speed, p.v = length(speed), p.turning = turning, p.dead = p.t, p.whole = p.thrown = !boom, p.foe = foe, p.left = 0;
     // With somebody at the stick a plane or helicopter may catch itself again.
     const bool flown = (p.kind == Kind::Plane || p.kind == Kind::Heli) && !broken && !VEHICLE::IS_VEHICLE_SEAT_FREE(p.e, -1);
     VEHICLE::SET_VEHICLE_ENGINE_ON(p.e, flown, TRUE, !flown);
-    tough(p.e, true);
+    if (boom) {
+        VEHICLE::EXPLODE_VEHICLE(p.e, TRUE, FALSE, Entity{});
+        FIRE::ADD_EXPLOSION(toGame(p.axes().out(spot)), 7, 1.f, TRUE, FALSE, 0.f);
+        light(p, spot);
+        flightsound::playAt(flightsound::Blast, toGame(p.pos), 1.f);
+    } else tough(p.e, true);
     if (broken) for (const uint32_t what : {fx::kTorn, fx::kGlass, fx::kMetal, fx::kShards}) burst(p, what, spot, 3.f);
     setFree(p.e, speed, turning);
     g_wrecks.push_back(p);
@@ -918,7 +924,7 @@ void actStep(const Ped& me, double dt, const Buttons& in, rflight::Sim& sim) {
             flightsound::playAt(flightsound::Car, toGame(there), 1.f, .85f), flightsound::playAt(flightsound::Crash, toGame(there), 1.f, .9f);
             if (a.move == Move::Ram) {
                 flightsound::playAt(flightsound::Glass, toGame(there), 1.f);
-                sendOff(g_plane.vel * .6 + a.f.dir({0, a.low ? 5. : 3., 16 / heavy}), a.f.dir({.9, .7, 2.2}) * (1 / heavy), true, at, Entity{});
+                sendOff(g_plane.vel * .6 + a.f.dir({0, a.low ? 5. : 3., 16 / heavy}), a.f.dir({.9, .7, 2.2}) * (1 / heavy), true, at, Entity{}, true);
                 g_last = "burst through a vehicle";
             } else {
                 double y;

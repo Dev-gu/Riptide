@@ -199,7 +199,7 @@ struct Carried {
     double still = 0;             // s it has lain still
     std::string touched;          // what of it hit
     double dtWas = 0, gap = 0;    // gap: the most the hull was away from where you held on to it, m
-    bool whole = false;           // thrown, hammered down or burst through (airmoves.inc)
+    bool whole = false;           // thrown or hammered down (airmoves.inc)
     Entity foe;                   // what it was thrown at
     // Its own way through the air (1.24.0): it flies on as it did, turns, climbs and comes down again, and leans into its turns.
     double slam = 0;  // hammered out of the air: driven down up to this speed at first, and never caught again by its own lift
@@ -1445,7 +1445,7 @@ void wrecks(const Ped& me, double now, float dt) {
         Carried& p = g_wrecks[i];
         p.left += dt;
         bool done = !game::exists(p.e);
-        if (!done && coast(p, dt, here)) done = p.lies;
+        if (!done && coast(p, dt, here)) done = p.lies, burnOn(p);
         else if (p.falling && !done) {  // only looked at: it falls by itself, and burns
             V at, n;
             const V had = p.was;
