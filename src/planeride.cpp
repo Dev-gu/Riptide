@@ -206,6 +206,7 @@ struct Carried {
     V sent;           // the speed it was sent off with
     bool ours = false, lies = false; V pace; double eyed = 0;  // ours: too far off for the game to move it, so Riptide does; eyed: s it has had the game's focus
     bool thrown = false, met = false; double metAt = 0, slow = 0;  // sent off whole: the game's physics has it, and it isn't blown up (1.24.0)
+    std::vector<Entity> near_, struck; double lookedAt = -10;  // the vehicles in its way, and those it has run into
     struct Route { bool on = false; double bank = 0, climb = 0, next = 0, cruise = 0, up = 0, side = 1; } route;
     std::vector<Fire> fires;
     Axes axes() const { Axes a; a.o = pos, a.x = rot(q, {1, 0, 0}), a.y = rot(q, {0, 1, 0}), a.z = rot(q, {0, 0, 1}); return a; }
@@ -1467,7 +1468,7 @@ void wrecks(const Ped& me, double now, float dt) {
                     if (length(v) < length(as) * .97) v = v + sub(as, v) * (1 - std::exp(-12 * dt)), ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(v)), p.was = v;
                 }
             }
-            if (p.thrown) done = tumble(p, dt, there, [&] { return !fall(p, dt, &at, &n) || (bumped && p.left > .2 && length(had) > 12 && length(p.vel) < length(had) * .7); }, &at, &n);
+            if (p.thrown) strikeOthers(p, had, dt), done = tumble(p, dt, there, [&] { return !fall(p, dt, &at, &n) || (bumped && p.left > .2 && length(had) > 12 && length(p.vel) < length(had) * .7); }, &at, &n);
             else if (!fall(p, dt, &at, &n)) crash(p, at, n);
             else burnOn(p);
         } else for (double left = std::min(dt, .06f); left > 1e-6 && !done; left -= 1. / 60) drift(p, std::min(left, 1. / 60));

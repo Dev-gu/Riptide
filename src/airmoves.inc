@@ -482,6 +482,94 @@ bool homing(const Entity& e, const Entity& foe, V* v, double size, double dt, do
     ENTITY::SET_ENTITY_VELOCITY(e, toGame(*v));
     return false;
 }
+// ---- what is thrown runs into other vehicles ----
+// A parked car is asleep, or held where it stands: whatever ran into it stopped as at a wall, and it got no dent (Dev-gu,
+// 2026-12-24). So every vehicle in the way is woken and let loose before the thrown one gets there, and at the blow it gets its
+// share of the speed, by the size of both, and is damaged where it was hit.
+struct Struck { Entity e; double till; float engine; };
+std::vector<Struck> g_struck;  // for a second a struck vehicle doesn't blow up from the dent itself
+void tickStruck() {
+    for (size_t i = 0; i < g_struck.size();) {
+        const Struck& s = g_struck[i];
+        const bool there = game::exists(s.e);
+        if (there && !ENTITY::IS_ENTITY_DEAD(s.e) && VEHICLE::GET_VEHICLE_ENGINE_HEALTH(s.e) < s.engine) VEHICLE::SET_VEHICLE_ENGINE_HEALTH(s.e, s.engine);
+        if (there && g_now < s.till) { ++i; continue; }
+        if (there) VEHICLE::SET_DISABLE_VEHICLE_PETROL_TANK_DAMAGE(s.e, FALSE), VEHICLE::SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE(s.e, TRUE);
+        g_struck.erase(g_struck.begin() + i);
+    }
+}
+void strikeOthers(Carried& p, const V& had, double dt) {
+    const Axes a = axesOf(p.e);
+    V v = velocityOf(p.e);
+    if (length(had) > length(v)) v = had;  // the game may have stopped it at the other one already
+    const double speed = length(v);
+    if (speed < 5) return;
+    if (g_now > p.lookedAt + .12) {
+        p.lookedAt = g_now, p.near_.clear();
+        static std::vector<Entity> all(1024);
+        const int n = getHookFeature("worldGetAll") ? std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
+        const std::vector<Entity> found = n >= 0 ? std::vector<Entity>(all.begin(), all.begin() + n) : game::nearbyVehicles(280, 96);
+        for (const Entity& o : found) {
+            if (o == p.e || o == g_plane.e || o == g_double.e || !game::exists(o)) continue;
+            if (length(sub(toSim(game::coords(o)), a.o)) > p.len * .5 + 16 + speed * .4 || (!(o == p.foe) && !fun::fairTarget(o))) continue;
+            if (std::find(p.struck.begin(), p.struck.end(), o) != p.struck.end()) continue;
+            ENTITY::FREEZE_ENTITY_POSITION(o, FALSE), ENTITY::SET_ENTITY_DYNAMIC(o, TRUE), PHYSICS::ACTIVATE_PHYSICS(o);
+            p.near_.push_back(o);
+        }
+    }
+    const V size = sub(p.high, p.low), mid = (p.high + p.low) * .5;
+    const double thick = std::min(size.x, size.y) * .5;
+    for (size_t i = 0; i < p.near_.size(); ++i) {
+        const Entity o = p.near_[i];
+        engine::Vec3 mn, mx;
+        if (!game::exists(o) || !hitbox::bounds(game::modelOf(o), &mn, &mx)) continue;
+        const Axes b = axesOf(o);
+        const V its = velocityOf(o), rel = sub(v, its), lo{-mx.x, mn.z, mn.y}, hi{-mn.x, mx.z, mx.y};
+        const double hard = length(rel);
+        if (hard < 5 || rflight::dot(rel, sub(b.o, a.o)) <= 0) continue;
+        // Five spots along the thrown one, from where it is to where it will be in a frame or two, against the other one's box.
+        const V ahead = rel * clampd(dt * 1.5, .016, .06);
+        bool met = false;
+        V at;
+        for (int k = 0; k < 5 && !met; ++k) for (int s = 0; s < 4 && !met; ++s) {
+            const V q = b.in(sub(a.out({mid.x, mid.y, p.low.z + size.z * (.08 + .21 * k)}) + ahead * (s / 3.), b.o));
+            const V on{clampd(q.x, lo.x, hi.x), clampd(q.y, lo.y, hi.y), clampd(q.z, lo.z, hi.z)};
+            if (length(sub(q, on)) < thick + .15) met = true, at = b.out(on);
+        }
+        if (!met && ENTITY::IS_ENTITY_TOUCHING_ENTITY(p.e, o)) {  // by a corner or a wing
+            const V q = b.in(sub(a.o, b.o));
+            met = true, at = b.out({clampd(q.x, lo.x, hi.x), clampd(q.y, lo.y, hi.y), clampd(q.z, lo.z, hi.z)});
+        }
+        if (!met) continue;
+        p.struck.push_back(o), p.near_.erase(p.near_.begin() + i), --i;
+        const double mine = size.x * size.y * size.z, other = std::max(1., double(hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z));
+        V more = rel * clampd(1.25 * mine / (mine + other), .05, 1.1);
+        if (const double l = length(more); l > 45) more = more * (45 / l);
+        more.y = std::max(more.y, 0.) + std::min(length(more) * .12, 3.5);  // it lifts off its wheels a little
+        ENTITY::FREEZE_ENTITY_POSITION(o, FALSE), ENTITY::SET_ENTITY_DYNAMIC(o, TRUE), PHYSICS::ACTIVATE_PHYSICS(o);
+        ENTITY::SET_ENTITY_VELOCITY(o, toGame(its + more));
+        const Vector3 r = toGame(sub(at, b.o)), d = toGame(more);  // hit off its middle it turns, in the game's own axes
+        const float turn = float(1 / std::max(3., (hi.z - lo.z) * (hi.z - lo.z) * .35));
+        Vector3 w = v3((r.y * d.z - r.z * d.y) * turn, (r.z * d.x - r.x * d.z) * turn, (r.x * d.y - r.y * d.x) * turn);
+        w.x = float(clampd(w.x, -3, 3)), w.y = float(clampd(w.y, -3, 3)), w.z = float(clampd(w.z, -4, 4));
+        ENTITY::SET_ENTITY_ANGULAR_VELOCITY(o, w);
+        // The dent: like a punch's, a small blast nobody sees or hears.
+        const float force = float(clampd(hard / 45, .25, 1));
+        if (!ENTITY::IS_ENTITY_DEAD(o)) {
+            VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(o, TRUE);
+            VEHICLE::SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE(o, FALSE), VEHICLE::SET_DISABLE_VEHICLE_PETROL_TANK_DAMAGE(o, TRUE);
+            g_struck.push_back({o, g_now + 1.2, std::min(VEHICLE::GET_VEHICLE_ENGINE_HEALTH(o), .9f)});
+            const float body = VEHICLE::GET_VEHICLE_BODY_HEALTH(o);
+            if (body > .1f) VEHICLE::SET_VEHICLE_BODY_HEALTH(o, std::max(.1f, body - .75f * force));  // 0 to 1 in this build
+            const V l = b.in(sub(at, b.o));
+            breakWindow(o, l.x > 0, false);
+            if (force > .5f) breakWindow(o, false, true);
+        }
+        FIRE::ADD_EXPLOSION(toGame(at), 0, .3f + .55f * force, FALSE, TRUE, 0.f);
+        flightsound::playAt(flightsound::Car, toGame(at), force), flightsound::playAt(flightsound::Crash, toGame(at), force);
+        util::log("air moves: what was thrown runs into a vehicle at %.0f m/s: that one leaves at %.0f m/s", hard, length(its + more));
+    }
+}
 void hitFoe(const Entity& foe) {
     if (!game::exists(foe)) return;
     if (ENTITY::IS_ENTITY_A_VEHICLE(foe)) ENTITY::SET_ENTITY_DYNAMIC(foe, TRUE), PHYSICS::ACTIVATE_PHYSICS(foe);  // what comes flying does the rest
@@ -491,7 +579,7 @@ void hitFoe(const Entity& foe) {
     }
 }
 void flung(const Ped& me, double dt) {
-    tickLoose(dt);
+    tickLoose(dt), tickStruck();
     for (size_t i = 0; i < g_flung.size();) {
         Flung& f = g_flung[i];
         f.t += dt;

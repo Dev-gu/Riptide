@@ -1,5 +1,11 @@
 # Riptide changelog
 
+## 1.24.3 (2026-12-24)
+
+**Cars you throw something at get knocked away.**
+
+- A vehicle you throw now knocks away every vehicle it runs into, and dents it where it hit, not only the one the ring was on. Before, a parked car could stand there as if it were bolted down.
+
 ## 1.24.2 (2026-12-24)
 
 **Hammering a car or truck blows it up again.**
