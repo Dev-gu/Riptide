@@ -140,6 +140,41 @@ float g_washLeft = 0;       // metres until the next pair
 bool g_washOn = false;
 int g_washN = 0;
 uint32_t g_plume = 0;       // the plume's particle, once it has been looked for
+// The spray itself is the game's own from 1.24.0 on: what it plays under a jet low over the water. It follows you, and what
+// it has thrown up stays behind. The puffs below are only for a game that doesn't have it.
+// Its foam and mist take about a fifth of a second to show, and the camera is only a few metres behind you: so it starts as far
+// ahead as you get in that time and a little more. Fast, there are several in a row, each filling in a part of a frame's way.
+constexpr int kJets = 8;  // in pairs: it makes the foam of one side only, so the game's jets play it twice, and so do you
+int g_jet[kJets] = {};
+bool g_noJet = false;
+float g_jetSpeed = 0, g_jetNear = 0;
+void jetOff(int from = 0) { for (int i = from; i < kJets; ++i) pfx::release(g_jet[i]); }
+void evolve(int h, uint32_t what, float v) { GRAPHICS::SET_PARTICLE_FX_LOOPED_EVOLUTION(h, int(what), clampf(v, 0.f, 1.f), FALSE); }
+void jetSpray(Vector3 at, Vector3 vel, float speed, float near_, float size, float dt) {  // speed, near_: 0 to 1
+    // Seen in the game: distance 1 is right over the water (white foam), 0 high up (hardly any); speed 0 is next to nothing.
+    // At size 1 it is a metre wide, a jet's is about five.
+    static const uint32_t kJet = util::joaat("veh_grd_disturb_water_plane_jet"), kLod = util::joaat("LOD"), kSpeed = util::joaat("speed"), kEffect = util::joaat("effectspeed"),
+                          kDistance = util::joaat("distance"), kAngle = util::joaat("angle");
+    const float unit = game::rotIsDegrees() ? 180.f / kPi : 1.f, turn = std::atan2(-vel.x, vel.y), v = std::max(1.f, std::sqrt(vel.x * vel.x + vel.y * vel.y));
+    const Vector3 way = v3(vel.x / v, vel.y / v, 0.f);
+    const float ahead = 12.f + v * .2f, step = v * clampf(dt, .004f, .05f);
+    const int n = std::min(kJets / 2, 1 + int(step / 2.5f));
+    if (g_jet[0] <= 0) g_jetSpeed = speed, g_jetNear = 0.f;
+    g_jetSpeed += (speed - g_jetSpeed) * .15f, g_jetNear += (near_ - g_jetNear) * .2f;
+    jetOff(n * 2);
+    for (int i = 0; i < n * 2; ++i) {
+        const Vector3 spot = add(at, mul(way, ahead - step * float(i / 2) / float(n))), rot = v3(0, 0, (turn + (i & 1 ? kPi : 0.f)) * unit);  // right, left
+        if (g_jet[i] <= 0) g_jet[i] = pfx::start(kJet, spot, size, rot);
+        if (g_jet[i] <= 0) {
+            if (!i) g_noJet = true, util::log("flight effects: no jet spray in this game: puffs instead");
+            return;
+        }
+        const int h = g_jet[i];
+        GRAPHICS::SET_PARTICLE_FX_LOOPED_OFFSETS(h, spot, rot);
+        evolve(h, kLod, 0.f), evolve(h, kSpeed, g_jetSpeed), evolve(h, kEffect, g_jetSpeed), evolve(h, kDistance, g_jetNear), evolve(h, kAngle, 0.f);
+        GRAPHICS::SET_PARTICLE_FX_LOOPED_SCALE(h, size);
+    }
+}
 void sprayPuff(uint32_t what, Vector3 at, float size, float alpha) {
     GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
     GRAPHICS::SET_PARTICLE_FX_NON_LOOPED_COLOUR(.84f, .93f, 1.f);
@@ -385,13 +420,12 @@ void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float cr
 }
 
 void overWater(const Vector3& me, const Vector3& vel, float water, double now, float dt) {
-    (void)dt;
     const float speed = std::sqrt(vel.x * vel.x + vel.y * vel.y), high = me.z - water;
     const float reach = clampf(16.f + speed * .16f, 22.f, 60.f);  // how high up it still starts: the faster, the higher
     const bool on = g_set.spray && g_set.dustAmount > 0.f && water > -1e4f && speed > 24.f && high < reach && high > -1.f && dustReady();
     const Vector3 was = g_washAt;
     g_washAt = me;
-    if (!on) { g_washOn = false; return; }
+    if (!on) { g_washOn = false, jetOff(); return; }
     if (!g_plume) {  // the mist of a burst hydrant, where the game has it: a particle that is there can be started
         const uint32_t mist = util::joaat("exp_grd_fire_hydrant_jet_mist");
         GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
@@ -403,6 +437,11 @@ void overWater(const Vector3& me, const Vector3& vel, float water, double now, f
     if (!g_washOn) g_washOn = true, g_washLeft = 0.f, util::log("flight effects: spray over water, %.0f m/s, %.1f m up", speed, high);
     const auto fade = [](float a, float b, float x) { const float u = clampf((x - a) / (b - a), 0.f, 1.f); return 1.f - u * u * (3.f - 2.f * u); };  // 1 up to a, 0 from b
     const float up = std::max(high, 0.f), k = clampf((speed - 18.f) / 62.f, 0.f, 1.f) * fade(reach / 3.f, reach, up) * std::sqrt(std::max(.25f, g_set.dustAmount));
+    if (!g_noJet) {
+        const float size = (2.4f + 1.8f * clampf(speed / 200.f, 0.f, 1.f)) * std::sqrt(std::max(.25f, g_set.dustAmount));
+        jetSpray(v3(me.x, me.y, water), vel, clampf((speed - 18.f) / 82.f, 0.f, 1.f), fade(reach * .2f, reach, up), size, dt);
+        if (g_jet[0] > 0) return;
+    }
     if (k < .01f) return;
     const float plume = fade(reach * .15f, reach * .35f, up), big = 1.f + .6f * up / reach;
     const Vector3 step = sub(me, was);
@@ -431,7 +470,8 @@ void clear() {
     for (Source& s : g_sources) letGo(s);
     g_sources.clear();
     g_wave = 99;
-    g_wash.clear(), g_washOn = false;
+    g_wash.clear(), g_washOn = false, g_noJet = false;
+    for (int& h : g_jet) pfx::stop(h);
     wipeCracks();
     g_dust = g_crack = Hit{};
     ++g_turn, g_asked = g_out = false;

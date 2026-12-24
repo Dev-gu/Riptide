@@ -536,7 +536,9 @@ struct Near { Entity e; bool ped; };
 std::vector<Near> g_nearby;
 
 float dot3(Vector3 a, Vector3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-float reachOf(bool ped) { return ped ? 150.f : 350.f; }
+// With something in your hands to throw, the lock reaches farther out and to the sides.
+float reachOf(bool ped) { return (ped ? 150.f : 350.f) * (g_not.a ? 1.5f : 1.f); }
+float wider() { return g_not.a ? 1.5f : 1.f; }
 float degrees(Vector3 a, Vector3 b) { return std::acos(clampf(dot3(norm(a), norm(b)), -1.f, 1.f)) * 57.29578f; }
 float radiusOf(const Entity& e, bool ped) {
     engine::Vec3 mn, mx;
@@ -658,7 +660,7 @@ bool autoLock(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip,
             follow(me, eyes, dt);
             const Vector3 d = sub(t.at, cam);
             const float off = std::max(0.f, degrees(d, dir) - std::atan(t.radius / std::max(len(d), .1f)) * 57.29578f), far_ = len(sub(t.at, eyes));
-            const char* why = !ENTITY::DOES_ENTITY_HAVE_DRAWABLE(t.e) ? "gone from sight" : off > kLetGo ? "you looked away" : far_ > reachOf(t.ped) * 1.15f ? "too far away" : t.ped && PED::IS_PED_IN_ANY_VEHICLE(t.e, FALSE, FALSE, FALSE) ? "got into a car" : nullptr;
+            const char* why = !ENTITY::DOES_ENTITY_HAVE_DRAWABLE(t.e) ? "gone from sight" : off > kLetGo * wider() ? "you looked away" : far_ > reachOf(t.ped) * 1.15f ? "too far away" : t.ped && PED::IS_PED_IN_ANY_VEHICLE(t.e, FALSE, FALSE, FALSE) ? "got into a car" : nullptr;
             if (!why && g_now >= t.look) {
                 t.look = g_now + .1;
                 if (inSight(me, eyes, t.at, t.e, t.radius)) t.seen = g_now;
@@ -672,7 +674,7 @@ bool autoLock(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip,
     if (!t.e.valid() && g_now >= g_pickAt) {
         g_pickAt = g_now + .06;
         Near n;
-        if (choose(me, eyes, cam, dir, skip, kCone, &n)) lockOnTo(n, eyes), follow(me, eyes, dt);
+        if (choose(me, eyes, cam, dir, skip, kCone * wider(), &n)) lockOnTo(n, eyes), follow(me, eyes, dt);
     }
     if (t.e.valid()) return *at = t.at, true;
     return g_now < g_holdTill ? (*at = g_holdAt, true) : false;
@@ -919,6 +921,7 @@ void draw() {
 void reset() {
     strike::reset();
     rfly::reset();
+    planeride::forget();
     laser::clear();
     g_target = Target{}, g_beam = Beam{}, g_ring = laser::Ring{};
     g_labHeat = false;

@@ -75,7 +75,8 @@ const persist::Reg kPrefs([] {
     persist::addBool("rflight_grab_planes", &planeride::on());
     persist::addBool("rflight_grab_people", &planeride::people());
     persist::addBool("rflight_air_moves", &planeride::moves());
-    persist::addBool("rflight_spray", &flightfx::settings().spray);
+    persist::addBool("rflight_ring", &planeride::ringOn());
+    persist::addBool("rflight_boom", &flightfx::settings().boom);
     persist::addInt("rflight_dust_amount", &g_o.dust, 25, 200);
     persist::addBool("rflight_cracks", &flightfx::settings().cracks);
 });
@@ -224,7 +225,9 @@ Tap g_tapSpace, g_tapA, g_tapE;
 bool g_grabWas = true, g_jumpWas = true;   // X, and A or Space, last frame
 bool g_swingWas = true, g_hammerWas = true, g_throughWas = true, g_throughKeyWas = true;
 double g_onceAt = -10;                     // A went down once: burst through, unless it is pressed again
-double g_pitchOff = 0, g_byItself = 0;     // on a plane: how far the camera looks up or down from the aim; how much it still turns there by itself
+double g_boomAt = -100;                    // the sound barrier was broken
+bool g_under = true;                       // slower than sound since
+float g_boomFar = 0;                       // the camera falls back for a moment then
 float g_back = 0, g_open = 0;              // on a plane: how far the camera is behind you, and may be
 
 void rumble(double strong, int ms) {
@@ -232,7 +235,30 @@ void rumble(double strong, int ms) {
     PAD::SET_CONTROL_SHAKE(0, ms, int(std::min(1.0, strong) * 255));
 }
 
-struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false, grab = false, hit = false, jump = false, swing = false, hammer = false, through = false; };
+// Through the sound barrier: a cone of cloud bursts open round you, with the boom, and the camera falls back for a moment.
+constexpr double kSound = 340;
+void barrier(const rflight::Sim& s, float dt) {
+    const double v = rflight::length(s.vel);
+    if (v < kSound - 35) g_under = true;
+    if (g_under && v > kSound && !s.ground) {
+        g_under = false;
+        if (flightfx::settings().boom) {
+            g_boomAt = g_now;
+            flightsound::play(flightsound::Boom, 1.f, .97f + .06f * float(std::rand() % 100) / 100.f);
+            rumble(1, 350);
+            if (g_o.shake) g_shakeAt = g_now;
+            util::log("flight: through the sound barrier, %.0f m/s", v);
+        }
+    }
+    const double age = g_now - g_boomAt;
+    const bool on = age >= 0 && age < laser::kBoom && v > 60 && !s.ground;
+    g_boomFar += ((on && age < .55 ? 4.5f : 0.f) - g_boomFar) * (1.f - std::exp(-(age < .55 ? 9.f : 2.2f) * dt));
+    if (!on) return;
+    const Vector3 way = mul(toGame(s.vel), float(1 / v));
+    laser::boom(add(toGame(s.pos), v3(0, 0, g_hips)), way, float(age));
+}
+
+struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false, grab = false, hit = false, jump = false, swing = false, hammer = false, through = false, lift = false; };
 void dead(SHORT sx, SHORT sy, double* x, double* y) {
     const double a = sx / 32767.0, b = sy / 32767.0, l = std::hypot(a, b);
     if (l < .14) { *x = *y = 0; return; }
@@ -267,19 +293,19 @@ In readInput(bool blocked) {
     const bool j = held(LetGo) > .3;
     in.jump |= j && !g_jumpWas, g_jumpWas = j;
     const bool y = held(Swing) > .3, b = held(Hammer) > .3, a = !blocked && padDown(Through) > .3f, v = keys && keyDown(Through) > 0;
-    in.swing = y && !g_swingWas, g_swingWas = y;
+    in.swing = y && !g_swingWas, g_swingWas = in.lift = y;
     in.hammer = b && !g_hammerWas, g_hammerWas = b;
     in.through = v && !g_throughKeyWas, g_throughKeyWas = v;
     // On the button that also speeds up, once is through it and twice is faster: known when no second press comes.
     if (a && !g_throughWas) {
         if (!twice || shkeys::pad(Through) != shkeys::pad(Speed)) in.through = true;
-        else g_onceAt = g_now;
+        else if (!g_rush && !in.boost) g_onceAt = g_now;  // boosting, that button only goes faster
     }
     g_throughWas = a;
-    if (in.faster) g_onceAt = -10;
+    if (in.faster || (g_onceAt > 0 && (g_rush || in.boost))) g_onceAt = -10;
     if (g_onceAt > 0 && g_now - g_onceAt >= .32) in.through = true, g_onceAt = -10;
 #ifdef KEROSENE_LAB
-    in.swing |= lab.y, in.grab |= lab.x;
+    in.swing |= lab.y, in.grab |= lab.x, in.lift |= lab.hold;
     if (const int m = planeride::labStart(); m == 3) in.through = true; else if (m == 4) in.hammer = true;
 #endif
     return in;
@@ -296,6 +322,11 @@ void findFloor(const Ped& me) {
         g_floorN = v3(0, 0, 1);
         if (!g_sim.ground && at.z < 400 && game::rayHit(v3(at.x, at.y, at.z + 600), v3(at.x, at.y, at.z + 1.1), 1 | 16, me, nullptr, &hit, &n) && n.z > .3f) floor = hit.z, g_floorN = n;
     }
+    static Vector3 known{}, knownN{};
+    static float knownZ = -1e5f;
+    if (planeride::away(g_now) && floor < -9e4) {  // the ground you had there is still there
+        if (std::hypot(at.x - known.x, at.y - known.y) < 60) floor = knownZ, g_floorN = knownN;
+    } else known = at, knownZ = float(floor), knownN = g_floorN;
     // What the flight is about to run into from above, when it covers metres in a frame.
     if (!g_sim.ground && g_sim.vel.y < -4) {
         const Vector3 v = toGame(g_sim.vel), mid = v3(at.x, at.y, at.z + .3);
@@ -363,13 +394,22 @@ void dropCam() {
     g_cam = -1;
 }
 float g_far = 0;  // m further off than when flying
+double g_farTill = -10;  // it stays there until then: what was let go of is still that near
 // Is it our camera that is drawn? The switch to it can get lost when the first take-off stalls the game for a second in the
 // middle of the blend: the game's own view then stays, close over the shoulder. Taken back at once, without a blend.
 double g_camSince = 0;
+#ifdef KEROSENE_LAB
+}
+bool labCamera = false;  // a test camera is drawn on purpose
+namespace {
+#endif
 void keepCam() {
     static Vector3 was{};
     static int off = 0, tries = 0;
     if (g_cam < 0) { off = tries = 0; return; }
+#ifdef KEROSENE_LAB
+    if (labCamera) { off = tries = 0; return; }
+#endif
     const Vector3 drawn = CAM::GET_FINAL_RENDERED_CAM_COORD();
     const float moved = len(sub(g_eye, was));
     was = g_eye;
@@ -409,7 +449,8 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
         look = add(was, add(mul(right, std::min(over, room)), v3(0, 0, .12f * g_side)));
     }
     float dist = float((4.4 - .9 * g_side + fast * .5 + std::min(1., spd / 160)) * g_o.camDist / 100.);
-    if (g_far > .02f) g_far *= std::exp(-3.2f * dt), dist += g_far;  // from where a ride or a throw left the camera, not in one jump
+    dist += g_boomFar;
+    if (g_far > .02f) g_far *= std::exp((g_now < g_farTill ? -.5f : -2.6f) * dt), dist += g_far;  // from where a ride or a throw left the camera, not in one jump
     Vector3 hit{}, n{};
     if (game::rayHit(look, sub(look, mul(dir, dist + .3f)), 1 | 16, me, nullptr, &hit, &n)) dist = std::max(.5f, len(sub(hit, look)) - .3f);
     Vector3 eye = sub(look, mul(dir, dist));
@@ -442,8 +483,7 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
     CAM::SET_CAM_FOV(g_cam, g_fov);
 }
 
-// On a plane: round you, along your aim, turning along with the plane. As you grab hold it goes to where you are best seen
-// from, unless you look round yourself.
+// On a plane, and at the moves in the air: round you, along your aim, turning along with the plane.
 void rideCamera(const Ped& me, float dt, double yaw, double pitch, const planeride::View& v, const Vector3& hips) {
     keepCam();
     if (v.shake > 0 && g_o.shake) g_shakeAt = g_now - std::max(0., -std::log(std::min(1., v.shake)) / 5);
@@ -471,12 +511,20 @@ void rideCamera(const Ped& me, float dt, double yaw, double pitch, const planeri
     if (g_now - said > .25) said = g_now, util::log("lab: ride camera %.1f m, wants %.1f (%.1f, setting %d), open %.1f, wall at %.1f %.1f %.1f from %.1f %.1f %.1f", dist, g_back, v.back, int(g_o.camDist), g_open, hit.x, hit.y, hit.z, look.x, look.y, look.z);
 #endif
     Vector3 eye = sub(look, mul(dir, dist));
-    if (eye.z < g_sim.floor + 1.2 && g_sim.pos.y - g_sim.floor < 60) eye.z = float(g_sim.floor + 1.2);
-    const Vector3 d = sub(look, eye);
+    const bool low = eye.z < g_sim.floor + 1.2 && g_sim.pos.y - g_sim.floor < 60;
+    if (low) eye.z = float(g_sim.floor + 1.2);
+    // Lifted off the ground it still looks the way you do: a move never turns the view. Only when you'd be out of the picture
+    // does it look down to you.
+    Vector3 d = sub(look, eye);
+    if (low) {
+        const double at = std::atan2(d.z, std::hypot(d.x, d.y)), to = std::min(pitch, at + 17 * kD);
+        d = v3(-std::sin(yaw) * std::cos(to), std::cos(yaw) * std::cos(to), std::sin(to));
+    }
     const double p = std::atan2(d.z, std::hypot(d.x, d.y)), y = std::atan2(-d.x, d.y);
     eye.z += float(std::sin(shake * 38) * shake * .09), eye.x += float(std::sin(shake * 53) * shake * .05);
     g_eye = eye, g_dir = mul(d, 1.f / std::max(len(d), 1e-3f));
     g_far = std::max(0.f, dist - 4.4f * g_o.camDist / 100.f);
+    if (g_far > 3.f) g_farTill = g_now + .9;
     if (g_cam < 0) return;
     g_fov += (52.f - g_fov) * (1.f - std::exp(-4.f * dt));
     CAM::SET_CAM_COORD(g_cam, eye, FALSE);
@@ -541,7 +589,7 @@ void begin(const Ped& me, bool air) {
     TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
     PED::SET_PED_CAN_RAGDOLL(me, FALSE);
     ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
-    g_grabWas = g_jumpWas = g_swingWas = g_hammerWas = g_throughWas = g_throughKeyWas = true, g_onceAt = -10, g_pitchOff = 0;
+    g_grabWas = g_jumpWas = g_swingWas = g_hammerWas = g_throughWas = g_throughKeyWas = true, g_onceAt = -10;
     g_phase = Phase::Flying;
     util::log("riptide flight: take-off%s at %.1f %.1f %.1f, facing %.0f", air ? " from the air" : "", at.x, at.y, at.z, g_sim.yaw / kD);
 }
@@ -725,14 +773,30 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
 #endif
     if (!planeride::active() && !s.ground && !g_landing) {
         using planeride::Button;
+        // Boosting, a press counts for as long as it takes to get to somebody or something: there is no aiming at that speed.
+        static int seek = 0;  // 1 X, 2 Y, 3 A, 4 B
+        static double seekTill = 0, seekAt = 0;
+        static const char* const kBy[] = {"", "X", "Y", "A", "B"};
+        const double speed = rflight::length(s.vel);
+        const int now = in.grab ? 1 : in.swing ? 2 : in.through ? 3 : in.hammer ? 4 : 0;
+        if (in.faster && seek == 3) seek = 0;  // that press was the first of two
+        if (now) seek = speed > 60 ? now : 0, seekTill = g_now + 1.5;
+        else if (blocked || speed < 40 || g_now > seekTill || g_now < seekAt - 1) seek = 0;
+        if (seek && !now && g_now >= seekAt) (seek == 1 ? in.grab : seek == 2 ? in.swing : seek == 3 ? in.through : in.hammer) = true;
+        if (seek && (now || g_now >= seekAt)) seekAt = g_now + .04;
+        planeride::reach(speed, !now);
+        Entity lockE;
+        Vector3 lockAt{};
+        planeride::seek(me, g_eye, g_dir, !g_aiming && !blocked && !hero::lockedOn(&lockE, &lockAt));
         const bool off = (in.grab && (planeride::start(Button::X, me, g_eye, g_dir, s, g_hips) || planeride::lock(me, g_eye, g_dir, s, g_hips))) || (in.swing && planeride::start(Button::Y, me, g_eye, g_dir, s, g_hips)) ||
                          (in.through && planeride::start(Button::A, me, g_eye, g_dir, s, g_hips)) || (in.hammer && planeride::start(Button::B, me, g_eye, g_dir, s, g_hips));
-        if (off) g_byItself = 1, g_back = g_open = 4.4f, g_rush = false, g_gear = 1;
+        if (off || now) util::log("flight: %s at %.0f m/s: %s", kBy[off && !now ? seek : now], speed, off ? now ? "at once" : "found one after a moment" : seek ? "nothing yet, still looking" : "nothing there");
+        if (off) seek = 0, g_back = g_open = 4.4f, g_rush = false, g_gear = 1;
     }
     if (planeride::active()) {
         planeride::Show show;
         planeride::View view;
-        const planeride::Buttons b{in.hit, in.jump || landKey, in.grab, in.swing};
+        const planeride::Buttons b{in.hit, in.jump || landKey, in.grab, in.swing, in.lift, in.up > .3};
 #ifdef KEROSENE_LAB
         const Vector3 labMe = game::coords(me), labCam = g_cam >= 0 ? CAM::GET_CAM_COORD(g_cam) : g_eye, labSeen = CAM::GET_FINAL_RENDERED_CAM_COORD();
 #endif
@@ -743,13 +807,9 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
             flightpose::carry(0, 0, 0);
             clothesWind(dt);
             showRide(me, dt, show);
-            // Looking round yourself is the end of its turning by itself.
-            if (view.again) g_byItself = 1;
-            g_byItself = std::max(0., g_byItself - std::fabs(moved) * 6 - dt * (planeride::holding() || planeride::airborne() ? .45 : 0));
-            const double k = view.tumbling ? 0 : (1 - std::exp(-2.6 * view.quick * dt)) * std::min(1., g_byItself * 2);
-            g_yawOff += view.yawAlong + std::remainder(view.yaw - camYaw - g_yawOff - view.yawAlong, 2 * 3.14159265358979) * k;
-            g_pitchOff += (view.pitch - pitch - g_pitchOff) * k;
-            rideCamera(me, dt, camYaw + g_yawOff, rflight::clampd(pitch + g_pitchOff, -1.45, 1.45), view, toGame(show.hips));
+            // Where it looks is yours alone: no move turns the camera. It only goes round with what he holds on to.
+            g_yawOff += view.yawAlong;
+            rideCamera(me, dt, camYaw + g_yawOff, rflight::clampd(pitch, -1.45, 1.45), view, toGame(show.hips));
 #ifdef KEROSENE_LAB
             {  // any jump: of what we ask for, or of what the game made of it a frame later
                 static Vector3 hipsWas{}, eyeWas{};
@@ -765,7 +825,6 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
             return;
         }
     }
-    g_pitchOff *= std::exp(-4 * dt);
     rflight::Pilot p;
     const double aim = rflight::clampd(pitch / kD + 8, -88, 88);
     const bool toggle = landKey;
@@ -824,7 +883,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
             s.vel = toSim(v);
         }
     }
-    flightfx::overWater(toGame(s.pos), toGame(s.vel), g_overWater && !s.ground ? float(s.floor) : -1e5f, g_now, dt);
+    barrier(s, dt);
     if (g_landedAt >= 0 && g_overWater) return finish(false);  // into the water: swim
 
     g_weight = std::min(1.f, g_weight + dt / .14f);
@@ -834,7 +893,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     placeBody(me, g_weight);
     checkFacing(me, dt);
     if (g_broken) return stop();
-    camera(me, dt, yaw, pitch + g_pitchOff);
+    camera(me, dt, yaw, pitch);
 
     // On your feet: the game's own animation again once the landing has played, or sooner if you walk off.
     if (g_landedAt >= 0) {
@@ -903,6 +962,7 @@ std::string howToFly() {
            "Land: d-pad left or Caps Lock again; from any height you come down lightly on your toes. Fly into the ground and you slam into it. "
            "Grab a plane, helicopter, boat, car or truck: X as you look at one; then X to hit it, hold X to burn it, Space or A to jump off. "
            "Swing: Y (Z) as you look at a vehicle or a person, Y again to swing, Y once more to throw, at what the ring is on or where you look; Space or A lets go. "
+           "Hold Y (Z) at a vehicle and you lift it over your head instead: fly or walk with it, Y or X throws it, Space or A lets go. "
            "People: X lands in front of them, takes them up and swats the head off. Burst Through a vehicle: A once (V). Hammer: B (G).";
 }
 
@@ -920,10 +980,11 @@ int buildMenu(int* landForce) {
         .toggle("Hard Turns", &g_o.hardTurns, "Holding a full left or right while boosting tightens into a hard turn, up on your edge.")
         .toggle("Grab Vehicles", &planeride::on(), "X as you fly locks on to the plane, helicopter, boat, car or truck you look at: you fly up and hold on to it. Then every X is a blow until it blows up, holding X burns it with your laser eyes, and Space or A jumps off.")
         .toggle("Grab People", &planeride::people(), "X at somebody as you fly: down in front of them, up with a hand on their shoulder, and your right arm takes the head off. Y: up with them by the feet, to swing round and throw.").markNew("1.23.0")
-        .toggle("Swing, Burst Through, Hammer", &planeride::moves(), "Y grabs the vehicle you look at by its end: Y again swings it round, and once more throws it at what the laser eyes' lock is on. A once goes straight through it, B hammers it down.").markNew("1.23.0")
+        .toggle("Swing, Burst Through, Hammer", &planeride::moves(), "Y grabs the vehicle you look at by its end: Y again swings it round, and once more throws it at what the laser eyes' lock is on. Hold Y: he lifts it over his head, flies or walks with it, and Y again throws it. A once goes straight through it, B hammers it down.").markNew("1.23.0")
+        .toggle("Target Ring", &planeride::ringOn(), "As you fly, the ring is always round what your next X, Y, A or B will take: the vehicle or person nearest to the middle of the picture.").markNew("1.24.0")
+        .toggle("Sonic Boom", &fx.boom, "Break the sound barrier and a cone of cloud bursts open round you, with the boom that goes with it.").markNew("1.24.0")
         .toggle("Dust", &fx.dust, "Dust rolls out from under you as you slam into the ground; the harder you hit, the more.")
         .integer("Dust Amount", &g_o.dust, 25, 200, 25, "%d%%", "How thick the dust is. 100%: as in the app.")
-        .toggle("Water Spray", &fx.spray, "Fly fast over water and the air you push along tears spray off it, in two rows that open behind you. The faster you are, the higher up it starts: from about 30 m at 100 m/s, and 60 m at the top speeds.")
         .toggle("Ground Cracks", &fx.cracks, "Slamming into the ground cracks it for 12 seconds.")
         .list("Crack Look", &fx.crackLook, {"Dark Cracks", "Sharp Lines", "Shards Only"}, "The cracks are marks the game itself puts on the ground. Sharp Lines are thinner and cleaner, but shine in bright sun.")
         .toggle("Broken Ground", &fx.rubble, "Pieces of the ground are pushed up along the cracks.")
@@ -975,6 +1036,7 @@ int buildMenu(int* landForce) {
         .info("Burn It", "Your laser eyes at the cockpit until it blows up.", [] { return "Hold " + shkeys::text(shkeys::Grab); })
         .info("Jump Off", "Off it and flying again. Just before a plane hits the ground you do that by yourself.", [] { return shkeys::text(shkeys::LetGo); })
         .info("Swing", "Up behind a vehicle, hands on its end, and it stops in the air. Again: round it goes, and you with it. Once more: it flies at what the ring is on, or where you look. The stick takes you along while you hold it.", [] { return shkeys::text(shkeys::Swing); })
+        .info("Lift", "Hold the Swing button as you look at a vehicle: on the ground you tear it up by its side and catch it over your head, in the air you meet it from below. Then fly with it, or come down and walk with it. Swing or Grab throws it, Let Go drops it; standing, it puts it down.", [] { return "Hold " + shkeys::text(shkeys::Swing); }).markNew("1.24.0")
         .info("Swing a Person", "The same with somebody on the ground: both ankles, up into the air, swung round and thrown.", [] { return shkeys::text(shkeys::Swing); })
         .info("Shoulder Grab", "Look at somebody: you land in front of them, take them up by the shoulder and swat the head off.", [] { return shkeys::text(shkeys::Grab); })
         .info("Burst Through", "Forearms crossed, straight through a vehicle and out on the other side.", [] { return shkeys::text(shkeys::Through); })

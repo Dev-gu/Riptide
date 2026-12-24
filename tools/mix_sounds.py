@@ -248,6 +248,15 @@ for v in range(3):  # ---- a burst of speed, going past
     m.top(.38, "sfx100v2_air_01", .7, .3, low=8000, d=.5), m.one(.18, "thunder", 1.5, .7, low=320, a=.16, d=.25)
     save(f"whoosh{v + 1}", wet(m.x, alley, .04), -9, body=6)
 
+for v in range(2):  # ---- the sound barrier: two blows of air close together, nearly all bass, and it rolls away
+    m = Mix(2.9, 240 + v)
+    for at, k in ((0, 1.), (.085 + .02 * v, .85)):
+        m.one(at, "slam_02", .42, 1.8 * k, low=300, d=.28), m.one(at, "gren_strong_explosion1", .5, 1.4 * k, low=700, d=.35)
+        m.one(at, "rocket_strong_explosion", .62 + .05 * v, 1.2 * k, low=1500, d=.24), m.one(at, "impactSoft_heavy_001", .42, 1.2 * k, low=220, d=.3)
+        m.one(at, ["shot_01", "shot_02"][v], .45, .5 * k, low=4200, high=200, d=.07)
+    m.one(.05, "thunder", .8, 1.5, low=260, a=.05, d=.75), m.one(.12, "sfx100v2_air_01", .34, .5, low=1900, high=90, a=.08, d=.6)
+    save(f"boom{v + 1}", wet(drive(m.x, .2), big, .05), -6, body=9)
+
 m = Mix(2.2, 190)  # ---- take-off: air, no bang
 m.top(.3, "whoosh-slow-hard", .8, 1.0), m.top(.42, "whoosh-slow-hard", .5, .9, low=1500), m.top(.32, "sfx100v2_air_01", .6, .4, low=7000, d=.6), m.one(.1, "thunder", 1.4, 1.0, low=320, a=.18, d=.3)
 save("takeoff", wet(m.x, street, .05), -9.5, body=6)

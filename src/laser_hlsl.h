@@ -14,6 +14,8 @@ cbuffer C : register(b0) {
     float4 ring;               // the middle of the ring round the target; w: how much of it is there, 0 to 1
     float4 ringSize;           // half its width and height, how far the target stands out in front of it, its heat 0 to 1
     float4 ringMore;           // its flash as it snaps on, 0 to 1
+    float4 boom;               // the cone of cloud round somebody breaking the sound barrier: their middle; w: how much of it is there, 0 to 1
+    float4 boomWay;            // the way they fly; w: seconds since
     float4 trail[64];          // w: heat 0 to 1, negative: a new line starts here
 };
 Texture2D<float> Depth : register(t0);
@@ -52,6 +54,76 @@ void nearest(float3 d, float3 a, float3 b, out float off, out float away, out fl
     away = max(dot(p, d), 0);
     off = length(p - d * away);
 }
+)HLSL"  // (a compiler takes 16 KB at a time)
+R"HLSL(
+//<cloud
+float speck(float3 p) { p = frac(p * float3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return frac((p.x + p.y) * p.z); }
+float billow(float3 p) {
+    float3 i = floor(p), f = p - i;
+    f = f * f * (3 - 2 * f);
+    return lerp(lerp(lerp(speck(i), speck(i + float3(1, 0, 0)), f.x), lerp(speck(i + float3(0, 1, 0)), speck(i + float3(1, 1, 0)), f.x), f.y),
+                lerp(lerp(speck(i + float3(0, 0, 1)), speck(i + float3(1, 0, 1)), f.x), lerp(speck(i + float3(0, 1, 1)), speck(i + float3(1, 1, 1)), f.x), f.y), f.z);
+}
+// One place where the line of sight goes through a sheet of cloud: its colour and how much it hides laid over what lies nearer.
+float4 sheet(float4 so, float thick, float bright) {
+    float a = 1 - exp(-max(thick, 0));
+    return so + (1 - so.a) * a * float4(float3(.93, .97, 1) * bright, 1);
+}
+// Water in the air squeezed into cloud where the shock leaves the body: a hollow cone that opens behind them, torn into
+// streaks, a flat ring of it that races outwards, and then it falls behind, wide and thin.
+float4 vapour(float3 d, float reach, float3 c, float3 way, float power, float age, float t) {
+    float4 so = float4(0, 0, 0, 0);
+    float open = 1 - exp(-age * 6.5), late = max(age - .4, 0);
+    float3 back = -way, tip = c + way * 1.1 + back * (late * late * 11);  // the point of the cone, a little ahead of the hands
+    float far1 = 1.6 + 8.4 * open + late * 7;                             // how long it is
+    float wide = lerp(.30, .60, open) + late * .35;                       // how fast it opens
+    float gone = 1 - smoothstep(.5, 1.9, age), da = dot(d, back), ta = dot(tip, back);
+    [loop] for (int i = 0; i < 6; ++i) {  // three cones in each other, the near side of each and then the far one
+        int n = i < 3 ? i : 5 - i;
+        float k = wide * (n == 0 ? 1.22 : n == 1 ? 1. : .80), kk = 1 + k * k;
+        // |p|^2 = (1 + k^2) (p.back)^2 for p = d s - tip
+        float A = 1 - kk * da * da, B = -dot(d, tip) + kk * da * ta, C = dot(tip, tip) - kk * ta * ta, D = B * B - A * C;
+        if (D <= 0 || abs(A) < .00001) continue;
+        float q = sqrt(D), s0 = (-B - q) / A, s1 = (-B + q) / A;
+        float s = i < 3 ? min(s0, s1) : max(s0, s1);
+        if (s < .05) continue;
+        float3 p = d * s - tip;
+        float x = dot(p, back);
+        if (x < 0 || x > far1 * 1.3) continue;
+        float r = max(k * x, .02);
+        float3 o = (p - back * x) / r, N = normalize(o - back * k);
+        float th = (.05 + .06 * x) * (n == 1 ? 1. : .7);
+        float across = max(abs(dot(N, d)), sqrt(th / (r + th)) * .6);
+        float3 u = o * 3.1 + back * (x * .32 - t * 9) + float3(n * 7.3, 0, 0), v = o * (r * 1.7) + back * (x * 1.1 - t * 21) + float3(0, n * 5.1, 0);
+        float streak = billow(u * 1.9), puff = billow(v), fine = billow(v * 2.7 + 9);
+        float body = saturate(streak * .70 + puff * .46 + fine * .34 - .42 - late * .20) * 1.7;
+        float e = x + (puff - .5) * 3 + (streak - .5) * 2.4;
+        float ends = smoothstep(.9, 5., x) * (1 - smoothstep(far1 * .62, far1, e));
+        float lip = 1 + 1.5 * smoothstep(far1 * .35, far1 * .75, e);       // thickest just before it stops
+        float thick = body * ends * lip * gone * power * (n == 1 ? 1.15 : .5) * th / across * 1.5 / (1 + late * 1.6) * smoothstep(.02, .42, abs(dot(N, d)));  // (its outline is soft)
+        thick *= saturate((reach - s) / (th * 2)) * saturate((s - .5) / 2.);
+        so = sheet(so, min(thick, 1.1), (dot(N, d) > 0 ? .98 + .10 * o.z : .88 + .26 * o.z) + .34 * (puff - .5) + .2 * (fine - .5));
+    }
+    // the ring
+    float3 m = c + back * (.4 + late * late * 11);
+    float dn = dot(d, way);
+    if (abs(dn) > .04 && age < .8) {
+        float s = dot(m, way) / dn;
+        if (s > .05) {
+            float3 p = d * s - m;
+            float r = length(p), at = 1.2 + 15 * (1 - exp(-age * 3.2)), th = .14 + at * .055;
+            float3 o = p / max(r, .01);
+            float n = billow(o * 5 + t * 2) * .6 + billow(o * 13 + r * 1.5) * .4, h = (r - at - (n - .5) * th * 1.6) / th;
+            float thick = exp(-h * h * (h > 0 ? 3. : .55)) * saturate(n * 1.7 - .3) * (1 - smoothstep(.12, .75, age)) * power * .75 / max(abs(dn), .3) * smoothstep(.05, .45, abs(dn));
+            thick *= saturate((reach - s) / .4) * saturate((s - .5) / 2.);
+            so = sheet(so, thick, 1.0 + .16 * o.z);
+        }
+    }
+    return so;
+}
+//cloud>
+)HLSL"
+R"HLSL(
 [numthreads(8, 8, 1)]
 void Draw(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= uint2(size.xy))) return;
@@ -159,16 +231,21 @@ void Draw(uint3 id : SV_DispatchThreadID) {
         float3 q3 = ray * cz - ring.xyz;
         float2 ab = ringSize.xy, q = float2(dot(q3, right.xyz), dot(q3, up.xyz));
         float f = max(length(q / ab), 1e-4), off = abs(f - 1) * f / max(length(q / (ab * ab)), 1e-5);
-        float wide = max(.014, cz * px * 1.2);
+        float wide = max(.017, cz * px * 1.9);
         if (off < wide * 24) {
             float seen = ring.w * dot(w, step(cz - ringSize.z, z));
             float a = frac(atan2(q.x / ab.x, q.y / ab.y) / 6.2831853 + 1);
             float mark = saturate((.13 - abs(frac((a - t * .05) * 4) - .5)) * 40), full = saturate((ringSize.w * 1.02 - a) * 60) * step(.001, ringSize.w);
             float hot = saturate(max(full, ringMore.x)), level = .28 + .5 * mark + .9 * full + 1.3 * ringMore.x;
             float edge = off / wide, thin = exp(-edge * edge * 1.2);
-            add += .32 * seen * level * (thin * lerp(float3(1, .09, .04), float3(1, .5, .28), hot) + .16 * exp(-edge * .28) * float3(1, .03, .01));
+            add += .40 * seen * level * (thin * lerp(float3(1, .09, .04), float3(1, .5, .28), hot) + .16 * exp(-edge * .28) * float3(1, .03, .01));
             veil = max(veil, seen * thin * saturate(level * 1.6) * .9);
+            scene *= 1 - .55 * seen * exp(-edge * edge * .16);  // on something bright a light line needs a dark one round it
         }
+    }
+    if (boom.w > .002) {
+        float4 so = vapour(d, dot(w, min(far4, 1e4)), boom.xyz, boomWay.xyz, boom.w, boomWay.w, boomWay.w);  // (not the clock: the noise breaks up at numbers that big)
+        if (so.a > 1e-3) scene = scene * (1 - so.a) + so.rgb * Mean[0] * 2.7, veil = max(veil, 2e-3);
     }
     if (veil > 1e-3 || any(add > 1e-5)) Out[id.xy] = float4(scene * (1 - veil * float3(.25, .92, .96)) + add * white, 1);
 }

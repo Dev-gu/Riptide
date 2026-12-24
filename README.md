@@ -16,6 +16,16 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 **Community:** help, bug reports and update news on the [Riptide Discord](https://discord.gg/UdTrCn8K4A) and the [Riptide Fluxer server](https://fluxer.gg/EyETemWB). Videos on [YouTube](https://www.youtube.com/@RiptideMod).
 
+## What's new in 1.24
+
+- **Lift** (hold Y / Z as you fly and look at a vehicle): pick up a car, a truck or a plane and hold it over your head, on the
+  ground or in the air. Fly or walk with it, throw it (Y or X) or put it down (A / Space).
+- **Sonic Boom**: a cone of cloud bursts open round you as you break the sound barrier. It needs DLSS on.
+- **Planes keep flying** their own way while you hold on to them.
+- **The game's own physics** for everything you throw, swing, hammer or burst through: it tumbles, crumples and stays there.
+- **Target Ring** round what your next move will take, and it reaches much farther with something in your hands.
+- **Your camera stays yours**: no move turns it any more.
+
 ## What's new in 1.23
 
 **A full superhuman system in the air.** Look at a vehicle or a person while you fly, and press a button:
@@ -54,7 +64,6 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
   or burn it until it blows up.
 - **Laser eyes lock on** to what is in front of you, with a red ring round it, and blow up vehicles much faster.
 - **Sounds with a place in the world**: far away means quieter and later. New punch, impact and rubble sounds.
-- **Water spray** when you fly low and fast over water.
 - **Garage Delivery** lists every garage with each car on its own row, and cars come with their own paint, wheels and parts
   (new).
 

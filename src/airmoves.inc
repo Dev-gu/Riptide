@@ -4,13 +4,13 @@
 // Y on a vehicle: up behind it, hands on its end, stopped in the air; Y again and it goes round, Y once more (or X at any
 // time) and it flies at what the laser eyes' lock is on, or where you look. Y on a person: the same by the feet. X on a
 // person: down in front of them, up with a hand on their shoulder, and the right arm takes the head off. A: straight through
-// a vehicle. B: down on it with both fists.
+// a vehicle. B: down on it with both fists. Y held on a vehicle (1.24.0): over his head with it (rlift.h, the app's lifts.js).
 //
 // The body is rtoss.h, the same as in the Riptide Motion app (tosses.js, nabs.js and blows.js are what this file does there).
 // Everything is worked out in a frame of the move's own (Way), and people hang from him by the app's own limp body (Rag)
 // until he lets go: then the game's ragdoll has them, with the speed they had.
 namespace rt = rtoss;
-enum class Move { None, Tail, Ram, Hammer, Swat, Feet };
+enum class Move { None, Tail, Ram, Hammer, Swat, Feet, Lift };
 enum class Doing { Off, Come, Act, Out };  // flying up to it, at it, over into flying again
 
 struct Way {  // where a move happens: its own frame in the world, turned about the upright only
@@ -27,13 +27,14 @@ struct Flung { Ped who; V was; double t = 0; Entity foe; };  // somebody you hav
 // Let go of: shown falling by our own limp body until the game's ragdoll has them, which starts from how they lie then.
 struct Loose { Ped who; rt::Rag body; Way f; V turning; int frames = 0, pushed = 0; bool head = false; };
 struct TailSearch : Search { V lo, hi; Rig rig; rt::Tail tail; };
+struct LiftSearch : Search { V lo, hi; Rig rig; int beside = 0; rt::LiftAt spots; };
+struct KnownLift { bool ok = false; double k = 0; rt::LiftAt spots; };
 struct KnownTail { bool ok = false; double k = 0; rt::Tail tail; };
 
 struct AirMove {
     bool felt = false;  // the spot on it has been felt for and found
     double late = 0;  // how much longer the way there took than planned
     double searchAt = 0;  // not looking for its end before
-    bool turn = false;  // the camera is to turn by itself again
     Move move = Move::None;
     Doing at = Doing::Off;
     Way f;
@@ -48,6 +49,14 @@ struct AirMove {
     double waited = 0, round = 0;
     std::shared_ptr<TailSearch> search;
     double side = 1;
+    // over his head
+    rt::Lift lift;
+    rt::LiftAt spots;
+    rt::Lift::How how = rt::Lift::How::Air;
+    std::shared_ptr<LiftSearch> feel;
+    bool spotted = false, wet = false, held = true, gently = false, upWas = true;  // held: Y hasn't been let go of since; gently: put down, not thrown
+    int beside = 0;                                      // which side of it he stands at, 0: under it, along its nose
+    double floorY = 0, out = 0, upAt = -1;               // out: how far from its middle he has to stay until he is low enough
     // somebody
     rt::Nab nab;
     Ped who;
@@ -73,6 +82,7 @@ struct AirMove {
 AirMove g_air;
 std::vector<Flung> g_flung;
 std::map<uint64_t, KnownTail> g_tails;
+std::map<std::pair<uint64_t, int>, KnownLift> g_lifts;
 bool g_people = true, g_moves = true;
 Loose g_loose;
 V g_lookFrom, g_lookTo{0, 0, 1}, g_drive;
@@ -80,8 +90,9 @@ V g_lookFrom, g_lookTo{0, 0, 1}, g_drive;
 // How long a move is still his after its blow, before he flies again (s): the app plays each to its end, 1.5 to 2.5 s in all,
 // and in the game that was a wait between one attack and the next.
 constexpr double kAfterThrow = .32, kAfterBlow = .34, kAfterSwat = 1.64, kOver = .28;  // kAfterSwat: by the move's own clock, it hits at 1.5
+constexpr double kTap = .28;  // s: a button held longer than this is held
 bool airBusy() { return g_air.at != Doing::Off; }
-bool byVehicle(Move m) { return m == Move::Tail || m == Move::Ram || m == Move::Hammer; }
+bool byVehicle(Move m) { return m == Move::Tail || m == Move::Ram || m == Move::Hammer || m == Move::Lift; }
 V velocityOf(const Entity& e) {
     const V v = toSim(vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE));
     return length(v) < 400 ? v : V{};
@@ -171,6 +182,76 @@ void findTail(const Ped& me) {
     a.search.reset();
 }
 
+// ---- over his head ----
+void thinkLift(std::shared_ptr<LiftSearch> s) {
+    const Ray ray = [&](const V& from, const V& to, Hit* h) {
+        if (s->dropped) return false;
+        s->from = from, s->to = to, s->state.store(1, std::memory_order_release);
+        for (int i = 0; s->state.load(std::memory_order_acquire) != 2; ++i) {
+            if (s->dropped) return false;
+            if (i < 4000) std::this_thread::yield();
+            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        s->state.store(0, std::memory_order_release);
+        if (s->got) *h = s->hit;
+        return s->got;
+    };
+    s->ok = rt::liftOf(ray, s->lo, s->hi, s->beside, s->rig, &s->spots);
+    s->state.store(3, std::memory_order_release);
+}
+bool groundOf(const Entity& but, const V& at, double* y);
+// How it is to be lifted, once it is known where his hands go: by its side, from right under it, or out of the air.
+void chooseLift() {
+    AirMove& a = g_air;
+    const Axes ax = g_plane.axes();
+    const double under = ax.out({a.spots.o.x, a.spots.under, a.spots.o.z}).y;
+    if (!a.low) { a.how = rt::Lift::How::Air; return; }
+    double y;
+    if (a.wet && waterAt(g_plane.pos, &y)) a.floorY = y + .1;
+    else if (groundOf(g_plane.e, {ax.o.x, under + .3, ax.o.z}, &y)) a.floorY = y, a.wet = false;
+    else a.floorY = g_plane.pos.y + g_plane.low.y;
+    a.how = a.beside && under - a.floorY < g_k ? rt::Lift::How::Car : rt::Lift::How::Under;
+}
+void findLift(const Ped& me) {
+    AirMove& a = g_air;
+    if (a.spotted) return;
+    const auto key = std::pair{g_model, a.beside};
+    const auto done = [&](const KnownLift& l) { a.spots = l.spots, a.spotted = true, chooseLift(); };
+    if (!a.feel) {
+        if (const auto it = g_lifts.find(key); it != g_lifts.end() && std::fabs(it->second.k - g_k) < .005) return done(it->second);
+        if (length(sub(g_pos, g_plane.pos)) > 45 + g_plane.len) return;  // the game has only a rough shape for it yet
+        a.feel = std::make_shared<LiftSearch>();
+        a.feel->lo = g_plane.low, a.feel->hi = g_plane.high, a.feel->rig = g_rig, a.feel->plain = true, a.feel->beside = a.beside;
+        std::thread(thinkLift, a.feel).detach();
+    }
+    if (!serve(*a.feel, g_plane.e, me, 6)) return;
+    const KnownLift l{a.feel->ok, g_k, a.feel->spots};
+    util::log("air moves: under model %llx, hands %.2f m from its middle, %.2f m up in its box, after %d rays (%d met it)%s", static_cast<unsigned long long>(g_model), l.spots.o.z, l.spots.under - g_plane.low.y, a.feel->rays, a.feel->met, l.ok ? "" : ": nothing flat, so its box");
+    if (a.feel->met) g_lifts[key] = l;
+    a.feel.reset();
+    done(l);
+}
+// Y is still down: not by its end after all, but over his head.
+void overHead(const Ped& me) {
+    AirMove& a = g_air;
+    if (a.search) a.search->dropped = true, a.search.reset();
+    a.move = Move::Lift, a.behind = false, a.waited = 0;
+    double w;
+    a.wet = a.low && g_plane.kind == Kind::Boat && waterAt(g_plane.pos, &w) && std::fabs(g_plane.pos.y - w) < 4;
+    if (g_plane.kind == Kind::Boat && !a.wet && waterAt(g_plane.pos, &w) && std::fabs(g_plane.pos.y - w) < 4) a.low = a.wet = true;  // nothing solid under a boat
+    const Axes ax = g_plane.axes();
+    a.beside = 0;
+    if (a.low && lying(g_plane.kind)) {  // from the side he is at, unless there is no room there
+        a.beside = rflight::dot(sub(g_pos, ax.o), ax.x) >= 0 ? 1 : -1;
+        const auto room = [&](int s) { V p, n; return !worldHit(g_plane.e, g_plane.pos + V{0, .5, 0}, g_plane.pos + V{0, .5, 0} + ax.x * (s * (g_plane.high.x + 1.5)), &p, &n); };
+        if (!room(a.beside) && room(-a.beside)) a.beside = -a.beside;
+    }
+    a.how = !a.low ? rt::Lift::How::Air : a.beside ? rt::Lift::How::Car : rt::Lift::How::Under;
+    a.left = std::max(a.left, .5);
+    findLift(me);
+    util::log("air moves: Y held: over his head%s", !a.low ? ", in the air" : a.wet ? ", out of the water" : a.beside ? ", from its side" : ", from under it");
+}
+
 // ---- who ----
 bool standing(const Ped& p) {
     return game::exists(p) && fun::fairTarget(p) && !ENTITY::IS_ENTITY_DEAD(p) && PED::IS_PED_HUMAN(p) && !PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) && ENTITY::DOES_ENTITY_HAVE_DRAWABLE(p);
@@ -209,8 +290,8 @@ Ped pickPerson(const Ped& me, Vector3 from, Vector3 aim, double* score, V* aside
 #ifdef KEROSENE_LAB
         if (!g_labHit)
 #endif
-        if (off > 13 + 40 * clampd((14 - far_) / 11, 0, 1)) continue;
-        list.push_back({p, far_ * .3 + off * 4});
+        if (off > 13 + 9 * clampd(g_further / 300, 0, 1) + 40 * clampd((14 - far_) / 11, 0, 1)) continue;
+        list.push_back({p, softer(p, far_ * .3 + off * 4)});
     }
     std::sort(list.begin(), list.end(), [](const One& x, const One& y) { return x.score < y.score; });
 #ifdef KEROSENE_LAB
@@ -227,7 +308,7 @@ Ped pickPerson(const Ped& me, Vector3 from, Vector3 aim, double* score, V* aside
         if (!wayUp(list[i].p, c, at, aside)) { ++roof; continue; }  // a roof, a bridge
         return *score = list[i].score, list[i].p;
     }
-    if (!list.empty()) util::log("air moves: nobody to take of %d in view: %d behind something, %d off the ground, %d with no way up", int(list.size()), wall, ground, roof);
+    if (!list.empty() && !g_again) util::log("air moves: nobody to take of %d in view: %d behind something, %d off the ground, %d with no way up", int(list.size()), wall, ground, roof);
     return {};
 }
 #ifdef KEROSENE_LAB
@@ -384,13 +465,13 @@ void letManGo(const V& speed, const V& turning, bool thrown) {
 
 // ---- what is thrown, on its way ----
 // Bent a little towards what it was meant for, which may be moving. True: it is there.
-bool homing(const Entity& e, const Entity& foe, V* v, double size, double dt) {
+bool homing(const Entity& e, const Entity& foe, V* v, double size, double dt, double sent) {  // sent: how fast it was thrown, and so it stays
     if (!foe.a || !game::exists(foe)) return false;
     const V at = toSim(game::coords(e)), to = toSim(game::coords(foe));
     engine::Vec3 mn, mx;
     const double big = hitbox::bounds(game::modelOf(foe), &mn, &mx) ? std::min(9.f, std::max(mx.y - mn.y, mx.x - mn.x) * .4f) : .6;
     const V d = sub(to, at);
-    const double l = length(d), speed = std::max(length(*v), 20.);
+    const double l = length(d), speed = std::max(sent, 20.);
     if (l < big + size + speed * dt) return true;
     if (rflight::dot(d, *v) <= 0) return false;  // past it
     const double T = l / speed;
@@ -401,13 +482,10 @@ bool homing(const Entity& e, const Entity& foe, V* v, double size, double dt) {
     ENTITY::SET_ENTITY_VELOCITY(e, toGame(*v));
     return false;
 }
-void blowFoe(const Entity& foe) {
+void hitFoe(const Entity& foe) {
     if (!game::exists(foe)) return;
-    if (ENTITY::IS_ENTITY_A_VEHICLE(foe)) {
-        VEHICLE::EXPLODE_VEHICLE(foe, TRUE, FALSE, Entity{});
-        FIRE::ADD_EXPLOSION(game::coords(foe), 7, 1.f, TRUE, FALSE, .4f);
-        flightsound::playAt(flightsound::Blast, game::coords(foe), 1.f);
-    } else if (ENTITY::IS_ENTITY_A_PED(foe)) {
+    if (ENTITY::IS_ENTITY_A_VEHICLE(foe)) ENTITY::SET_ENTITY_DYNAMIC(foe, TRUE), PHYSICS::ACTIVATE_PHYSICS(foe);  // what comes flying does the rest
+    else if (ENTITY::IS_ENTITY_A_PED(foe)) {
         ENTITY::SET_ENTITY_HEALTH(foe, 0, game::me(), FALSE, FALSE);
         hero::throwAt(foe, v3(0, 0, 9), v3(4, 2, 0));
     }
@@ -421,12 +499,12 @@ void flung(const Ped& me, double dt) {
         if (!done && f.t > .1) {
             V v = velocityOf(f.who);
             const double had = length(f.was), has = length(v);
-            const bool there = homing(f.who, f.foe, &v, .5, dt);
+            const bool there = homing(f.who, f.foe, &v, .5, dt, 64);
             if (there || (f.t > .2 && had > 14 && has < had * .6) || (had > 14 && ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(f.who) && has < had - 6)) {
                 const Vector3 at = game::coords(f.who);
                 ENTITY::SET_ENTITY_HEALTH(f.who, 0, me, FALSE, FALSE);
                 flightsound::playAt(flightsound::Punch, at, 1.f, .8f), flightsound::playAt(flightsound::Wall, at, .7f, 1.1f);
-                if (there) blowFoe(f.foe);
+                if (there) hitFoe(f.foe);
                 util::log("air moves: they hit %s at %.0f m/s", there ? "what they were thrown at" : "something", had);
                 done = true;
             }
@@ -436,25 +514,46 @@ void flung(const Ped& me, double dt) {
         g_flung.erase(g_flung.begin() + i);
     }
 }
-// The vehicle is the game's from here on, at that speed. boom: it burns already; else it blows up on what it hits.
-void sendOff(const V& speed, const V& turning, bool boom, const V& spot, const Entity& foe) {
+// Thrown and whole: it goes by the game's physics and nothing of ours blows it up. It hits, bounces, rolls and slides until it
+// lies still. True: it is done with.
+template <class Fall> bool tumble(Carried& p, double dt, bool there, Fall hits, V* at, V* n) {
+    const double had = length(p.was);
+    const auto sound = [&](double hard) {
+        const float k = float(clampd(hard / 45, .15, 1)), low = float(clampd(1.1 - p.len * .02, .6, 1.05));
+        flightsound::playAt(flightsound::Crash, toGame(p.pos), k, low);
+        if (hard > 12) flightsound::playAt(flightsound::Wall, toGame(p.pos), k * .8f, low * .9f);
+    };
+    if (!p.met) {
+        g_wet = false, *n = {0, 1, 0}, *at = p.pos;
+        if (!there && !hits()) return p.left > 40;
+        p.met = true, p.metAt = p.left;
+        if (there) hitFoe(p.foe);
+        sound(std::max(had, 14.));
+        if (g_wet) for (const float side : {0.f, 3.f, -3.f}) pfx::once(fx::kSplash, toGame(*at + V{side, 0, side * .5}), 3.f);
+        else if (!there && n->y > .6 && had > 10) flightfx::hit(toGame(*at), toGame(*n), float(clampd(had / 70, .2, .9)), true, g_now);
+        util::log("air moves: what was thrown hits %s at %.0f m/s, and goes on by itself", there ? "what it was thrown at" : g_wet ? "the water" : n->y > .6 ? "the ground" : "something", had);
+        read(p, p.e), p.was = p.vel;
+        return false;
+    }
+    read(p, p.e);
+    const double has = length(p.vel);
+    if (had - has > 5 && p.left - p.metAt > .3 && ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(p.e)) sound(had - has), p.metAt = p.left;
+    p.was = p.vel, p.slow = has < 1.5 ? p.slow + dt : 0;
+    return p.slow > .8 || p.left > 25;
+}
+// The vehicle is the game's from here on, at that speed: thrown, let go of, hammered or burst through (Dev-gu, 2026-12-24: the
+// game's physics for all of it, and no blast of ours). broken: glass and metal come off it where it was hit.
+void sendOff(const V& speed, const V& turning, bool broken, const V& spot, const Entity& foe) {
     Carried p = g_plane;
     g_plane = Carried{};
     if (!p.mine || !game::exists(p.e)) return;
     p.loose = p.letGo = p.doubled = false, p.falling = p.air = true, p.has0 = false, p.looks = 0;
-    p.vel = p.was = speed, p.v = length(speed), p.turning = turning, p.dead = p.t, p.whole = !boom, p.foe = foe, p.left = 0;
-    VEHICLE::SET_VEHICLE_ENGINE_ON(p.e, FALSE, TRUE, TRUE);
-    if (boom) {
-        VEHICLE::EXPLODE_VEHICLE(p.e, TRUE, FALSE, Entity{});
-        FIRE::ADD_EXPLOSION(toGame(p.axes().out(spot)), 7, 1.f, TRUE, FALSE, 0.f);
-        light(p, spot);
-        flightsound::playAt(flightsound::Blast, toGame(p.pos), 1.f);
-    }
-    for (const uint32_t what : {fx::kTorn, fx::kGlass, fx::kMetal, fx::kShards}) burst(p, what, spot, 3.f);
-    if (g_air.move == Move::Hammer && !boom) {  // broken where the fists went in: it burns on the way down
-        const double big = clampd(p.len / 9, .8, 3);
-        start(p, fx::kSmoke, spot, float(2.4 * big)), start(p, fx::kFire, spot, float(.7 * big));
-    }
+    p.vel = p.was = p.sent = speed, p.v = length(speed), p.turning = turning, p.dead = p.t, p.whole = p.thrown = true, p.foe = foe, p.left = 0;
+    // With somebody at the stick a plane or helicopter may catch itself again.
+    const bool flown = (p.kind == Kind::Plane || p.kind == Kind::Heli) && !broken && !VEHICLE::IS_VEHICLE_SEAT_FREE(p.e, -1);
+    VEHICLE::SET_VEHICLE_ENGINE_ON(p.e, flown, TRUE, !flown);
+    tough(p.e, true);
+    if (broken) for (const uint32_t what : {fx::kTorn, fx::kGlass, fx::kMetal, fx::kShards}) burst(p, what, spot, 3.f);
     setFree(p.e, speed, turning);
     g_wrecks.push_back(p);
 }
@@ -462,7 +561,9 @@ void sendOff(const V& speed, const V& turning, bool boom, const V& spot, const E
 // ---- where it goes ----
 void aimAt(const Ped& me, const V& from) {
     AirMove& a = g_air;
-    const double speed = a.move == Move::Feet ? 52 : g_plane.len > 24 ? 105 : 74;
+    // What was swung round first goes a good deal faster than what he throws from standing: the lock reaches far.
+    const bool swung = a.move == Move::Feet || a.move == Move::Tail;
+    const double speed = a.move == Move::Feet ? 64 : (g_plane.len > 24 ? 105 : 74) * (swung ? 1.25 : 1);
     const Entity mine = a.move == Move::Feet ? Entity(a.who) : Entity(g_plane.e);
     Entity e;
     Vector3 at;
@@ -477,7 +578,7 @@ void aimAt(const Ped& me, const V& from) {
     } else {
         a.foe = Entity{};
         Vector3 h, n;
-        V to = g_lookFrom + g_lookTo * 260;
+        V to = g_lookFrom + g_lookTo * (swung ? 360 : 260);
         const V start = g_lookFrom + g_lookTo * std::max(2., rflight::dot(sub(from, g_lookFrom), g_lookTo));
         if (game::rayHit(toGame(start), toGame(to), 1, me, nullptr, &h, &n)) to = toSim(h);
         d = sub(to, from), T = length(d) / speed;
@@ -495,13 +596,17 @@ V driveOf(const Ped& me, const V& at, double room) {  // flying on with it, neve
 }
 
 // ---- beginning, and being done ----
-void stopSearch() { if (g_air.search) g_air.search->dropped = true, g_air.search.reset(); }
+void stopSearch() {
+    if (g_air.search) g_air.search->dropped = true, g_air.search.reset();
+    if (g_air.feel) g_air.feel->dropped = true, g_air.feel.reset();
+}
 void dropAll(const V& speed) {  // whatever he has is let go of, as it is
     AirMove& a = g_air;
     stopSearch();
     if (a.man) letManGo(speed, {}, false);
     if (g_plane.mine) {
         if (a.move == Move::Tail && a.tow.has) sendOff(speed, a.tow.spun, false, a.tail.o, Entity{});
+        else if (a.move == Move::Lift && a.at == Doing::Act && a.lift.phase != rt::Lift::Phase::Air) sendOff(speed, {}, false, a.spots.o, Entity{});
         else leave();
     }
     g_plane = Carried{};
@@ -524,6 +629,34 @@ void flyOff(rflight::Sim& sim, const double* x, const double* v, const V& hips, 
 // About the top of the hull, as long as nothing was met: a plane's box goes up to the tip of its fin, metres over that.
 double topOf(const Carried& p) { return p.kind == Kind::Plane ? p.low.y + .6 * (p.high.y - p.low.y) : p.high.y; }
 
+// The ring in the world round what X, Y, A and B would take now. One of the two kinds is looked for at a time, as it takes a few rays.
+void seekAir(const Ped& me, Vector3 from, Vector3 aim, bool shown) {
+    Soft& s = g_soft;
+    if (g_now < s.at || g_now - s.at > 1) s = Soft{};
+    s.at = g_now;
+    if (g_now >= s.next || g_now < s.next - 1) {
+        s.next = g_now + .07, s.turn ^= 1;
+        const bool was = g_again;
+        g_again = true;  // nothing for the log
+        s.best[s.turn] = {}, s.score[s.turn] = 1e9;
+        V aside;
+        if (s.turn ? g_people : g_moves || g_on) s.best[s.turn] = s.turn ? Entity(pickPerson(me, from, aim, &s.score[1], &aside)) : pick(me, from, aim, &s.score[0]);
+        g_again = was;
+        const int k = s.best[1].valid() && s.score[1] <= s.score[0] ? 1 : 0;
+        if (!(s.best[k] == s.e) && s.best[k].valid() && shown && g_ring) flightsound::play(flightsound::Step, .12f, 1.9f);
+#ifdef KEROSENE_LAB
+        if (!(s.best[k] == s.e)) util::log("lab: ring: %s %llx, %.0f m off, scores %.1f vehicle %.1f person", s.best[k].valid() ? k ? "person" : "vehicle" : "nothing", (unsigned long long)s.best[k].a, s.best[k].valid() ? length(sub(toSim(game::coords(s.best[k])), toSim(from))) : 0., s.score[0], s.score[1]);
+#endif
+        s.e = s.best[k], s.person = k == 1;
+    }
+    if (!shown || !g_ring || !s.e.valid() || !game::exists(s.e)) return;
+    if (s.person) return laser::ring(game::coords(s.e), 1.f, 0.f);
+    engine::Vec3 mn, mx;
+    if (!hitbox::bounds(game::modelOf(s.e), &mn, &mx)) return;
+    const V box{mx.x - mn.x, mx.z - mn.z, mx.y - mn.y};
+    laser::ring(game::offset(s.e, (mn.x + mx.x) / 2, (mn.y + mx.y) / 2, (mn.z + mx.z) / 2), float(clampd(length({box.x, box.y, box.z * .5}) * .5, 1, 9)), 0.f);
+}
+
 bool startAir(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips) {
     if (airBusy() || g_stage != Stage::Off || sim.ground) return false;
     double far1 = 1e9, far2 = 1e9;
@@ -534,7 +667,7 @@ bool startAir(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& 
     if (b == Button::X ? g_on && who.valid() : g_moves) e = pick(me, from, aim, &far2);
     const bool person = who.valid() && far1 <= far2;
     if (!person && (b == Button::X || !e.valid())) {
-        if (g_moves && !e.valid()) {  // why nothing was taken, for whoever asks
+        if (g_moves && !e.valid() && !g_again) {  // why nothing was taken, for whoever asks
             double least = 999, far_ = 0;
             Vehicle one;
             for (const Vehicle& v : game::nearbyVehicles(110, 64)) {
@@ -630,6 +763,34 @@ bool target(const Ped& me, V* to, V* speed, V* base) {
         if (!a.behind) a.behind = true, a.left = std::max(a.left, clampd(length(sub(r, *to)) / 40 + .35, .4, 2.2));
         return a.known;
     }
+    if (a.move == Move::Lift) {
+        const double k = g_k;
+        using H = rt::Lift::How;
+        if (a.how == H::Air) {
+            a.f.yaw = std::atan2(ax.z.x, ax.z.z);
+            const V o = a.spotted ? a.spots.o : V{0, g_plane.low.y, 0};
+            a.f.o = ax.out(o);
+            *to = V{0, -2.1, -1.1} * k, *speed = {0, 3.4, 3};
+            const V r = a.f.in(g_pos);
+            const double belly = g_plane.low.y - o.y;
+            if (!a.behind && r.y > belly - .9) {  // from above, or beside it: down round its tail, and in from below
+                *to = {a.side * .8, belly - 2.4, std::max(g_plane.low.z - o.z - 1.5, -11.)}, *speed = {0, -2, 9};
+                if (r.z > to->z + 1) *to = {a.side * (std::min(g_plane.high.x, 4.) + 1.6), belly - 1.6, std::min(r.z, 0.)}, *speed = {0, -7, 0};
+                return false;
+            }
+            if (!a.behind) a.behind = true, a.left = std::max(a.left, clampd(length(sub(r, *to)) / 34 + .3, .4, 2.2));
+            return a.spotted;
+        }
+        const V in = a.beside ? ax.x * -a.beside : ax.z, mid = ax.out({a.spots.o.x, 0, a.spots.o.z});
+        a.f.yaw = std::atan2(in.x, in.z), a.f.o = {mid.x, a.floorY, mid.z};
+        if (a.how == H::Car) return *to = V{0, 1.25 * k, -(a.spots.wide + .95 * k)}, *speed = {0, -4.6, 3.4}, a.spotted;
+        const double base = ax.out({a.spots.o.x, a.spots.under, a.spots.o.z}).y - a.floorY, edge = -(a.beside ? a.spots.wide : a.spots.o.z - g_plane.low.z) - 1.3;
+        *to = {0, std::max(.7 * k, base - .75 * k), -1.5 * k}, *speed = {0, -1, 7};
+        const V r = a.f.in(g_pos);
+        if (!a.behind && (r.z > edge + .8 || r.y > base + .6)) return *to = {0, .9 * k, edge}, *speed = {0, -4, 8}, r.z > edge - 1.5 && r.y < 2.2 && r.z < edge + 1 ? a.behind = true, false : false;
+        if (!a.behind) a.behind = true, a.left = std::max(a.left, clampd(length(sub(r, *to)) / 24 + .2, .35, 2.));
+        return a.spotted;
+    }
     a.f.o = ax.out(a.spot);
     if (a.left > .25) {
         const V d = sub(a.f.o, g_pos);
@@ -659,6 +820,88 @@ void showPose(const rflight::Body& bones, const Q& root, const V& hips, Show* sh
     show->turn = rflight::mul(F, root), show->hips = g_air.f.out(hips);
 }
 
+// Flying on with it, or walking under it: up along the way he looks, never into something.
+V liftDrive(const Ped& me, const V& at) {
+    const double ahead = rflight::dot(unit({g_lookTo.x, 0, g_lookTo.z}), {g_drive.x, 0, g_drive.z});
+    V v = g_drive * 42.;
+    if (std::fabs(g_lookTo.y) > .2 || g_air.lift.on < .5) v.y += ahead * clampd(g_lookTo.y, -.9, .9) * 42;
+    if (const double l = length(v); l > 42) v = v * (42 / l);
+    V p, n;
+    const double room = clampd(g_plane.len * .45, 2.5, 9);
+    for (int i = 0; i < 2; ++i) {  // along a wall, not through it
+        const double l = length(v);
+        if (l < .5 || !worldHit(g_plane.e, at, at + v * (1.1 + room / l), &p, &n)) break;
+        const double near_ = clampd((length(sub(p, at)) - room) / (l * 1.1), 0, 1);
+        v = v + n * (-std::min(0., rflight::dot(v, n)) * (1 - near_ * .8));
+    }
+    (void)me;
+    return v;
+}
+void liftStep(const Ped& me, double dt) {
+    AirMove& a = g_air;
+    rt::Lift& w = a.lift;
+    using P = rt::Lift::Phase;
+    const P was = w.phase;
+    rt::Lift::World e;
+    if (was == P::Air) e.at = a.f.in(g_plane.pos), e.turn = a.f.turnIn(g_plane.q), e.speed = a.f.dirIn(g_plane.vel);
+    if (w.held()) {
+        const V at = a.f.out(w.C), drive = liftDrive(me, at);
+        aimAt(me, at);
+        if (a.gently) a.foe = Entity{}, a.aimYaw = a.f.yaw + w.th, a.aimUp = 0, a.goAt = V{std::sin(a.aimYaw), 0, std::cos(a.aimYaw)} * 4.5 + V{0, 1.2, 0};
+        w.aim(a.aimYaw - a.f.yaw, a.aimUp);
+        e.drive = a.f.dirIn(drive);
+        if (std::hypot(drive.x, drive.z) > 1) e.faces = true, e.face = std::atan2(drive.x, drive.z) - a.f.yaw;
+    }
+    if (was != P::Air) {  // the ground he would stand on
+        const V c = a.f.out(w.hips);
+        V p, n;
+        if (!a.wet || !w.taking()) e.ground = worldHit(g_plane.e, c + V{0, .5, 0}, c + V{0, -4, 0}, &p, &n) && !g_wet && n.y > .5;
+        if (e.ground) e.floor = p.y - a.f.o.y;
+        if (w.taking()) e.ground = true, e.floor = 0;
+    }
+    w.step(dt, e);
+    const int ev = w.events;
+    w.build(dt, e.floor);
+    if (w.phase != P::Air && w.phase != P::Gone) {
+        const V p0 = g_plane.pos;
+        g_plane.pos = a.f.out(w.p), g_plane.q = rflight::mul(a.f.q(), w.q), g_plane.vel = w.held() ? a.f.dir(w.Cv) : sub(g_plane.pos, p0) * (1 / std::max(dt, 1e-3)), g_plane.v = length(g_plane.vel);
+        const V z = rot(g_plane.q, {0, 0, 1});
+        g_plane.yaw = std::atan2(z.x, z.z) / kD, g_plane.t += dt, g_plane.air = true;
+    }
+    const V feet = a.f.out({w.hips.x, e.floor, w.hips.z});
+    const auto dust = [&](float k) { if (e.ground && !a.wet) flightfx::softly(toGame(feet), v3(0, 0, 1), k, g_now); };
+    if (ev & rt::l_land) dust(.3f), flightsound::play(flightsound::Land, .5f, 1.1f), rumble(.5, 140), g_shake = std::max(g_shake, .3);
+    if (ev & rt::l_grab) flightsound::play(flightsound::Car, .45f, 1.1f), rumble(.4, 120);
+    if (ev & rt::l_heave) flightsound::play(flightsound::Whoosh, .9f, .75f), flightsound::play(flightsound::Car, .5f, .75f), rumble(.8, 260), dust(.45f);
+    if (ev & rt::l_caught) {  // all of its weight on both hands
+        const float heavy = float(clampd(.55 + .35 * w.big, .5, 1));
+        flightsound::play(flightsound::Car, .9f, .8f), flightsound::play(flightsound::Wall, .6f * heavy, .7f), rumble(1, 260), g_shake = std::max(g_shake, .45 + .3 * w.big);
+        if (e.ground && !a.wet) flightfx::hit(toGame(feet), v3(0, 0, 1), .22f + .16f * heavy, true, g_now);
+        if (g_plane.kind == Kind::Plane || g_plane.kind == Kind::Heli) VEHICLE::SET_VEHICLE_ENGINE_ON(g_plane.e, FALSE, TRUE, TRUE);
+    }
+    if (w.trod && w.held() && w.A > .3) {  // every step with all that weight on it
+        const float heavy = float(clampd(.4 + .4 * w.big, .4, 1));
+        flightsound::play(flightsound::Step, .35f + .45f * heavy, 1.05f - .35f * heavy), rumble(.12 + .3 * heavy, 60);
+        if (w.big > .25) g_shake = std::max(g_shake, .05 + .12 * heavy), flightfx::softly(toGame(feet), v3(0, 0, 1), .1f + .12f * heavy, g_now);
+    }
+    if (ev & rt::l_held) util::log("air moves: over his head after %.2f s, hands %.3f m short, %.1f m up%s", g_t, w.gap, w.C.y, e.ground ? ", standing" : "");
+    if (ev & rt::l_hurl) flightsound::play(flightsound::Whoosh, 1.f, .7f), rumble(.6, 120);
+    if (ev & rt::l_thrown) {
+        const V spin = a.f.dir(V{1.1, .1, .25} * w.B);
+        if (a.gently) {  // put down in front of him
+            Carried p = g_plane;
+            g_plane = Carried{};
+            setFree(p.e, a.goAt, spin * .1), p.vel = a.goAt, letFly(p);
+            g_last = "put a vehicle down";
+        } else {
+            flightsound::play(flightsound::TakeOff, .7f, .8f), rumble(1, 260), g_shake = std::max(g_shake, .5);
+            util::log("air moves: thrown from overhead at %.0f m/s%s", length(a.goAt), a.foe.a ? ", at what the ring is on" : "");
+            sendOff(a.goAt, spin, false, a.spots.o, a.foe);
+            g_last = "threw a vehicle from over his head";
+        }
+    }
+}
+
 // One step of what he is doing. Returns what happened in it.
 void actStep(const Ped& me, double dt, const Buttons& in, rflight::Sim& sim) {
     AirMove& a = g_air;
@@ -667,7 +910,7 @@ void actStep(const Ped& me, double dt, const Buttons& in, rflight::Sim& sim) {
         else a.av = a.av * std::exp(-2.2 * dt), a.f.o = a.f.o + a.av * dt;
         a.act.step(dt);
         if (a.act.events & rt::e_hit) {
-            a.hit = a.turn = true;
+            a.hit = true;
             const V at = a.spot, there = g_plane.axes().out(at);
             const double heavy = clampd(g_plane.len / 9, .8, 3);
             g_shake = std::max(g_shake, 1.), rumble(1, 420);
@@ -681,12 +924,16 @@ void actStep(const Ped& me, double dt, const Buttons& in, rflight::Sim& sim) {
                 double y;
                 const bool down = a.low && groundOf(g_plane.e, g_plane.pos + V{0, g_plane.low.y + .6, 0}, &y);
                 if (down) flightfx::hit(toGame({there.x, y, there.z}), v3(0, 0, 1), .8f, true, g_now);
-                sendOff(down ? V{g_plane.vel.x * .2, -4, g_plane.vel.z * .2} : V{g_plane.vel.x, -64, g_plane.vel.z * .8}, a.f.dir({.5, .25, -.3}) * (1 / heavy), down, at, Entity{});
+                const bool flies = !down && (g_plane.kind == Kind::Plane || g_plane.kind == Kind::Heli);  // these take a far harder blow to bring down
+                const Entity e = g_plane.e;
+                sendOff(down ? V{g_plane.vel.x * .2, -14, g_plane.vel.z * .2} : flies ? V{g_plane.vel.x * .6, -105, g_plane.vel.z * .6} : V{g_plane.vel.x, -64, g_plane.vel.z * .8}, a.f.dir({flies ? .9 : .5, .25, -.3}) * (1 / heavy), true, at, Entity{});
+                if (flies && !g_wrecks.empty() && g_wrecks.back().e == e) g_wrecks.back().slam = 115;
                 g_last = "hammered a vehicle down";
             }
         }
         return;
     }
+    if (a.move == Move::Lift) return liftStep(me, dt);
     if (a.move == Move::Tail) {
         rt::Tow& w = a.tow;
         using P = rt::Swing::Phase;
@@ -812,6 +1059,30 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
         dropAll({}), endAir();
         return false;
     }
+    a.held &= in.hold;
+    if (a.upAt >= 0 && now - a.upAt < kTap) g_drive.y = 0;
+    if (a.at == Doing::Come && a.move == Move::Tail && a.held && a.t >= kTap) overHead(me);
+    if (a.at == Doing::Act && a.move == Move::Lift && a.lift.held()) {
+        // Space is both Up and Let Go: tapped it lets go, held he goes up.
+        bool letGo = in.jump && !(in.up && !a.upWas);
+        if (in.jump && !letGo) a.upAt = now;
+        if (a.upAt >= 0 && !in.up) letGo |= now - a.upAt < kTap, a.upAt = -1;
+        if (letGo && a.lift.phase == rt::Lift::Phase::Hold) {
+            if (a.lift.on > .5) a.gently = true, a.lift.toss(a.lift.th, 0), util::log("air moves: puts it down");
+            else {
+                const V v = g_plane.vel;
+                rt::Lift& w = a.lift;
+                util::log("air moves: let go of it");
+                showPose(w.bones, w.root, w.hips, show);
+                const V at = a.f.out(w.hips);
+                a.last = show->body, a.lastTurn = show->turn, a.lastPos = at;
+                flyOff(sim, w.x, w.v, at, v, a.f.yaw + w.th, w.lean.x);
+                dropAll(v);
+                a.at = Doing::Out;
+            }
+        } else if ((in.y || in.x) && a.lift.phase == rt::Lift::Phase::Hold) aimAt(me, a.f.out(a.lift.C)), a.lift.toss(a.aimYaw - a.f.yaw, a.aimUp);
+    }
+    a.upWas = in.up;
     if (a.at == Doing::Act && sw && sw->phase != P::Gone && sw->phase != P::Catch) {
         if (in.jump) {  // just let go
             const V v = a.move == Move::Tail ? g_plane.vel : V{};
@@ -827,7 +1098,8 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
         else if (in.y && sw->phase == P::Hold && !a.go) sw->spin();
         else if ((in.y && sw->phase == P::Round) || in.x) a.go = true;
     }
-    if (a.at == Doing::Come && vehicle && a.move == Move::Tail) findTail(me);
+    if (a.at == Doing::Come && a.move == Move::Tail) findTail(me);
+    if (a.at == Doing::Come && a.move == Move::Lift) findLift(me);
     if (g_plane.mine && g_plane.loose) {
         const double yaw = g_plane.yaw;
         read(g_plane, g_plane.e), g_plane.turned = std::remainder(g_plane.yaw - yaw, 360.) * kD;
@@ -836,7 +1108,7 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
     for (double rest = dt_; rest > 1e-6;) {
         const double dt = std::min(rest, 1. / 60);
         rest -= dt, g_t += dt, a.t += dt;
-        if (g_plane.mine && !(a.at == Doing::Act && a.move == Move::Tail && a.tow.has)) drift(g_plane, dt);
+        if (g_plane.mine && !(a.at == Doing::Act && ((a.move == Move::Tail && a.tow.has) || (a.move == Move::Lift && a.lift.phase != rt::Lift::Phase::Air)))) drift(g_plane, dt);
         if (a.at == Doing::Come) {
             g_pos = g_pos + g_vel * dt;
             g_pos.y = std::max(g_pos.y, sim.floor + .7);
@@ -848,7 +1120,12 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
                 a.left = std::max(a.left, .3);
                 if (a.move == Move::Tail && a.behind && (a.waited += dt) > 4) util::log("air moves: no end found in time, after %d rays: the edge of its box", a.search ? a.search->rays : 0), a.tail = boxTail(g_plane), a.known = a.checked = true, stopSearch();
             }
-            if (vehicle && a.move != Move::Tail && !a.felt && a.left <= .3 && a.left > .08) a.felt = feelSpot(me);
+            if (a.move == Move::Lift && !clear && a.behind && (a.waited += dt) > 3) {  // nothing found in time: its box
+                stopSearch();
+                rt::liftOf([](const V&, const V&, Hit*) { return false; }, g_plane.low, g_plane.high, a.beside, g_rig, &a.spots), a.spotted = true, chooseLift();
+                util::log("air moves: no place for his hands found in time: the bottom of its box");
+            }
+            if (vehicle && a.move != Move::Tail && a.move != Move::Lift && !a.felt && a.left <= .3 && a.left > .08) a.felt = feelSpot(me);
             // The blow comes when he is there, not when the time is up: out of a boost he may still be far off, or much too fast.
             if (const double off = length(sub(r, to)), over = length(sub(v, speed)); a.left <= .5 / 60 && a.late < 3 && (off > 5 || over > 45)) {
                 if (a.late == 0) util::log("air moves: not there yet: %.0f m off, %.0f m/s too fast", off, over);
@@ -857,11 +1134,18 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
             }
             if (a.left <= .5 / 60) {
                 double x[kJoints];
-                const double w = a.move == Move::Tail ? 1 : byVehicle(a.move) ? 0 : .8;
-                rt::armedFor(sim.fl.x, w, a.move == Move::Tail ? rt::kReaching : rt::kComing, a.move == Move::Tail, x);
-                const rt::From from{x, sim.fl.v, a.f.turnIn(heading(sim.yaw, sim.fl.tilt, sim.fl.bank)), r, v};
+                const double w = a.move == Move::Tail || (a.move == Move::Lift && a.how == rt::Lift::How::Air) ? 1 : byVehicle(a.move) ? 0 : .8;
+                rt::armedFor(sim.fl.x, w, vehicle ? rt::kReaching : rt::kComing, vehicle, x);
+                rt::From from{x, sim.fl.v, a.f.turnIn(heading(sim.yaw, sim.fl.tilt, sim.fl.bank)), r, v};
                 a.at = Doing::Act;
-                if (a.move == Move::Tail) {
+                if (a.move == Move::Lift) {
+                    if (g_plane.loose) g_plane.loose = false, g_plane.t = 0;
+                    if (a.how == rt::Lift::How::Air) a.f.o = g_plane.pos, from.hips = a.f.in(g_pos);
+                    else VEHICLE::SET_VEHICLE_ENGINE_ON(g_plane.e, FALSE, TRUE, TRUE);
+                    const double base_ = a.how == rt::Lift::How::Air ? 0 : g_plane.axes().out({a.spots.o.x, a.spots.under, a.spots.o.z}).y - a.floorY;
+                    a.lift.of(g_rig), a.lift.take(a.how, a.spots, base_, a.f.in(g_plane.pos), a.f.turnIn(g_plane.q), from, a.wet);
+                    util::log("air moves: hands to it: %s, its underside %.2f m up, %.1f m long, from %.2f %.2f %.2f at %.1f m/s", a.how == rt::Lift::How::Car ? "by its side" : a.how == rt::Lift::How::Under ? "from under it" : "in the air", base_, a.spots.long_, r.x, r.y, r.z, length(v));
+                } else if (a.move == Move::Tail) {
                     if (g_plane.loose) g_plane.loose = false, g_plane.t = 0, sit(g_plane);
                     a.f.o = g_plane.pos;
                     a.tow.begin(g_rig, a.tail, from), a.tow.sw.flat = a.low ? 1 : 0;
@@ -930,6 +1214,8 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
                     flyOff(sim, a.act.x, a.act.v, show->hips, a.av + a.f.dir(a.act.hv), a.f.yaw + a.act.yaw, a.act.tilt(0));
                     a.at = Doing::Out;
                 }
+            } else if (a.move == Move::Lift) {
+                showPose(a.lift.bones, a.lift.root, a.lift.hips, show);
             } else if (a.move == Move::Tail) {
                 showPose(a.tow.sw.bones, a.tow.sw.root, a.tow.sw.hips, show);
             } else {
@@ -942,6 +1228,7 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
                     a.at = Doing::Out;
                 }
             }
+            if (a.move == Move::Lift && a.lift.phase == rt::Lift::Phase::Gone && a.lift.t > (a.lift.on > .5 ? .5 : kAfterThrow)) flyOff(sim, a.lift.x, a.lift.v, show->hips, a.f.dir(a.lift.slip), a.f.yaw + a.lift.th, a.lift.lean.x);
             if (sw && sw->phase == P::Gone && sw->t > kAfterThrow) flyOff(sim, sw->x, sw->v, show->hips, a.f.dir(sw->slip), a.f.yaw + sw->th, sw->lean.x);
         }
     }
@@ -949,6 +1236,8 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
     if (g_plane.mine) {
         if (a.at == Doing::Act && a.move == Move::Tail && a.tow.has) {
             if (!carried) g_plane.air = true;
+            place(g_plane), burnOn(g_plane);
+        } else if (a.at == Doing::Act && a.move == Move::Lift && a.lift.phase != rt::Lift::Phase::Air) {
             place(g_plane), burnOn(g_plane);
         } else if (g_plane.air && a.at == Doing::Come && !lookOut(g_plane, dt_, true)) {
             dropAll({}), endAir();
@@ -960,8 +1249,9 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
     // --- how that looks from here
     if (a.at == Doing::Come) {
         double x[kJoints];
-        const double w = a.move == Move::Tail ? (a.behind ? rfight::ease(1 - (a.left - .05) / .45) : 0) : vehicle ? 0 : .8 * rt::soft3(1 - (a.left - .02) / .3);
-        rt::armedFor(sim.fl.x, clampd(w, 0, 1), a.move == Move::Tail ? rt::kReaching : rt::kComing, a.move == Move::Tail, x);
+        const bool reach = a.move == Move::Tail || (a.move == Move::Lift && a.how == rt::Lift::How::Air);
+        const double w = reach ? (a.behind ? rfight::ease(1 - (a.left - .05) / .45) : 0) : vehicle ? 0 : .8 * rt::soft3(1 - (a.left - .02) / .3);
+        rt::armedFor(sim.fl.x, clampd(w, 0, 1), reach ? rt::kReaching : rt::kComing, reach, x);
         rflight::solve(x, show->body);
         show->turn = heading(sim.yaw, sim.fl.tilt, sim.fl.bank), show->hips = g_pos + V{0, sim.fl.bob, 0};
         const Vector3 at = vehicle ? toGame(g_plane.axes().out((g_plane.high + g_plane.low) * .5)) : game::coords(a.who);
@@ -990,23 +1280,27 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
     const double L = g_plane.mine ? g_plane.len : 4, big = clampd((L - 6) / 30, 0, 1);
     view->tumbling = false, view->clear = true, view->plane = Entity{}, view->yawAlong = 0, view->shake = g_shake, g_shake = 0;
     view->middle = toGame(show->hips);
-    double az = -60, el = 8, back = 5;
-    view->quick = 1;
-    if (a.at == Doing::Come && a.move == Move::Hammer && !a.low) az = 40, el = 30, back = 10 + 3 * big;  // he and the whole of its roof
-    else if (a.at == Doing::Come) az = byVehicle(a.move) ? 24 : -34, el = 11, back = 5;
+    using P = rt::Swing::Phase;
+    double back = 5;  // only how far back: where it looks stays yours
+    if (a.at == Doing::Come && a.move == Move::Hammer && !a.low) back = 10 + 3 * big;  // he and the whole of its roof
+    else if (a.move == Move::Lift) back = (a.at == Doing::Come || a.lift.phase != rt::Lift::Phase::Gone ? 6.2 : 7) + clampd(L * .34, 1, 12);  // far enough by the time it is over him
+    else if (a.at == Doing::Come) back = 5;
     else if (a.move == Move::Tail) {
         const bool round = a.tow.sw.phase == P::Wind || a.tow.sw.phase == P::Round;
-        az = -56, el = 10, back = a.tow.sw.phase == P::Gone ? 7 + 4 * big : round ? 5.5 + L * .95 : 6 + L * .28;
-    } else if (a.move == Move::Feet) az = -62, el = 9, back = a.nab.phase == rt::Nab::Phase::Swing ? 7 : 5.2;
-    else if (a.move == Move::Swat) az = -70, el = 5, back = a.nab.act.t > 1 ? 3.7 : 5.2;
-    else if (a.move == Move::Ram) {  // once he is through: along his way, he flies on at once
-        if (!a.hit) az = 50, el = 9, back = 8.5;
-        else az = 30, el = 9, back = 10;
-    } else if (a.hit && !a.low) az = 72, el = a.at == Doing::Act ? 52 : 26, back = 8.5 + 3 * big;  // after it, down
-    else if (!a.low) az = 60, el = 30, back = 10 + 3 * big;
-    else az = 72, el = 8, back = 6.8;
-    view->again = a.turn, a.turn = false;
-    view->yaw = a.f.yaw + az * kD, view->pitch = -el * kD, view->back = back;
+        back = a.tow.sw.phase == P::Gone ? 7 + 4 * big : round ? 5.5 + L * .95 : 6 + L * .28;
+    } else if (a.move == Move::Feet) back = a.nab.phase == rt::Nab::Phase::Swing ? 7 : 5.2;
+    else if (a.move == Move::Swat) back = 5.2;
+    else if (a.move == Move::Ram) back = a.hit ? 10 : 8.5;
+    else back = a.low ? 6.8 : (a.hit ? 8.5 : 10) + 3 * big;
+    if (a.at == Doing::Act && g_plane.mine && (a.move == Move::Lift || a.move == Move::Tail)) {  // never from inside what he holds
+        const Axes h = g_plane.axes();
+        const auto inside = [&](double d) {
+            const V q = h.in(sub(show->hips + g_lookTo * -d, h.o));
+            return q.x > g_plane.low.x - .6 && q.x < g_plane.high.x + .6 && q.y > g_plane.low.y - .6 && q.y < g_plane.high.y + .6 && q.z > g_plane.low.z - .6 && q.z < g_plane.high.z + .6;
+        };
+        for (double d = back; d < back + 40; d += 1) if (inside(d)) back = d + 1.5;
+    }
+    view->back = back;
     if (a.after > kOver) {
         dropAll({});
         sim.vel = g_vel, sim.acc = g_fast, sim.ground = false, sim.lift = 0, sim.boostWas = 0;
@@ -1018,7 +1312,7 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
 bool airEnding() {  // its blow is done: a press from here on is for the next one
     const AirMove& a = g_air;
     using P = rt::Swing::Phase;
-    return a.at == Doing::Out || (a.at == Doing::Act && (a.hit || a.nab.headless || (a.move == Move::Tail && a.tow.sw.phase == P::Gone) || (a.move == Move::Feet && a.nab.phase == rt::Nab::Phase::Swing && a.nab.sw.phase == P::Gone)));
+    return a.at == Doing::Out || (a.at == Doing::Act && (a.hit || a.nab.headless || (a.move == Move::Tail && a.tow.sw.phase == P::Gone) || (a.move == Move::Lift && a.lift.phase == rt::Lift::Phase::Gone) || (a.move == Move::Feet && a.nab.phase == rt::Nab::Phase::Swing && a.nab.sw.phase == P::Gone)));
 }
 void resetAir() {
     if (airBusy()) dropAll({});
@@ -1031,6 +1325,7 @@ bool airHolds(Entity* what) {  // something in his hands that can be thrown
     const AirMove& a = g_air;
     if (a.at != Doing::Act) return false;
     if (a.move == Move::Tail && a.tow.has && g_plane.mine) return *what = g_plane.e, true;
+    if (a.move == Move::Lift && a.lift.held() && g_plane.mine) return *what = g_plane.e, true;
     if (a.move == Move::Feet && a.man && a.nab.phase == rt::Nab::Phase::Swing) return *what = a.who, true;
     return false;
 }

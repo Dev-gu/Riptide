@@ -691,7 +691,7 @@ std::string howToFly();
 void labState();
 }  // namespace rfly
 namespace flightfx {
-struct Settings { bool dust = true, cracks = true, rubble = true; bool spray = true; float dustAmount = 1.f; int crackLook = 0; };  // crackLook: 0 soft dark cracks, 1 sharp lines, 2 shards only
+struct Settings { bool boom = true, dust = true, cracks = true, rubble = true; bool spray = true; float dustAmount = 1.f; int crackLook = 0; };  // crackLook: 0 soft dark cracks, 1 sharp lines, 2 shards only
 Settings& settings();
 void ready(Vector3 at);    // a take-off, or a fight: what a landing needs is loaded and made, out of sight
 void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float crack = -1);  // dust, and cracks from a landing over .4
@@ -732,6 +732,9 @@ struct Ring {
 };
 void ring(const Ring& r);
 void ring(const Vector3& at, float radius, float fill);  // the same for anything else, for this frame: it fades out once this is no longer called
+// The cone of cloud round somebody who breaks the sound barrier: every frame of it, before tick(). way: a unit vector; age: s since. Needs what the beams need.
+void boom(const Vector3& at, const Vector3& way, float age);
+constexpr float kBoom = 1.9f;  // s it lasts
 void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt, bool along = false);
 void burn(Vector3 hit, Vector3 normal, double now);  // every frame they burn what doesn't move
 void clear();
@@ -739,7 +742,7 @@ std::string state();
 void labDump();
 }  // namespace laser
 namespace flightsound {
-enum Sound { Whoosh, TakeOff, Land, Wall, Step, Punch, Car, Crash, Glass, Clap, Blast, kSounds };  // each has takes: Riptide.rc
+enum Sound { Whoosh, TakeOff, Land, Wall, Step, Punch, Car, Crash, Glass, Clap, Blast, Boom, kSounds };  // each has takes: Riptide.rc
 extern float g_volume;      // 0-2, the menu's Flight Sounds
 void ready();               // starts the player, once, in the background
 void play(Sound which, float volume, float rate = 1.f);  // your own: always near

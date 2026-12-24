@@ -186,7 +186,7 @@ public:
         rflight::Side& b = all.side[s];
         const Q rel = mul(conj(b.calf), b.foot), tor = mul(conj(b.calf), b.toe);
         b.thigh = nlerp(b.thigh, thigh, how), b.calf = nlerp(b.calf, calf, how);
-        b.foot = mul(b.calf, nlerp(rel, ankled(mul(conj(calf), foot)), how)), b.toe = mul(b.calf, nlerp(tor, mul(conj(calf), turnY(yaw)), how));
+        b.foot = mul(b.calf, nlerp(rel, ankled(mul(conj(calf), foot)), how)), b.toe = mul(b.calf, nlerp(tor, mul(conj(calf), heel < 0 ? foot : turnY(yaw)), how));
     }
     // Hands and forearms that hold nothing come after what swings them (rfight.h has the same).
     void trail(double dt) {

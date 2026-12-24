@@ -25,7 +25,7 @@ constexpr int kRate = 48000, kSlice = kRate / 10, kSlices = 8;
 // whoosh or a landing plays, and sounds on top of each other are each a little quieter. The app has the same (sound.js).
 constexpr float kRoom = .62f, kStepBack = .45f, kTogether = .6f;
 constexpr int kFirst = 2001;  // Riptide.rc: 2001 wind, 2002 rush, 2003 the laser, then the takes of each Sound in turn
-constexpr int kTakes[] = {3, 1, 3, 2, 2, 4, 3, 2, 3, 2, 2};  // as many as Riptide.rc has of each
+constexpr int kTakes[] = {3, 1, 3, 2, 2, 4, 3, 2, 3, 2, 2, 2};  // as many as Riptide.rc has of each
 static_assert(std::size(kTakes) == size_t(kSounds));
 constexpr int takesBefore(int s) { return s ? takesBefore(s - 1) + kTakes[s - 1] : 0; }
 constexpr int kClips = 3 + takesBefore(kSounds);
@@ -175,7 +175,8 @@ void start(Sound which, float volume, float rate, const Way& way) {
     b.Flags = XAUDIO2_END_OF_STREAM, b.AudioBytes = c.n * c.ch * 2, b.pAudioData = reinterpret_cast<const BYTE*>(c.at);
     if (SUCCEEDED(v->SubmitSourceBuffer(&b))) v->Start(), g_back = std::fmax(g_back, way.loud);
 #ifdef KEROSENE_LAB
-    static const char* const kName[] = {"Whoosh", "TakeOff", "Land", "Wall", "Step", "Punch", "Car", "Crash", "Glass", "Clap", "Blast"};
+    static const char* const kName[] = {"Whoosh", "TakeOff", "Land", "Wall", "Step", "Punch", "Car", "Crash", "Glass", "Clap", "Blast", "Boom"};
+    static_assert(std::size(kName) == size_t(kSounds));
     util::log("lab: sound %s %d at %.2f, rate %.2f, side %.2f, dull %.2f, %.2f s late", kName[which], take + 1, volume, rate, way.side, way.cut, way.late);
 #endif
 }

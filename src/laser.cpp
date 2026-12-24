@@ -35,7 +35,7 @@ float len(Vector3 a) { return std::sqrt(dot(a, a)); }
 struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 constexpr int kTrail = 64;
 struct Numbers {
-    F4 right, up, fwd, size, grid, eye[2], hit, normal, look, cloud, count, ring, ringSize, ringMore, trail[kTrail];
+    F4 right, up, fwd, size, grid, eye[2], hit, normal, look, cloud, count, ring, ringSize, ringMore, boom, boomWay, trail[kTrail];
 };
 F4 f4(Vector3 v, float w) { return {v.x, v.y, v.z, w}; }
 
@@ -327,14 +327,17 @@ int g_seen = 0;
 Ring g_ring, g_rings[3];                      // the target's ring: the next tick's, and the last ones'
 Ring g_asked;                                 // the one asked for a frame at a time
 bool g_askedNow = false;
+struct Boom { Vector3 at{}, way{}; float age = 0, seen = 0; } g_boom, g_booms[3];  // the sound barrier's cone of cloud
 }  // namespace
 
 Look& look() { return g_look; }
 void ring(const Ring& r) { g_ring = r; }
 void ring(const Vector3& at, float radius, float fill) {
     if (g_asked.seen <= 0.f) g_asked.flash = 1.f;  // a new one snaps on
-    g_asked.at = at, g_asked.wide = g_asked.high = radius, g_asked.room = radius * .6f, g_asked.heat = std::max(0.f, std::min(1.f, fill)), g_askedNow = true;
+    g_asked.at = at, g_asked.wide = g_asked.high = radius, g_asked.room = radius * 1.05f, g_asked.heat = std::max(0.f, std::min(1.f, fill)), g_askedNow = true;
 }
+
+void boom(const Vector3& at, const Vector3& way, float age) { g_boom = {at, way, age, 1.f}; }
 
 void clear() {
     {
@@ -346,13 +349,15 @@ void clear() {
     g_power = g_reach = 0, g_seen = 0;
     for (Ring& r : g_rings) r = Ring{};
     g_ring = g_asked = Ring{};
+    for (Boom& b : g_booms) b = Boom{};
+    g_boom = Boom{};
 }
 
 // Every frame. on: they burn now, from the two eyes to `hit` (`solid`: something is there, facing `normal`).
 void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool solid, double now, float dt, bool along) {
     hook(now);
-    for (int i = 2; i > 0; --i) g_eyes[i][0] = g_eyes[i - 1][0], g_eyes[i][1] = g_eyes[i - 1][1], g_hits[i] = g_hits[i - 1], g_rings[i] = g_rings[i - 1];
-    g_eyes[0][0] = eyeL, g_eyes[0][1] = eyeR, g_hits[0] = hit, g_rings[0] = g_ring;
+    for (int i = 2; i > 0; --i) g_eyes[i][0] = g_eyes[i - 1][0], g_eyes[i][1] = g_eyes[i - 1][1], g_hits[i] = g_hits[i - 1], g_rings[i] = g_rings[i - 1], g_booms[i] = g_booms[i - 1];
+    g_eyes[0][0] = eyeL, g_eyes[0][1] = eyeR, g_hits[0] = hit, g_rings[0] = g_ring, g_booms[0] = g_boom, g_boom.seen = 0;
     g_asked.seen = g_askedNow ? 1.f - (1.f - g_asked.seen) * std::exp(-25.f * dt) : g_asked.seen < .01f ? 0.f : g_asked.seen * std::exp(-9.f * dt);
     g_asked.flash *= std::exp(-7.f * dt), g_askedNow = false;
     if (g_asked.seen > g_ring.seen) g_rings[0] = g_asked, g_rings[0].wide *= 1.f + .6f * g_asked.flash * g_asked.flash, g_rings[0].high = g_rings[0].wide;
@@ -369,7 +374,7 @@ void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool
 
     // For the shader: everything round the camera of the frame the game is drawing.
     Frame f{};
-    const bool any = g_power > 0.f || !g_line.empty() || g_look.debug || g_rings[0].seen > .002f || g_rings[1].seen > .002f;
+    const bool any = g_power > 0.f || !g_line.empty() || g_look.debug || g_rings[0].seen > .002f || g_rings[1].seen > .002f || g_booms[0].seen > 0.f || g_booms[1].seen > 0.f;
     if (any && frame(&f)) {
         const Vector3 cam = v3(f.m[12], f.m[13], f.m[14]);
         const int then = std::max(0, std::min({g_look.lag, g_seen - 1, 2}));
@@ -383,6 +388,8 @@ void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool
         n.look = {.0055f * float(g_look.width) / 100.f, 24.f * g_look.bright, float(g_look.glow) / 100.f, 14.f * float(g_look.light) / 100.f / 2.f};
         const Ring& r = g_rings[then];  // it goes with the target, which is drawn where it was then
         n.ring = f4(sub(r.at, cam), r.seen), n.ringSize = {std::max(r.wide, .05f), std::max(r.high, .05f), r.room, r.heat}, n.ringMore.x = r.flash;
+        const Boom& b = g_booms[then];
+        n.boom = f4(sub(b.at, cam), b.seen), n.boomWay = f4(b.way, b.age);
         n.count.y = std::fmod(cam.x, 1.f), n.count.z = std::fmod(cam.y, 1.f), n.count.w = std::fmod(cam.z, 1.f);
         const size_t from = g_line.size() > size_t(kTrail) ? g_line.size() - kTrail : 0;
         Vector3 lo = v3(1e9f, 1e9f, 1e9f), hi = v3(-1e9f, -1e9f, -1e9f);

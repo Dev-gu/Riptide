@@ -1,5 +1,29 @@
 # Riptide changelog
 
+## 1.24.0 (2026-12-24)
+
+**Lift anything over your head, break the sound barrier, and planes that keep flying.**
+
+- **Lift:** hold Y (Z) as you look at a vehicle. On the ground you tear it up by its side, throw it up and catch it over your head; something bigger you press up from underneath. In the air you meet it from below. Fly with it, or come down and walk with it. Y or X throws it, with both arms, at what the ring is on or where you look; A (Space) lets go, and standing it is put down in front of you.
+- **Sonic Boom:** fly faster than sound (the sixth speed) and a cone of cloud bursts open round you, with a boom. It is light and cloud in the game's own picture, like the laser eyes, and needs DLSS on. Flight > Sonic Boom turns it off.
+- **Target Ring:** as you fly, the ring is always round what your next X, Y, A or B will take, and it stays with it. Flight > Target Ring turns it off.
+- **Planes keep flying:** hold on to a plane or helicopter and it goes on along its own way, with turns, climbs and descents, and round towers and hills, until you bring it down.
+- **The game's own physics:** what you throw, swing, hammer down, burst through or let go of is the game's from that moment on. It tumbles, bounces, crumples and stays where it ends up; Riptide no longer blows it up.
+- **Harder hammer:** B (G) on a flying plane or helicopter drives it down much faster and farther; its wings or rotor no longer catch it.
+- **Throwing far:** with something in your hands the lock finds what to throw it at half as far again, over 500 m for vehicles, and farther from the middle of the picture. What you spin first flies a quarter faster.
+- While you boost, A only makes you faster; it no longer sets off Burst Through. V still does.
+- **Your camera stays yours:** no grab, throw, punch or hammer turns it any more. It only goes round with a plane you hold on to as that plane turns.
+- The spray while you fly low over water is gone: it didn't work well enough.
+- **All the way down:** what you throw or hammer far off no longer stops in the air some 140 m from you, and it still comes down when you fly away from it.
+- A vehicle that was hammered down twice was kept track of twice.
+
+## 1.23.2 (2026-12-24)
+
+**Your abilities work at full speed.**
+
+- Flying fast, X, Y, A and B reach further ahead: up to a kilometre for vehicles at 2,000 mph, as before when you fly slowly.
+- A press made while boosting counts for a second and a half, so it takes the first vehicle or person you get to.
+
 ## 1.23.1 (2026-12-23)
 
 **No more waiting between attacks.**

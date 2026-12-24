@@ -1,6 +1,6 @@
-// What he does to vehicles and people from the air in the game (src/rtoss.h) against the app's (toss.js, acts.js, rag.js):
+// What he does to vehicles and people from the air in the game (src/rtoss.h) and src/rlift.h against the app's (toss.js, acts.js, rag.js, lift.js):
 //   g++ -std=c++20 -O2 -Isrc tests/rtoss_test.cpp -o rtoss_test && node tools/toss_trace.mjs <builds/3> | ./rtoss_test
-#include "rtoss.h"
+#include "rlift.h"
 
 #include <chrono>
 #include <cstdio>
@@ -45,6 +45,8 @@ int main() {
     auto tow = std::make_unique<Tow>();
     auto act = std::make_unique<Act>();
     auto nab = std::make_unique<Nab>();
+    auto lift = std::make_unique<Lift>();
+    LiftAt spots;
     std::string line, what;
     long steps = 0, tails = 0, moves = 0;
     double worst = 0, turn = 0, slowest = 0, wild = 0;
@@ -145,6 +147,34 @@ int main() {
             miss = std::max(miss, std::fabs(act->yaw - num()));
             far(act->hips), theBody(act->bones);
             if (!check("blow", act->t)) return 1;
+        } else if (what == "lift") {
+            const int n = int(num());
+            const V lo = vec(), hi = vec();
+            const int side = int(num());
+            liftOf([&](const V& a, const V& b, Hit* h) { return planes[n].hit(a, b, h); }, lo, hi, side, rig, &spots);
+            const auto hands = [&](const Grip (&g)[2]) { for (const Grip& a : g) { far(a.p), same(a.q); for (const double c : a.curl) miss = std::max(miss, std::fabs(c - num())); } };
+            hands(spots.top), far(spots.o), miss = std::max(miss, std::fabs(spots.wide - num())), miss = std::max(miss, std::fabs(spots.under - num()));
+            if (side) hands(spots.low), miss = std::max(miss, std::fabs(spots.lowY - num()));
+            if (!check("where to lift it", n)) return 1;
+        } else if (what == "up") {
+            const int how = int(num());
+            const double base = num();
+            const V p = vec();
+            const Q q = quat();
+            lift->of(rig), lift->take(Lift::How(how), spots, base, p, q, from()), ++moves;
+        } else if (what == "hoist") {
+            const bool stepped = num() > 0, throws = num() > 0;
+            const double yaw = num(), up = num(), dt = num();
+            Lift::World e;
+            e.at = vec(), e.turn = quat(), e.speed = vec(), e.drive = vec(), e.ground = num() > 0, e.floor = num(), e.faces = num() > 0, e.face = num();
+            if (throws) lift->toss(yaw, up);
+            if (stepped) lift->step(dt, e);
+            const double dt2 = num(), floor = num();
+            lift->build(dt2, floor);
+            timed();
+            if (const int ev = int(num()); stepped && ev != lift->events) return printf("FAIL: lift, move %ld, %.3f s: events %d, not %d\n", moves, lift->time, lift->events, ev), 1;
+            far(lift->p), same(lift->q), far(lift->hips), theBody(lift->bones);
+            if (!check("lift", lift->time)) return 1;
         } else if (what == "nab") {
             const bool feet = num() > 0;
             const double t = num();
