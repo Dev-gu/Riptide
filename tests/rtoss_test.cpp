@@ -122,9 +122,11 @@ int main() {
             const bool go = num() > 0;
             const double face = num(), yaw = num(), up = num();
             const V goAt = vec();
+            tow->sw.flat = num();  // off the street: how flat he still lies, and how fast he is going up with it
+            const V drive{0, num(), 0};
             if (spins) tow->sw.spin();
             tow->go = go;
-            tow->step(dt, at, q, speed, true, go ? yaw : face, up, goAt);
+            tow->step(dt, at, q, speed, true, go ? yaw : face, up, goAt, drive);
             timed();
             if (const int ev = int(num()); ev != tow->events) return printf("FAIL: tow, move %ld, %.3f s: events %d, not %d\n", moves, tow->sw.time, tow->events, ev), 1;
             if (num() > 0) far(tow->pos), same(tow->q); else vec(), quat();

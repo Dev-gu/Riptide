@@ -278,6 +278,17 @@ bool pose(const Ped& me, float weight) {
 }
 
 // ---- the moves ----
+// When the next move, or walking off, may cut in: a moment after the blow, not once he has straightened up (kMove's `free`).
+double freeAt(int m) {
+    constexpr double k[] = {.11, .11, .11, .11, .12, .13, .24, .17, .2};  // s after it lands
+    static_assert(sizeof k / sizeof *k == kMoves);
+    return std::min(kMove[m].free, kMove[m].hit + k[m]);
+}
+bool wantsAway() {  // anything else you could do, but for the attack
+    static const uint32_t kIn[] = {util::joaat("INPUT_SPRINT"), util::joaat("INPUT_DUCK"), util::joaat("INPUT_COVER"), util::joaat("INPUT_JUMP"), util::joaat("INPUT_DIVE"), util::joaat("INPUT_AIM"), util::joaat("INPUT_ENTER")};
+    for (const uint32_t c : kIn) if (PAD::IS_CONTROL_PRESSED(0, c)) return true;
+    return false;
+}
 void letGo() {  // the game has you again
     if (game::exists(g_me)) ENTITY::FREEZE_ENTITY_POSITION(g_me, FALSE);
     g_phase = Phase::Fading;
@@ -510,7 +521,7 @@ void play(const Ped& me, float dt, const In& in) {
     remember();
 
     const bool moving = std::hypot(in.x, in.y) > .5f;
-    if (g_f.done || g_f.t > M.len - .1 || (g_f.t > M.free && moving && !g_queued)) {
+    if (g_f.done || g_f.t > M.len - .1 || (g_f.t > freeAt(m) && (moving || wantsAway()) && !g_queued)) {
 #ifdef KEROSENE_LAB
         util::log("lab: motion: %s as drawn: planted foot %.1f cm off, slid %.1f cm in a frame, fist %.1f cm off its spot", M.name, g_seen.foot * 100, g_seen.slide * 100, g_seen.fist * 100);
 #endif
@@ -772,7 +783,7 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
         stop();
     }
     if (g_phase == Phase::Fading) {
-        g_weight -= dt / .2f;
+        g_weight -= dt / .15f;
         if (g_weight <= 0 || !(me == g_me) || !pose(me, smooth(g_weight))) stop();
     }
     const bool can = g_phase == Phase::Move || canFight(me);
@@ -848,7 +859,7 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
     }
     wasMelee = melee;
     if (g_phase == Phase::Move) {
-        const double free = kMove[g_f.last].free;
+        const double free = freeAt(g_f.last);
         if (want && g_f.t > kMove[g_f.last].hit * .6) g_queued = true, pressed = -1;
         // Held down, it goes on for as long as there is someone left to hit.
         if (g_held >= 0 && now - g_held > .3 && g_f.t >= free && !g_queued)

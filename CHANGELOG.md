@@ -1,5 +1,16 @@
 # Riptide changelog
 
+## 1.23.1 (2026-12-23)
+
+**No more waiting between attacks.**
+
+- After a throw, a swat, a Burst Through or a Hammer you fly again in about 0.6 seconds, instead of 1.5 to 2.5.
+- On the ground the next punch, or walking off, comes sooner after every hit, Ground Smash, Thunderclap and Dash Punch.
+- After a ground slam you can walk off sooner.
+- Fixed: Hammer, Burst Through or Swing out of a fast boost could hit a vehicle, most of all a big plane, before you had
+  reached it. You brake harder now, and the blow only comes once you are there.
+- A button you press while a flying move is still ending counts: the next move starts as soon as it is over.
+
 ## 1.23.0 (2026-12-23)
 
 **A full superhuman system in the air: swing and throw vehicles and people, burst through, hammer, swat.**

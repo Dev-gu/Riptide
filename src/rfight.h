@@ -360,6 +360,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
                 V q{curve(ts, c[0], go.n, t), curve(ts, c[1], go.n, t), curve(ts, c[2], go.n, t)};
                 q.z += behind() * ease((t - s.a) / (ts[1] - ts[0]));
                 q.y += (high - m->at * k) * ease((t - ts[1]) / (m->hit - ts[1])) * (1 - ease((t - m->hit - .06) / .12));
+                q.y += s.from.y * (1 - ease(u * 5));
                 o.p = world(q, at, yaw), o.heel = -curve(ts, c[3], go.n, t) + s.heel * (1 - ease(u * 5));
                 o.on = u >= 1, o.kick = !o.on;
                 if (o.on) o.p.y = 0, o.heel = 0;
@@ -367,7 +368,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
                 o.free = ease(u / .16) * (1 - ease((u - .55) / .45));
                 o.p = mixv(s.from, s.to, ease(u * 1.25));
                 const double hang = hips.y - rig.h * .8;
-                o.p.y = std::max(0., hang) * (u < 1 ? std::min(1., ease(u * 6)) * (1 - ease((u - .72) / .28)) : 0);
+                o.p.y = std::max(0., hang) * (u < 1 ? std::min(1., ease(u * 6)) * (1 - ease((u - .72) / .28)) : 0) + s.from.y * (1 - ease(u * 6));
                 o.heel = mixd(s.heel, 24, ease(u * 4)) * (1 - ease((u - .75) / .25)), o.on = u >= 1;
             } else if (s.goes) {  // a step: heel up, over, down heel first, carried along by the hips
                 if (!s.rel) {
@@ -378,6 +379,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
                 const double away = std::min(1., s.away / .5), g = clampd(u * 1.06, 0, 1), eg = ease(g), down = ease((u - .55) / .45);
                 o.p = {mixd(hips.x + mixd(s.r[0], s.r[2], eg), s.to.x, down), go.lift * k * (.35 + .65 * away) * std::pow(std::sin(kPi * std::min(1., g)), 1.2) * (1.25 - .5 * g),
                        mixd(hips.z + mixd(s.r[1], s.r[3], eg), s.to.z, down)};
+                o.p.y += s.from.y * (1 - ease(u * 3));  // the last move was left with this foot still up
                 o.heel = u < 1 ? mixd(s.heel, 0, ease(u * 1.6)) + 38 * away * std::sin(kPi * clampd(u * 1.7, 0, 1)) - 17 * away * std::sin(kPi * clampd((u - .55) / .45, 0, 1)) : 0;
                 o.on = u >= 1;
             } else o.heel = mixd(s.heel, go.heel, e);
@@ -388,6 +390,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
             }
             if (u >= 1 && !wait) s.over = true;
         }
+        if (o.on && o.p.y > 0) o.p.y = o.p.y < .002 ? 0 : o.p.y * std::exp(-22 * dt);  // and it comes down
         if (!m) o.heel += (0 - o.heel) * (1 - std::exp(-10 * dt));
     }
     // How much further back the hips still are than in the same move done from close by.

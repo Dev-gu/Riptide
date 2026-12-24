@@ -30,6 +30,8 @@ struct TailSearch : Search { V lo, hi; Rig rig; rt::Tail tail; };
 struct KnownTail { bool ok = false; double k = 0; rt::Tail tail; };
 
 struct AirMove {
+    bool felt = false;  // the spot on it has been felt for and found
+    double late = 0;  // how much longer the way there took than planned
     double searchAt = 0;  // not looking for its end before
     bool turn = false;  // the camera is to turn by itself again
     Move move = Move::None;
@@ -75,6 +77,9 @@ bool g_people = true, g_moves = true;
 Loose g_loose;
 V g_lookFrom, g_lookTo{0, 0, 1}, g_drive;
 
+// How long a move is still his after its blow, before he flies again (s): the app plays each to its end, 1.5 to 2.5 s in all,
+// and in the game that was a wait between one attack and the next.
+constexpr double kAfterThrow = .32, kAfterBlow = .34, kAfterSwat = 1.64, kOver = .28;  // kAfterSwat: by the move's own clock, it hits at 1.5
 bool airBusy() { return g_air.at != Doing::Off; }
 bool byVehicle(Move m) { return m == Move::Tail || m == Move::Ram || m == Move::Hammer; }
 V velocityOf(const Entity& e) {
@@ -302,7 +307,11 @@ void takeMan(const Ped& who) {
     a.who = who, a.man = true, a.limp = false, a.shown = 0, a.owned = ENTITY::IS_ENTITY_A_MISSION_ENTITY(who);
     if (!a.owned) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(who, TRUE, TRUE);
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(who, TRUE);
-    if (g_loose.who.a) flightpose::endOther(), g_loose = Loose{};
+    if (g_loose.who.a) {  // whoever fell from your hands last: the game's from here on, at the speed they have
+        flightpose::endOther();
+        if (game::exists(g_loose.who) && !(g_loose.who == who)) ENTITY::SET_ENTITY_VELOCITY(g_loose.who, toGame(g_loose.f.dir(g_loose.body.v[rt::Rag::mid])));
+        g_loose = Loose{};
+    }
     TASK::CLEAR_PED_TASKS(who, FALSE, FALSE);
     TASK::TASK_TURN_PED_TO_FACE_ENTITY(who, game::me(), 2500, 0.f, 0.f, 0.f);
 }
@@ -512,6 +521,9 @@ void flyOff(rflight::Sim& sim, const double* x, const double* v, const V& hips, 
     g_pos = hips, g_vel = speed, g_fast = {};
 }
 
+// About the top of the hull, as long as nothing was met: a plane's box goes up to the tip of its fin, metres over that.
+double topOf(const Carried& p) { return p.kind == Kind::Plane ? p.low.y + .6 * (p.high.y - p.low.y) : p.high.y; }
+
 bool startAir(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips) {
     if (airBusy() || g_stage != Stage::Off || sim.ground) return false;
     double far1 = 1e9, far2 = 1e9;
@@ -561,7 +573,7 @@ bool startAir(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& 
         const V r = ax.in(sub(g_pos, ax.o)), mid = (g_plane.low + g_plane.high) * .5;
         a.side = r.x >= mid.x ? 1 : -1;
         a.spot = {mid.x, mid.y, mid.z};
-        if (a.move == Move::Hammer) a.spot.y = g_plane.high.y;
+        if (a.move == Move::Hammer) a.spot.y = topOf(g_plane);
         const V d = sub(ax.out(a.spot), g_pos);
         if (std::hypot(d.x, d.z) > 1.5) a.f.yaw = std::atan2(d.x, d.z);
         a.reach = clampd(length(d) * .7, 13, 34);
@@ -627,16 +639,17 @@ bool target(const Ped& me, V* to, V* speed, V* base) {
     else *to = V{0, 1.7, -2.6} * g_k, *speed = {0, 3.4, 5};
     return true;
 }
-void feelSpot(const Ped& me) {  // where on it he goes through, or comes down
+bool feelSpot(const Ped& me) {  // where on it he goes through, or comes down
     AirMove& a = g_air;
     const V mid = (g_plane.low + g_plane.high) * .5;
     const Axes ax = g_plane.axes();
     Hit h;
-    double top = g_plane.high.y;
+    double top = topOf(g_plane);
     bool met = false;
     for (const double z : {mid.z, mid.z + g_plane.len * .12, mid.z - g_plane.len * .12})
         if (!met && plainRay(g_plane.e, me, ax, {mid.x, g_plane.high.y + 1, z}, {mid.x, g_plane.low.y, z}, &h)) met = true, top = h.p.y, a.spot.z = z;
     a.spot.y = a.move == Move::Hammer ? top : g_plane.low.y + (top - g_plane.low.y) * .55;
+    return met;
 }
 
 void showPose(const rflight::Body& bones, const Q& root, const V& hips, Show* show) {  // of a move, into the world
@@ -835,7 +848,13 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
                 a.left = std::max(a.left, .3);
                 if (a.move == Move::Tail && a.behind && (a.waited += dt) > 4) util::log("air moves: no end found in time, after %d rays: the edge of its box", a.search ? a.search->rays : 0), a.tail = boxTail(g_plane), a.known = a.checked = true, stopSearch();
             }
-            if (vehicle && a.move != Move::Tail && a.left > .3 && a.left - dt <= .3) feelSpot(me);
+            if (vehicle && a.move != Move::Tail && !a.felt && a.left <= .3 && a.left > .08) a.felt = feelSpot(me);
+            // The blow comes when he is there, not when the time is up: out of a boost he may still be far off, or much too fast.
+            if (const double off = length(sub(r, to)), over = length(sub(v, speed)); a.left <= .5 / 60 && a.late < 3 && (off > 5 || over > 45)) {
+                if (a.late == 0) util::log("air moves: not there yet: %.0f m off, %.0f m/s too fast", off, over);
+                const double more = clampd(off / 55 + over / 300 + .1, .2, .9);
+                a.left = more, a.late += more;
+            }
             if (a.left <= .5 / 60) {
                 double x[kJoints];
                 const double w = a.move == Move::Tail ? 1 : byVehicle(a.move) ? 0 : .8;
@@ -861,7 +880,8 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
                 rest = std::max(rest, .001);  // always one step of it in this frame: or there'd be no pose to show, and he'd be drawn at 0,0,0
                 continue;
             }
-            const V F = steer(r, v, to, speed, a.left);
+            g_vel = base + a.f.dir(braked(v, length(r), dt));
+            const V F = steer(r, a.f.dirIn(sub(g_vel, base)), to, speed, a.left);
             g_fast = a.f.dir(F);
             const double c = length(g_fast), most = vehicle ? 420 : 300;
             if (c > most) g_fast = g_fast * (most / c);
@@ -877,7 +897,10 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
         if (a.at == Doing::Act) actStep(me, dt, in, sim);
         if (a.after > 0) {
             a.after += dt;
-            g_fast = g_vel * -1.5, g_vel = g_vel + g_fast * dt, g_pos = g_pos + g_vel * dt;
+            g_fast = g_vel * -1.5 + g_drive * 34., g_vel = g_vel + g_fast * dt;  // the stick counts again
+            V at, n;  // still quick out of a burst: not into a wall
+            if (length(g_vel) > 2 && worldHit(g_apart, g_pos, g_pos + g_vel * dt + unit(g_vel) * .6, &at, &n)) g_vel = g_vel + n * -std::min(0., rflight::dot(g_vel, n));
+            g_pos = g_pos + g_vel * dt;
             g_pos.y = std::max(g_pos.y, sim.floor + 1);
             sim.vel = g_vel, sim.acc = g_fast, sim.ground = false;
             sim.fl.step(dt, sim.sense(0));
@@ -902,7 +925,7 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
                 }
                 show->hips.y = std::max(show->hips.y, sim.floor + (a.move == Move::Ram ? .55 : .8));
                 a.lastHips = show->hips;
-                if (a.act.done && !a.blocked) {
+                if ((a.act.done || (a.hit && a.act.t > kAfterBlow)) && !a.blocked) {
                     a.last = show->body, a.lastTurn = show->turn, a.lastPos = show->hips;
                     flyOff(sim, a.act.x, a.act.v, show->hips, a.av + a.f.dir(a.act.hv), a.f.yaw + a.act.yaw, a.act.tilt(0));
                     a.at = Doing::Out;
@@ -912,14 +935,14 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
             } else {
                 const bool swing = a.nab.phase == rt::Nab::Phase::Swing;
                 if (a.nab.phase != rt::Nab::Phase::End) showPose(*a.nab.bones, swing ? a.nab.sw.root : a.nab.act.root, a.nab.hips, show);
-                if (a.nab.phase == rt::Nab::Phase::End) {
+                if (a.nab.phase == rt::Nab::Phase::End || (a.move == Move::Swat && a.nab.headless && a.nab.act.t > kAfterSwat)) {
                     showPose(*a.nab.bones, a.nab.act.root, a.nab.hips, show);
                     a.last = show->body, a.lastTurn = show->turn, a.lastPos = show->hips;
                     flyOff(sim, a.nab.act.x, a.nab.act.v, show->hips, a.f.dir(a.nab.act.hv), a.f.yaw, a.nab.act.tilt(0));
                     a.at = Doing::Out;
                 }
             }
-            if (sw && sw->phase == P::Gone && sw->t > 1.1) flyOff(sim, sw->x, sw->v, show->hips, a.f.dir(sw->slip), a.f.yaw + sw->th, sw->lean.x);
+            if (sw && sw->phase == P::Gone && sw->t > kAfterThrow) flyOff(sim, sw->x, sw->v, show->hips, a.f.dir(sw->slip), a.f.yaw + sw->th, sw->lean.x);
         }
     }
     // --- what he has goes with him
@@ -927,7 +950,7 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
         if (a.at == Doing::Act && a.move == Move::Tail && a.tow.has) {
             if (!carried) g_plane.air = true;
             place(g_plane), burnOn(g_plane);
-        } else if (g_plane.air && a.at == Doing::Come && !lookOut(g_plane, dt_)) {
+        } else if (g_plane.air && a.at == Doing::Come && !lookOut(g_plane, dt_, true)) {
             dropAll({}), endAir();
             return false;
         } else place(g_plane), burnOn(g_plane);
@@ -948,7 +971,7 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
         if (a.at == Doing::Out) show->body = a.last, show->turn = a.lastTurn, show->hips = a.lastPos;
         const double yaw = std::atan2(rot(show->turn, {0, 0, 1}).x, rot(show->turn, {0, 0, 1}).z);
         if (a.after > 0) {
-            const double k = rfight::ease(a.after / .5);
+            const double k = rfight::ease(a.after / (kOver - .02));
             rflight::Body b;
             rflight::solve(sim.fl.x, b);
             const Q to = heading(sim.yaw, sim.fl.tilt, sim.fl.bank), was = show->turn;
@@ -976,22 +999,26 @@ bool tickAir(const Ped& me, double now, float dt_, const Buttons& in, rflight::S
         az = -56, el = 10, back = a.tow.sw.phase == P::Gone ? 7 + 4 * big : round ? 5.5 + L * .95 : 6 + L * .28;
     } else if (a.move == Move::Feet) az = -62, el = 9, back = a.nab.phase == rt::Nab::Phase::Swing ? 7 : 5.2;
     else if (a.move == Move::Swat) az = -70, el = 5, back = a.nab.act.t > 1 ? 3.7 : 5.2;
-    else if (a.move == Move::Ram) {  // once he is through: round to where he and what is left of it are both to be seen, then along his way again
+    else if (a.move == Move::Ram) {  // once he is through: along his way, he flies on at once
         if (!a.hit) az = 50, el = 9, back = 8.5;
-        else if (a.at == Doing::Act) az = 168, el = 11, back = 14 + 4 * big, view->quick = 1.7;
-        else az = 30, el = 9, back = 8;
+        else az = 30, el = 9, back = 10;
     } else if (a.hit && !a.low) az = 72, el = a.at == Doing::Act ? 52 : 26, back = 8.5 + 3 * big;  // after it, down
     else if (!a.low) az = 60, el = 30, back = 10 + 3 * big;
     else az = 72, el = 8, back = 6.8;
     view->again = a.turn, a.turn = false;
     view->yaw = a.f.yaw + az * kD, view->pitch = -el * kD, view->back = back;
-    if (a.after > .55) {
+    if (a.after > kOver) {
         dropAll({});
         sim.vel = g_vel, sim.acc = g_fast, sim.ground = false, sim.lift = 0, sim.boostWas = 0;
         endAir();
         util::log("air moves: flying again");
     }
     return true;
+}
+bool airEnding() {  // its blow is done: a press from here on is for the next one
+    const AirMove& a = g_air;
+    using P = rt::Swing::Phase;
+    return a.at == Doing::Out || (a.at == Doing::Act && (a.hit || a.nab.headless || (a.move == Move::Tail && a.tow.sw.phase == P::Gone) || (a.move == Move::Feet && a.nab.phase == rt::Nab::Phase::Swing && a.nab.sw.phase == P::Gone)));
 }
 void resetAir() {
     if (airBusy()) dropAll({});

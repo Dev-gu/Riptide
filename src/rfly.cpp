@@ -701,7 +701,20 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     g_yawOff = std::remainder(g_yawOff, 2 * 3.14159265358979);
     g_yawOff -= rflight::sign(g_yawOff) * std::min(std::fabs(g_yawOff), .35 * std::fabs(moved));
 
-    const In in = readInput(blocked);
+    In in = readInput(blocked);
+    {   // pressed while the last move was still ending: it counts as soon as that is over
+        static bool next[4];
+        static double at = -9;
+        bool* const now[4] = {&in.grab, &in.swing, &in.through, &in.hammer};
+        if (planeride::ending()) {
+            for (int i = 0; i < 4; ++i)
+                if (*now[i]) { for (bool& b : next) b = false; next[i] = true, at = g_now; }
+        } else {
+            if (!planeride::active() && g_now - at < .7) for (int i = 0; i < 4; ++i) *now[i] = *now[i] || next[i];
+            at = -9;
+            for (bool& b : next) b = false;
+        }
+    }
     findFloor(me);
     rflight::Sim& s = g_sim;
 #ifdef KEROSENE_LAB
@@ -827,7 +840,7 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     if (g_landedAt >= 0) {
         const double t = g_now - g_landedAt;
         const bool go = std::hypot(in.x, in.y) > .4;
-        if (s.fl.act == rflight::actNone || (go && t > (g_heroLanded ? 1.5 : .45))) finish(true);
+        if (s.fl.act == rflight::actNone || (go && t > (g_heroLanded ? .8 : .3))) finish(true);
     }
 }
 }  // namespace

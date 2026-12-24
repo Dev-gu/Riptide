@@ -12,7 +12,7 @@ for (const r of [RIG, real]) {
   for (const m of TOSS_LIST) {
     const T = tails(m.toss.plane, r); put('tail', planes.indexOf(m.toss.plane), ...box(PLANES[m.toss.plane].mesh), ...['L', 'R'].flatMap(s => [...T[s].p, ...T[s].q, ...T[s].curl]), ...T.o, T.near, T.room, T.apart, T.how === 'under' ? 1 : 0);
     const g = new Toss(m, r), w = g.sw, take = w.take; let on = false; w.take = function (o, f) { on = true; put('take', ...f.hips, ...f.speed, ...f.root, ...f.x, ...f.v); return take.call(this, o, f); };
-    const step = w.step; let said; w.step = function (dt, e) { const it = g.it; said = [dt, ...it.plane.pos, ...it.q, ...it.plane.vel, g.go ? 1 : 0, w.face || 0, w.aim ? w.aim.yaw : 0, w.aim ? w.aim.up : 0, ...(g.goAt || [0, 0, 0])]; const was = w.phase; if (was === 'hold' || was === 'dig') void 0; return step.call(this, dt, e); };
+    const step = w.step; let said; w.step = function (dt, e) { const it = g.it; said = [dt, ...it.plane.pos, ...it.q, ...it.plane.vel, g.go ? 1 : 0, w.face || 0, w.aim ? w.aim.yaw : 0, w.aim ? w.aim.up : 0, ...(g.goAt || [0, 0, 0]), w.flat, g.up || 0]; const was = w.phase; if (was === 'hold' || was === 'dig') void 0; return step.call(this, dt, e); };
     const spin = w.spin; let spun = 0; w.spin = function () { spun = 1; return spin.call(this); };
     while (!g.after && g.t < 25) { spun = 0; said = null; g.step(); if (!said) { if (g.phase === 'swing') put('first', ...g.it.plane.pos, ...g.it.q, ...w.hips, ...body(w.bones)); continue; } const gone = w.phase === 'gone'; put('tow', spun, ...said, w.events.reduce((a, e) => a | { caught: 1, held: 2, swing: 4, thrown: 8 }[e], 0), gone ? 0 : 1, ...(gone ? [0, 0, 0, 0, 0, 0, 0] : [...g.it.plane.pos, ...g.it.q]), ...w.hips, ...body(w.bones)); }
   }

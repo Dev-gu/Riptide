@@ -221,6 +221,11 @@ bool g_checked = false;           // the hold was looked at again from close by
 int g_wrong = 0;                  // how often it was not where it should be
 bool g_found = false, g_none = false;  // its holds are known; there are none
 int g_way = 1;                    // on top of something: 1 facing its nose, -1 its tail (on a hood)
+// Out of a boost he brakes hard first, or he would shoot far past it: his speed towards it, `far_` m away.
+V braked(const V& v, double far_, double dt) {
+    const double fast = length(v), most = 90 + far_ * 1.2;
+    return fast > most ? v * ((most + (fast - most) * std::exp(-16 * dt)) / fast) : v;
+}
 double g_side = 1, g_k = 1, g_left = 0, g_burnt = 0, g_fuse = 0, g_after = 0, g_held = -1, g_caught = -1;
 V g_eye;                          // the pilot's head, in the plane's axes
 Rig g_rig;
@@ -791,7 +796,7 @@ bool drift(Carried& p, double dt) {
     return true;
 }
 // What is ahead of it: it climbs over the city, and a burning one ends there. False: it has crashed.
-bool lookOut(Carried& p, double dt) {
+bool lookOut(Carried& p, double dt, bool spare = false) {  // spare: he is on his way to it: it isn't to blow up before he is there
     if (p.wreck || !p.air) return !p.wreck;
     V at, n;
     const Axes ax = p.axes();
@@ -799,8 +804,12 @@ bool lookOut(Carried& p, double dt) {
     const V nose = p.pos + ax.z * (half * .7), step = p.vel * std::max(dt, 1. / 60), under = V{0, std::min(-.8, p.low.y * .7), 0};
     const V along = unit(p.vel);
     if (worldHit(p.e, p.pos, nose + step + along * (half * .3), &at, &n) || worldHit(p.e, p.pos, p.pos + step + under, &at, &n)) {
-        crash(p, at, n);
-        return false;
+        if (!spare) {
+            crash(p, at, n);
+            return false;
+        }
+        p.climb = std::max(p.climb, 14.);
+        return true;
     }
     if (p.dead >= 0) return true;
     double up = 0;
@@ -1019,6 +1028,7 @@ bool& people() { return g_people; }
 bool& moves() { return g_moves; }
 bool active() { return g_stage != Stage::Off || airBusy(); }
 bool airborne() { return airBusy(); }
+bool ending() { return airEnding(); }
 bool holdsForThrow(Entity* what) { return airHolds(what); }
 bool start(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips) { return startAir(b, me, from, aim, sim, hips); }
 void look(Vector3 from, Vector3 dir, rflight::V drive) { g_lookFrom = toSim(from), g_lookTo = unit(toSim(dir)), g_drive = drive; }
@@ -1169,7 +1179,9 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
                 grab(r, v, rflight::mul(conj(holdTurn(h)), heading(sim.yaw, sim.fl.tilt, sim.fl.bank)), x, sim.fl.v);
                 g_stage = Stage::On;
             } else {
-                g_fast = h.dir(steer(r, v, to, speed, g_left));
+                const V slower = braked(v, length(r), dt);
+                g_vel = g_vel + h.dir(sub(slower, v));
+                g_fast = h.dir(steer(r, slower, to, speed, g_left));
                 if (const double c = length(g_fast); c > 420) g_fast = g_fast * (420 / c);
                 g_vel = g_vel + g_fast * dt;
                 const double was = sim.yaw;
@@ -1211,10 +1223,10 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
                     for (int i = 0; i < kJoints; ++i) sim.fl.x[i] = x[i];
                 }
                 g_after += dt;
-                g_fast = g_vel * -1.5, g_vel = g_vel + g_fast * dt, g_pos = g_pos + g_vel * dt;
+                g_fast = g_vel * -1.5 + g_drive * 34., g_vel = g_vel + g_fast * dt, g_pos = g_pos + g_vel * dt;
                 sim.vel = g_vel, sim.acc = g_fast;
                 sim.fl.step(dt, sim.sense(0));
-                if (g_after > .55) g_stage = Stage::Off;
+                if (g_after > .32) g_stage = Stage::Off;
             }
         }
     }
@@ -1269,7 +1281,7 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
         Fighter::turnBody(show->body, rflight::mul(conj(whole), F));  // as seen from the whole body
         show->turn = whole, show->hips = outOf(f, g_he.hips);
         if (g_after > 0) {
-            const double k = rfight::ease(g_after / .5);
+            const double k = rfight::ease(g_after / .3);
             rflight::Body b;
             rflight::solve(sim.fl.x, b);
             const Q to = heading(sim.yaw, sim.fl.tilt, sim.fl.bank);

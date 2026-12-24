@@ -37,6 +37,7 @@ bool& moves();
 // A button in flight. True: on the way to somebody or something. X only answers for people: a vehicle is lock()'s.
 bool start(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips);
 bool airborne();                // at one of those
+bool ending();  // its blow is done, it only plays out
 bool holdsForThrow(Entity* what);  // something in his hands: the lock shows what it would be thrown at
 void look(Vector3 from, Vector3 dir, rflight::V drive);  // every frame: the camera, and where the stick wants to go (0 to 1, the flight's space)
 // One frame of it. sim: the flight, kept where you are, and yours again when this returns false. hips: over sim.pos.
