@@ -13,6 +13,8 @@
 // where the double was at one and the same look. As you let go the plane itself takes the double's place and is the game's.
 #include "planeride.h"
 
+#include "rtoss.h"
+
 #include "sh_powers.h"
 #include "superhuman.h"
 
@@ -22,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <utility>
 #include <thread>
 
 namespace planeride {
@@ -106,6 +109,7 @@ struct Search {
     double side = 1, k = 1, nose = 99;  // nose: how far its box reaches ahead
     int way = 1;                 // -1: facing the tail, on a hood
     bool got = false, top = false, ok = false;
+    bool plain = false;          // the rays as they are, no looking behind struts
     bool cab = false;            // a car or truck: never lower than the driver's head when it's the roof
     int rays = 0, met = 0;  // met: how many of them hit it
     Holds holds;
@@ -150,6 +154,7 @@ void think(std::shared_ptr<Search> s) {
     }
     s->state.store(3, std::memory_order_release);
 }
+bool plainRay(const Entity& e, const Ped& me, const Axes& ax, const V& from, const V& to, Hit* h);
 bool serve(Search& s, const Entity& plane, const Ped& me, double ms) {  // true: it is done
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
@@ -159,7 +164,7 @@ bool serve(Search& s, const Entity& plane, const Ped& me, double ms) {  // true:
         if (st == 3) return true;
         if (std::chrono::duration<double, std::milli>(Clock::now() - start).count() > ms) return false;
         if (st != 1) { std::this_thread::yield(); continue; }
-        s.got = planeRay(plane, me, ax, s.from, s.to, &s.hit), ++s.rays, s.met += s.got;
+        s.got = (s.plain ? plainRay : planeRay)(plane, me, ax, s.from, s.to, &s.hit), ++s.rays, s.met += s.got;
         s.state.store(2, std::memory_order_release);
     }
 }
@@ -192,6 +197,8 @@ struct Carried {
     double still = 0;             // s it has lain still
     std::string touched;          // what of it hit
     double dtWas = 0, gap = 0;    // gap: the most the hull was away from where you held on to it, m
+    bool whole = false;           // thrown, or hammered down (airmoves.inc): it blows up on what it hits
+    Entity foe;                   // what it was thrown at
     std::vector<Fire> fires;
     Axes axes() const { Axes a; a.o = pos, a.x = rot(q, {1, 0, 0}), a.y = rot(q, {0, 1, 0}), a.z = rot(q, {0, 0, 1}); return a; }
 };
@@ -228,7 +235,7 @@ std::string g_last;
 double g_shake = 0, g_retry = 0;
 double g_seeYaw = 0, g_seePitch = 0;  // the way the camera has a clear view of him, from its usual place
 #ifdef KEROSENE_LAB
-int g_labBlows = 0, g_labJump = 0, g_labAfter = 0;
+int g_labBlows = 0, g_labJump = 0, g_labAfter = 0, g_labX = 0, g_labY = 0, g_labPress = 0;
 bool g_labHit = false;
 // What the game really shows: where hands and feet were drawn, against where they hold on.
 struct Seen { double hand = 0, foot = 0, sum = 0; int n = 0; bool was[2] = {}; } g_seen;
@@ -265,7 +272,7 @@ Kind kindOf(uint64_t model) {
 }
 bool lying(Kind k) { return k == Kind::Road || k == Kind::Boat; }  // on top of it, not at its side
 // What you look at comes first, then what is near. Aircraft are far away and fast, so for them it needn't be exact.
-Entity pick(const Ped& me, Vector3 from, Vector3 aim) {
+Entity pick(const Ped& me, Vector3 from, Vector3 aim, double* score = nullptr) {
     struct Seen_ { Entity e; double score; Kind kind; };
     std::vector<Seen_> list;
     const Vector3 at = game::coords(me);
@@ -292,10 +299,14 @@ Entity pick(const Ped& me, Vector3 from, Vector3 aim) {
     }
     std::sort(list.begin(), list.end(), [](const Seen_& x, const Seen_& y) { return x.score < y.score; });
     for (size_t i = 0; i < list.size() && i < 8; ++i) {
+        if (score) *score = list[i].score;
         if (!lying(list[i].kind)) return list[i].e;
         Vector3 hit, m;  // nothing solid in between
-        const Vector3 to = game::offset(list[i].e, 0, 0, .8f);
-        if (!game::rayHit(from, to, 1, list[i].e, nullptr, &hit, &m) || length(sub(toSim(hit), toSim(to))) < 2.5) return list[i].e;
+        // To its middle, or over a kerb or a parapet to its roof: a hit just short of it can be the floor under it, or a wall.
+        for (const float up : {.8f, 1.7f}) {
+            const Vector3 to = game::offset(list[i].e, 0, 0, up);
+            if (!game::rayHit(from, to, 1, list[i].e, nullptr, &hit, &m) && !game::rayHit(toGame(toSim(at) + V{0, .4, 0}), to, 1, me, nullptr, &hit, &m)) return list[i].e;
+        }
     }
     return {};
 }
@@ -588,6 +599,7 @@ void blowUp(Carried& p, const V& spot) {
 void crash(Carried& p, const V& at, const V& n) {
     if (p.falling) util::log("plane ride: it fell for %.1f s and hits at %.0f m/s; the hull was %.2f m off your hands at most (%s)", p.t - p.dead, length(p.was), p.gap, p.touched.c_str());
     handOver(p);
+    if (p.whole && game::exists(p.e)) p.whole = false, VEHICLE::EXPLODE_VEHICLE(p.e, TRUE, FALSE, Entity{});
     p.wreck = true, p.wreckAt = g_now;
     const bool ground = n.y > .6;
     FIRE::ADD_EXPLOSION(toGame(at), 7, 1.f, TRUE, FALSE, .6f);
@@ -999,10 +1011,17 @@ void press() {
     if (!g_he.strike(m)) return;
     g_lastMove = m, ++g_asked;
 }
+#include "airmoves.inc"
 }  // namespace
 
 bool& on() { return g_on; }
-bool active() { return g_stage != Stage::Off; }
+bool& people() { return g_people; }
+bool& moves() { return g_moves; }
+bool active() { return g_stage != Stage::Off || airBusy(); }
+bool airborne() { return airBusy(); }
+bool holdsForThrow(Entity* what) { return airHolds(what); }
+bool start(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips) { return startAir(b, me, from, aim, sim, hips); }
+void look(Vector3 from, Vector3 dir, rflight::V drive) { g_lookFrom = toSim(from), g_lookTo = unit(toSim(dir)), g_drive = drive; }
 bool holding() { return g_stage == Stage::On && g_he.phase == rride::Phase::Hold; }
 void heat(bool held) { g_heatKey = held; }
 bool beams(Vector3* at, Vector3* out) {
@@ -1013,7 +1032,7 @@ bool beams(Vector3* at, Vector3* out) {
 }
 
 bool lock(const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips) {
-    if (!g_on || g_stage != Stage::Off || sim.ground) return false;
+    if (!g_on || g_stage != Stage::Off || airBusy() || sim.ground) return false;
     const Entity e = pick(me, from, aim);
     if (!e.valid()) return false;
     if (!flightpose::rig(me, &g_rig)) g_rig = kStandIn;
@@ -1047,6 +1066,7 @@ bool lock(const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hi
 }
 
 bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim& sim, double hips, Show* show, View* view) {
+    if (airBusy()) return tickAir(me, now, dt_, in, sim, hips, show, view);
     g_now = now;
     g_plane.turned = 0;
     bool alive = game::exists(g_plane.e);
@@ -1286,6 +1306,7 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
 
 void wrecks(const Ped& me, double now, float dt) {
     g_now = now;
+    flung(me, dt);
     if (now < g_apartUntil && game::exists(g_apart)) ENTITY::SET_ENTITY_NO_COLLISION_ENTITY(me, g_apart, FALSE);
     for (size_t i = 0; i < g_wrecks.size();) {
         Carried& p = g_wrecks[i];
@@ -1293,8 +1314,16 @@ void wrecks(const Ped& me, double now, float dt) {
         bool done = !game::exists(p.e);
         if (p.falling && !done) {  // only looked at: it falls by itself, and burns
             V at, n;
-            if (fall(p, dt, &at, &n)) burnOn(p);
-            else crash(p, at, n);
+            const V had = p.was;
+            bool there = false;
+            if (p.whole && p.left > .05 && p.left < 7) {
+                V v = velocityOf(p.e);
+                there = homing(p.e, p.foe, &v, clampd(p.len * .3, 1, 9), dt), p.was = v;
+            }
+            if (there) blowFoe(p.foe), at = toSim(game::coords(p.e)), n = unit(had) * -1, g_wet = false, crash(p, at, n);
+            else if (!fall(p, dt, &at, &n)) crash(p, at, n);
+            else if (p.whole && p.left > .2 && length(had) > 12 && length(p.vel) < length(had) * .7) g_wet = false, crash(p, p.pos, unit(had) * -1);  // into a car, a sign, whatever stopped it
+            else burnOn(p);
         } else for (double left = std::min(dt, .06f); left > 1e-6 && !done; left -= 1. / 60) drift(p, std::min(left, 1. / 60));
         if (!done && !p.falling && lookOut(p, dt)) place(p), burnOn(p);
         done |= p.wreck || p.left > 40 || (!p.air && p.left > 12);
@@ -1305,6 +1334,7 @@ void wrecks(const Ped& me, double now, float dt) {
 }
 
 void reset() {
+    resetAir();
     drop();
     leave();
     for (Carried& p : g_wrecks) putOut(p), letFly(p);
@@ -1325,13 +1355,23 @@ void recoverAfterReload() {
 void labState() {
     util::log("lab: plane ride: stage %d phase %d t %.2f blows %d asked %d hits %d burnt %.2f dead %.2f at %.1f %.1f %.1f, %.0f m/s, gap %.3f miss %.3f, last '%s', %d models known, %d wrecks", int(g_stage), int(g_he.phase), g_t,
               g_blows, g_asked, g_hits, g_burnt, g_plane.dead, -g_plane.pos.x, g_plane.pos.z, g_plane.pos.y, g_plane.v, g_he.gap, g_he.miss, g_last.c_str(), int(g_known.size()), int(g_wrecks.size()));
+    util::log("lab: air moves: move %d doing %d t %.2f left %.2f, swing phase %d turning %.1f rad/s, hands %.3f m short, act t %.2f, they %d limp %d, end known %d (%d ends), at %.1f %.1f %.1f", int(g_air.move), int(g_air.at), g_air.t, g_air.left,
+              int((g_air.move == Move::Feet ? g_air.nab.sw : g_air.tow.sw).phase), (g_air.move == Move::Feet ? g_air.nab.sw : g_air.tow.sw).om, g_air.tow.sw.gap, g_air.move == Move::Ram || g_air.move == Move::Hammer ? g_air.act.t : g_air.nab.act.t,
+              int(g_air.man), int(g_air.limp), int(g_air.known), int(g_tails.size()), -g_pos.x, g_pos.z, g_pos.y);
 }
 #ifdef KEROSENE_LAB
-Buttons labButtons() { return {g_labHit, g_labJump > 0 && g_labJump-- > 0}; }
+Buttons labButtons() { return {g_labHit, g_labJump > 0 && g_labJump-- > 0, g_labX > 0 && g_labX-- > 0, g_labY > 0 && g_labY-- > 0}; }
+int labStart() { return std::exchange(g_labPress, 0); }
 // hero ride hit on|off, jump, blows N (0: chance), forget (the holds), where (the plane's own hold numbers)
 void labAct(const std::string& what, const std::string& value) {
     if (what == "hit") g_labHit = value == "on";
     else if (what == "jump") g_labJump = 1;
+    else if (what == "x") g_labX = 1;  // X, Y, A, B: one press, for the moves from the air
+    else if (what == "y") g_labY = 1;
+    else if (what == "a" || what == "b") g_labPress = what == "a" ? 3 : 4;
+    else if (what == "tails") g_tails.clear();
+    else if (what == "who") labWho(game::me());
+    else if (what == "under") labUnder(game::me(), value.empty() ? 9.f : float(atof(value.c_str())));
     else if (what == "seen") {
         util::log("lab: plane ride: as drawn: hands %.1f cm off at most, %.1f on average; feet %.1f cm at most", g_seen.hand * 100, g_seen.n ? g_seen.sum / g_seen.n * 100 : 0., g_seen.foot * 100);
         g_seen = Seen();

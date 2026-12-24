@@ -615,6 +615,7 @@ ULONGLONG g_lastKeep = 0;        // the last frame keepFromGame was asked for (t
 // walk on the spot. The emulated Xbox pad is written on the reader thread, hence the atomics.
 ULONGLONG g_camKeepAt = 0;                      // the last frame keepCameraPad was asked for (script thread)
 std::atomic<ULONGLONG> g_camEmuUntil{0};        // the emulated pad's buttons, triggers and left stick read 0 until then
+std::atomic<bool> g_camEmuStart{false};         // ... but for Start
 std::atomic<bool> g_camEmuRight{false};         // ... and its right stick
 
 bool readable(const void* p, size_t n) {
@@ -1474,7 +1475,7 @@ void emuWrite(ULONGLONG now) {
         return;
     }
     if (now < g_camEmuUntil.load()) {  // 0.12.0: a camera mode has the pad (keepCameraPad)
-        m.buttons = 0, m.lt = m.rt = 0, m.lx = m.ly = 0;
+        m.buttons = g_camEmuStart.load() ? m.buttons & 0x0010 : 0, m.lt = m.rt = 0, m.lx = m.ly = 0;
         if (g_camEmuRight.load()) m.rx = m.ry = 0;
     }
     // A pad the layer reads itself is connected too: no Xbox pad beside it, or larp's forks and foxhound would drop their
@@ -2155,17 +2156,18 @@ void keepFromGame() {
     if (g_emu) g_emu->block = until;  // the emulated Xbox pad too
 }
 
-void keepCameraPad(bool rightStick) {
+void keepCameraPad(bool rightStick, bool start) {
     const ULONGLONG now = GetTickCount64(), until = now + 400;
     g_camKeepAt = now;
     if (!g_filterEnabled) return;  // settings.ini pad_game_filter=0: the game's pad is left alone
     for (StubData* d : g_stubs) {
-        d->keep = 0;  // every button (the menu's own reading is Kerosene's, not the game's)
+        d->keep = start ? 0x1u : 0u;  // every button, or every one but Start (the menu's own reading is Kerosene's, not the game's)
         d->until = until;
         d->zeroUntil = until;
         if (rightStick) d->zeroRUntil = until;
     }
     g_camEmuRight.store(rightStick);
+    g_camEmuStart.store(start);
     g_camEmuUntil.store(until);
 }
 
@@ -2292,6 +2294,18 @@ void block(uint32_t what) {
     if (what & VH_BLOCK_PAD_NAV) keepFromGame();
 }
 
+// Every key but Esc, which opens the game's pause menu. Runners that hand the game raw input get its press through the
+// per-key filter. Those that poll the keys would still miss it by ViceHook's flag, so that is left off while Esc is down.
+void blockAllButEsc() {
+    BYTE was[sizeof g_keyReq];
+    std::memcpy(was, g_keyReq, sizeof was);
+    addAllKeys(g_keyReq);
+    if (!(was[VK_ESCAPE >> 3] & (1 << (VK_ESCAPE & 7)))) g_keyReq[VK_ESCAPE >> 3] &= BYTE(~(1 << (VK_ESCAPE & 7)));
+    g_keyReqAny = true;
+    g_allKeysReq = true;
+    if (!ui::keyDown(VK_ESCAPE)) blockGameInput(VH_BLOCK_KEYBOARD);
+}
+
 // Key Bindings' Keep From Game (0.11.0): one key, this frame, through the same per-key filter as the open menu's keys.
 bool blockKey(int vk) {
     if (vk <= 0 || vk >= 256 || !keyFilterOn()) return false;
@@ -2322,7 +2336,7 @@ void padSeen() {}
 void keepFromGame() {}
 int g_simCamKeep = 0;           // frames a camera mode kept the pad from the game (sim.cpp)
 bool g_simCamRight = false;     // ... with the right stick too, last time
-void keepCameraPad(bool rightStick) { ++g_simCamKeep; g_simCamRight = rightStick; }
+void keepCameraPad(bool rightStick, bool) { ++g_simCamKeep; g_simCamRight = rightStick; }
 uint32_t g_simGuardHide = 0, g_simGuardPass = 0;  // the combo guard's last call (sim.cpp)
 bool guardPad(uint32_t hide, uint32_t pass, uint32_t passMs) { g_simGuardHide = hide; g_simGuardPass = passMs ? pass : 0; return true; }
 uint32_t g_simLayerButtons = 0;  // 0.13.1: what the simulated layer hands the game beyond the pad (its stand-in pad)
@@ -2336,6 +2350,7 @@ void block(uint32_t what) {  // the simulator: ViceHook's flags (no keyboard fil
     if (what & kBlockMenuKeys) vh |= VH_BLOCK_KEYBOARD;
     if (vh) blockGameInput(vh);
 }
+void blockAllButEsc() { if (!ui::keyDown(VK_ESCAPE)) blockGameInput(VH_BLOCK_KEYBOARD); }
 bool g_simKeyFilter = false;  // a test turns the keyboard filter on (sim.cpp)
 std::vector<int> g_simBlocked;  // the keys blockKey kept this frame
 bool blockKey(int vk) {

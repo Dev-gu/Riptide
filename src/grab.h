@@ -4,6 +4,7 @@ namespace grab {
 void tick(double now);
 #ifdef KEROSENE_LAB
 void labWatch(bool on);
+void labMove(unsigned mine, unsigned theirs);
 void labTick();
 #endif
 }

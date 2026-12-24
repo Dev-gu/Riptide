@@ -16,6 +16,26 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 **Community:** help, bug reports and update news on the [Riptide Fluxer server](https://fluxer.gg/EyETemWB).
 
+## What's new in 1.23
+
+**A full superhuman system in the air.** Look at a vehicle or a person while you fly, and press a button:
+
+- **Swing** (Y / Z as you fly): take a helicopter, a plane, an airliner, a car or a person by the end or the feet, swing them
+  round and throw them at what the laser eyes' lock is on.
+- **X at a person** as you fly: down in front of them, up by the shoulder, and your right arm takes the head off.
+- **Burst Through** (A / V) goes straight through a vehicle, **Hammer** (B / G) sends it straight down.
+- **Unbreakable Grab** works with the game's own buttons now, on a controller too.
+- **Esc and Start** open the pause menu while you fly.
+
+| | |
+|---|---|
+| ![Swinging a helicopter by its tail](docs/screenshots/air-swing-helicopter.jpg) | ![Swinging a car](docs/screenshots/air-swing-car.jpg) |
+| **Swing** a helicopter | ... or a car |
+| ![Bursting through a car](docs/screenshots/air-burst-through.jpg) | ![Hammering a car](docs/screenshots/air-hammer.jpg) |
+| **Burst Through** | **Hammer** |
+
+![Holding someone by the feet](docs/screenshots/air-by-the-feet.jpg)
+
 ## What's new in 1.22
 
 - **All new sounds** for landings, punches, cars, glass, blasts and flight, mixed from real recordings (public domain, listed in
@@ -23,8 +43,8 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 - **A steady grip**: hold on to a plane or helicopter as it falls and you no longer shake or slide off it.
 - **The menu's buttons never make you fly**: opening or closing the menu with the controller doesn't take off or land any more.
 - **Garage Delivery** gives cars their right paint, and the parts of the special version they were bought as.
-- **Unbreakable Grab** (1.22.1, off by default): nobody pushes you off in the game's own grab. Choke and slam people at once,
-  also with several people around you.
+- **Unbreakable Grab** (1.22.1, off by default): nobody pushes you off in the game's own grab. Tap punch twice for a headlock and slam, hold it
+  for a choke from behind, all with the game's own buttons, even in the middle of a fight with several people.
 
 ## What's new in 1.21
 

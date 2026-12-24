@@ -20,7 +20,10 @@ const Row kRows[Count] = {
     {"Hold to Boost", "boost", VK_SHIFT, VK_GAMEPAD_LEFT_THUMBSTICK_BUTTON, InAir, "Boosts for as long as you hold it."},
     {"Up", "up", VK_SPACE, VK_GAMEPAD_RIGHT_TRIGGER, InAir, "Climb."},
     {"Down", "down", VK_CONTROL, VK_GAMEPAD_LEFT_TRIGGER, InAir, "Sink."},
-    {"Grab / Hit", "grab", 'X', VK_GAMEPAD_X, InAir, "In flight: grab the vehicle you look at. On it: a blow, or hold it for the laser eyes."},
+    {"Grab / Hit", "grab", 'X', VK_GAMEPAD_X, InAir, "In flight: grab the vehicle you look at, or somebody by the shoulder. On a vehicle: a blow, or hold it for the laser eyes. With something in your hands: throw it."},
+    {"Swing", "swing", 'Z', VK_GAMEPAD_Y, InAir, "In flight: grab the vehicle or person you look at by the end or the feet. Again: swing it round. Again: throw it at what the lock is on, or where you look."},
+    {"Burst Through", "through", 'V', VK_GAMEPAD_A, InAir, "In flight: straight through the vehicle you look at. On A one press is this and two are Speed Up."},
+    {"Hammer", "hammer", 'G', VK_GAMEPAD_B, InAir, "In flight: down on the vehicle you look at with both fists."},
     {"Let Go", "letgo", VK_SPACE, VK_GAMEPAD_A, OnVehicle, "Jump off the vehicle you hold on to."},
     {"Laser Eyes", "heat", 'B', VK_GAMEPAD_DPAD_UP, Anywhere, "Hold to fire your laser eyes at what the camera looks at."},
     {"Attack", "attack", 'X', VK_GAMEPAD_X, OnFoot, "Tap for one move after another, or hold it. X is the game's own button for it: it punches with someone to hit, and jumps "
@@ -71,6 +74,7 @@ std::string padText(int a) {
     return builder::keyText(g_pad[a]) + (a == Speed && g_pad[a] == VK_GAMEPAD_A ? " twice" : "");
 }
 bool share(int a, int b) {  // they never count at the same time
+    if ((a == Speed && b == Through) || (a == Through && b == Speed)) return true;  // once, and twice
     const int x = kRows[a].where, y = kRows[b].where;
     if ((x & y) || x == Anywhere || y == Anywhere) return false;
     if (x != OnVehicle && y != OnVehicle) return true;           // in the air, and on foot

@@ -1,5 +1,39 @@
 # Riptide changelog
 
+## 1.23.0 (2026-12-23)
+
+**A full superhuman system in the air: swing and throw vehicles and people, burst through, hammer, swat.**
+
+- New: Swing (Y, or Z). Look at a vehicle and you fly up behind it and take it by its end: a helicopter, a plane, an
+  airliner, a car on the road or in the air. Y again swings it round, and once more throws it at what the laser eyes' lock is
+  on, or where you look. Space or A just lets go. It blows up on what it hits.
+- New: Swing works on people too: up with them by both ankles, round and away.
+- New: X at a person. You land in front of them, take them up by the shoulder and swat the head off with your right arm.
+- New: Burst Through (A once, or V): straight through the vehicle you look at. A twice is still Speed Up.
+- New: Hammer (B, or G): both fists down on the vehicle you look at, and it goes straight down.
+- New switches: Player > Superhuman > Riptide Motion > Flight > Grab People, and Swing, Burst Through, Hammer. Your own buttons for them are
+  under Hotkeys. X at a vehicle works as before.
+- People under an awning or a tree can be taken too: out from under it first, then up. Bikes can't be grabbed.
+- Fixed: Esc and Start open the pause menu while you fly. Riptide kept them from the game before.
+- Fixed: after starting the game, the first flight could keep the game's own camera, much too close behind you.
+- Fixed: cars behind a wall or on another floor are no longer taken, straight through the building.
+- The log says why, when a press takes nobody and nothing.
+
+**Unbreakable Grab: the finishers work with the game's own buttons, on a controller too.**
+
+- Fixed: with Unbreakable Grab on, holding the grab button choked at once by itself, so the punch button (X or Square, left
+  click) tackled people to the ground where the game asks you to press it to choke.
+- Fixed: a slam could stop right before it happened, because Riptide took hold of the person again in the middle of it. The
+  same went for getting behind someone.
+- The buttons are now the game's own, and they work from the first moment, also on someone who isn't weak yet. Hold R, or the
+  right trigger, to hold someone, and let go to let them go. Tap the punch button for a headlock and tap it again to slam
+  them on the ground. Hold the punch button to get behind them and choke them. The slam and the choke go on by themselves,
+  also when you let go of the grab button or someone else punches you.
+- Riptide and the Superhuman mod are now built from the same source.
+- Turn Super Strength off to use it.
+
+Played on VODKA. Controllers were only tested with a virtual pad; LARP and darner are not tested.
+
 ## 1.22.1 (2026-12-23)
 
 **You no longer end up inside a jet, and a new option: nobody pushes you off when you grab them.**

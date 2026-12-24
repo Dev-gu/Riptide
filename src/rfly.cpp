@@ -21,6 +21,12 @@
 #include <sstream>
 
 namespace rfly {
+#ifdef KEROSENE_LAB
+int labGate = 0;  // parts of the flight left out: 1 camera, 2 place, 8 hidden buttons
+#define LAB_GATE(b) (labGate & (b))
+#else
+#define LAB_GATE(b) false
+#endif
 namespace {
 using rflight::kD;
 
@@ -67,6 +73,8 @@ const persist::Reg kPrefs([] {
     persist::addInt("rflight_crack_look", &flightfx::settings().crackLook, 0, 2);
     persist::addBool("rflight_dust", &flightfx::settings().dust);
     persist::addBool("rflight_grab_planes", &planeride::on());
+    persist::addBool("rflight_grab_people", &planeride::people());
+    persist::addBool("rflight_air_moves", &planeride::moves());
     persist::addBool("rflight_spray", &flightfx::settings().spray);
     persist::addInt("rflight_dust_amount", &g_o.dust, 25, 200);
     persist::addBool("rflight_cracks", &flightfx::settings().cracks);
@@ -214,6 +222,8 @@ struct Tap {  // two presses within 0.32 s, as in the app
 };
 Tap g_tapSpace, g_tapA, g_tapE;
 bool g_grabWas = true, g_jumpWas = true;   // X, and A or Space, last frame
+bool g_swingWas = true, g_hammerWas = true, g_throughWas = true, g_throughKeyWas = true;
+double g_onceAt = -10;                     // A went down once: burst through, unless it is pressed again
 double g_pitchOff = 0, g_byItself = 0;     // on a plane: how far the camera looks up or down from the aim; how much it still turns there by itself
 float g_back = 0, g_open = 0;              // on a plane: how far the camera is behind you, and may be
 
@@ -222,7 +232,7 @@ void rumble(double strong, int ms) {
     PAD::SET_CONTROL_SHAKE(0, ms, int(std::min(1.0, strong) * 255));
 }
 
-struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false, grab = false, hit = false, jump = false; };
+struct In { double x = 0, y = 0, up = 0, down = 0; bool boost = false, faster = false, grab = false, hit = false, jump = false, swing = false, hammer = false, through = false; };
 void dead(SHORT sx, SHORT sy, double* x, double* y) {
     const double a = sx / 32767.0, b = sy / 32767.0, l = std::hypot(a, b);
     if (l < .14) { *x = *y = 0; return; }
@@ -256,6 +266,22 @@ In readInput(bool blocked) {
     in.grab = in.hit && !g_grabWas, g_grabWas = in.hit;
     const bool j = held(LetGo) > .3;
     in.jump |= j && !g_jumpWas, g_jumpWas = j;
+    const bool y = held(Swing) > .3, b = held(Hammer) > .3, a = !blocked && padDown(Through) > .3f, v = keys && keyDown(Through) > 0;
+    in.swing = y && !g_swingWas, g_swingWas = y;
+    in.hammer = b && !g_hammerWas, g_hammerWas = b;
+    in.through = v && !g_throughKeyWas, g_throughKeyWas = v;
+    // On the button that also speeds up, once is through it and twice is faster: known when no second press comes.
+    if (a && !g_throughWas) {
+        if (!twice || shkeys::pad(Through) != shkeys::pad(Speed)) in.through = true;
+        else g_onceAt = g_now;
+    }
+    g_throughWas = a;
+    if (in.faster) g_onceAt = -10;
+    if (g_onceAt > 0 && g_now - g_onceAt >= .32) in.through = true, g_onceAt = -10;
+#ifdef KEROSENE_LAB
+    in.swing |= lab.y, in.grab |= lab.x;
+    if (const int m = planeride::labStart(); m == 3) in.through = true; else if (m == 4) in.hammer = true;
+#endif
     return in;
 }
 
@@ -324,6 +350,11 @@ void keepOutOfWalls(const Ped& me, Vector3 was) {
     if (fast > 35 && rflight::length(g_sim.vel) < fast * .5) g_shakeAt = g_now, rumble(.6, 200);
 }
 
+#ifdef KEROSENE_LAB
+bool g_labLook = false;
+double g_labPitch = 9;  // 9: the mouse's
+Vector3 g_labAt{};
+#endif
 void dropCam() {
     if (g_cam < 0) return;
     CAM::SET_CAM_ACTIVE(g_cam, FALSE);
@@ -331,9 +362,38 @@ void dropCam() {
     CAM::DESTROY_CAM(g_cam, FALSE);
     g_cam = -1;
 }
+float g_far = 0;  // m further off than when flying
+// Is it our camera that is drawn? The switch to it can get lost when the first take-off stalls the game for a second in the
+// middle of the blend: the game's own view then stays, close over the shoulder. Taken back at once, without a blend.
+double g_camSince = 0;
+void keepCam() {
+    static Vector3 was{};
+    static int off = 0, tries = 0;
+    if (g_cam < 0) { off = tries = 0; return; }
+    const Vector3 drawn = CAM::GET_FINAL_RENDERED_CAM_COORD();
+    const float moved = len(sub(g_eye, was));
+    was = g_eye;
+    if (g_now - g_camSince < .7) { off = 0; return; }
+    const float d = len(sub(drawn, g_eye));
+    if (d < 1.f + moved * 4) { off = 0; return; }  // (it is drawn a frame or two late)
+    if (++off < 10 || tries > 8) return;
+    ++tries, off = 0;
+    CAM::SET_CAM_ACTIVE(g_cam, FALSE);
+    CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
+    CAM::DESTROY_CAM(g_cam, FALSE);
+    g_cam = CAM::CREATE_CAMERA(0x019286A9u, FALSE);
+    if (g_cam < 0) return;
+    CAM::SET_CAM_COORD(g_cam, g_eye, FALSE);
+    CAM::SET_CAM_FOV(g_cam, g_fov);
+    CAM::SET_CAM_ACTIVE(g_cam, TRUE);
+    CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+    g_camSince = g_now;
+    util::log("riptide flight: the game's own camera was still drawn, %.1f m from ours: taken back", d);
+}
 // The app's flying camera: it looks along your aim at a point just over the hips, backs off and widens with speed, tips
 // a little in turns.
 void camera(const Ped& me, float dt, double yaw, double pitch) {
+    keepCam();
     const double spd = rflight::length(g_sim.vel), fast = g_sim.fl.fast, t = g_now - g_shakeAt;
     const double shake = g_o.shake && t < 2 ? std::exp(-5 * t) : 0;
     Vector3 look = add(toGame(g_sim.pos), v3(0, 0, g_hips - (g_sim.ground ? .12 : .08) + .35 + fast * .35));
@@ -349,6 +409,7 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
         look = add(was, add(mul(right, std::min(over, room)), v3(0, 0, .12f * g_side)));
     }
     float dist = float((4.4 - .9 * g_side + fast * .5 + std::min(1., spd / 160)) * g_o.camDist / 100.);
+    if (g_far > .02f) g_far *= std::exp(-3.2f * dt), dist += g_far;  // from where a ride or a throw left the camera, not in one jump
     Vector3 hit{}, n{};
     if (game::rayHit(look, sub(look, mul(dir, dist + .3f)), 1 | 16, me, nullptr, &hit, &n)) dist = std::max(.5f, len(sub(hit, look)) - .3f);
     Vector3 eye = sub(look, mul(dir, dist));
@@ -357,13 +418,23 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
     const double p = std::atan2(d.z, std::hypot(d.x, d.y)), y = std::atan2(-d.x, d.y);
     eye.z += float(std::sin(shake * 38) * shake * .09), eye.x += float(std::sin(shake * 53) * shake * .05);
     g_eye = eye, g_dir = mul(d, 1.f / std::max(len(d), 1e-3f));
+#ifdef KEROSENE_LAB
+    static double said = 0;
+    if (g_now - said > 1) {
+        said = g_now;
+        const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD(), h = game::bone(me, hero::boneTag("SKEL_Head"));
+        util::log("lab: fly camera %.1f m, setting %d, far %.1f, wall at %.1f %.1f %.1f, eye %.1f %.1f %.1f, drawn from %.1f %.1f %.1f, head %.1f %.1f %.1f, look %.1f %.1f %.1f, fov %.1f", dist, int(g_o.camDist), g_far, hit.x, hit.y, hit.z, eye.x, eye.y, eye.z, c.x, c.y, c.z, h.x, h.y, h.z, look.x, look.y, look.z, g_fov);
+    }
+#endif
     const float want = float(50 + fast * std::min(22., spd * .16));
+    if (LAB_GATE(1)) return dropCam();
     if (g_cam < 0) {
         g_cam = CAM::CREATE_CAMERA(0x019286A9u, FALSE);
         if (g_cam < 0) return;
         g_fov = want;
         CAM::SET_CAM_ACTIVE(g_cam, TRUE);
         CAM::RENDER_SCRIPT_CAMS(TRUE, TRUE, 350, TRUE, FALSE, 0);
+        g_camSince = g_now;
     }
     g_fov += (want - g_fov) * (1.f - std::exp(-4.f * dt));
     CAM::SET_CAM_COORD(g_cam, eye, FALSE);
@@ -374,6 +445,7 @@ void camera(const Ped& me, float dt, double yaw, double pitch) {
 // On a plane: round you, along your aim, turning along with the plane. As you grab hold it goes to where you are best seen
 // from, unless you look round yourself.
 void rideCamera(const Ped& me, float dt, double yaw, double pitch, const planeride::View& v, const Vector3& hips) {
+    keepCam();
     if (v.shake > 0 && g_o.shake) g_shakeAt = g_now - std::max(0., -std::log(std::min(1., v.shake)) / 5);
     const double t = g_now - g_shakeAt, shake = g_o.shake && t < 2 ? std::exp(-5 * t) : 0;
     const Vector3 dir = v3(-std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch));
@@ -389,17 +461,22 @@ void rideCamera(const Ped& me, float dt, double yaw, double pitch, const planeri
     g_back += (float(v.back) * g_o.camDist / 100.f - g_back) * (1.f - std::exp(-3.f * dt));
     // The plane itself in the way: the camera comes nearer, but not at every twitch, and it takes its time going back.
     float open = 99;
-    if (game::rayHit(look, sub(look, mul(dir, g_back + .3f)), 2, me, nullptr, &hit, &n)) open = std::max(1.4f, len(sub(hit, look)) - .3f);
+    if (!v.clear && game::rayHit(look, sub(look, mul(dir, g_back + .3f)), 2, me, nullptr, &hit, &n)) open = std::max(1.4f, len(sub(hit, look)) - .3f);
     open = std::min(open, g_back);
     g_open += (open - g_open) * (1.f - std::exp(-(open < g_open ? 6.f : 2.5f) * dt));
     float dist = std::min(g_back, g_open);
     if (game::rayHit(look, sub(look, mul(dir, g_back + .3f)), 1, me, nullptr, &hit, &n)) dist = std::min(dist, std::max(1.f, len(sub(hit, look)) - .3f));
+#ifdef KEROSENE_LAB
+    static double said = 0;
+    if (g_now - said > .25) said = g_now, util::log("lab: ride camera %.1f m, wants %.1f (%.1f, setting %d), open %.1f, wall at %.1f %.1f %.1f from %.1f %.1f %.1f", dist, g_back, v.back, int(g_o.camDist), g_open, hit.x, hit.y, hit.z, look.x, look.y, look.z);
+#endif
     Vector3 eye = sub(look, mul(dir, dist));
     if (eye.z < g_sim.floor + 1.2 && g_sim.pos.y - g_sim.floor < 60) eye.z = float(g_sim.floor + 1.2);
     const Vector3 d = sub(look, eye);
     const double p = std::atan2(d.z, std::hypot(d.x, d.y)), y = std::atan2(-d.x, d.y);
     eye.z += float(std::sin(shake * 38) * shake * .09), eye.x += float(std::sin(shake * 53) * shake * .05);
     g_eye = eye, g_dir = mul(d, 1.f / std::max(len(d), 1e-3f));
+    g_far = std::max(0.f, dist - 4.4f * g_o.camDist / 100.f);
     if (g_cam < 0) return;
     g_fov += (52.f - g_fov) * (1.f - std::exp(-4.f * dt));
     CAM::SET_CAM_COORD(g_cam, eye, FALSE);
@@ -464,7 +541,7 @@ void begin(const Ped& me, bool air) {
     TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
     PED::SET_PED_CAN_RAGDOLL(me, FALSE);
     ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
-    g_grabWas = g_jumpWas = true, g_pitchOff = 0;
+    g_grabWas = g_jumpWas = g_swingWas = g_hammerWas = g_throughWas = g_throughKeyWas = true, g_onceAt = -10, g_pitchOff = 0;
     g_phase = Phase::Flying;
     util::log("riptide flight: take-off%s at %.1f %.1f %.1f, facing %.0f", air ? " from the air" : "", at.x, at.y, at.z, g_sim.yaw / kD);
 }
@@ -559,6 +636,7 @@ void placeBody(const Ped& me, float w) {
     double roll, turn;
     if (std::fabs(ahead.z) < .9999998f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
     else roll = 0, turn = std::atan2(right.y, right.x);
+    if (LAB_GATE(2)) return;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
 }
@@ -575,6 +653,7 @@ void showRide(const Ped& me, float dt, const planeride::Show& s) {
     double roll = 0, turn = 0;
     if (std::fabs(ahead.z) < .9999998f) roll = std::atan2(-right.z, up.z), turn = std::atan2(-ahead.x, ahead.y);
     else turn = std::atan2(right.y, right.x);
+    if (LAB_GATE(2)) return;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, g_put, FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(me, v3(fromDeg(pitch / kD), fromDeg(roll / kD), fromDeg(turn / kD)), 2, FALSE);
 }
@@ -605,13 +684,18 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     }
     ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
     if (g_o.safe) superhuman::guardFor(0.6);
-    pads::block(VH_BLOCK_KEYBOARD | (ui::isOpen() ? VH_BLOCK_PAD_NAV : 0));
-    pads::keepCameraPad(false);
+    pads::blockAllButEsc();
+    if (ui::isOpen()) pads::block(VH_BLOCK_PAD_NAV);
+    pads::keepCameraPad(false, true);
 
     // Where you look: the game's own camera turns underneath, plus what a hard turn has added. As you look round, that
     // extra is given back a little at a time, so the game's camera is behind you again when you land.
     const Vector3 cam = CAM::GET_GAMEPLAY_CAM_ROT(2);
+#ifdef KEROSENE_LAB
+    const double camYaw = toRad(cam.z), pitch = g_labPitch < 9 ? g_labPitch : toRad(cam.x);
+#else
     const double camYaw = toRad(cam.z), pitch = toRad(cam.x);
+#endif
     double moved = std::remainder(camYaw - g_camYawWas, 2 * 3.14159265358979);
     g_camYawWas = camYaw;
     g_yawOff = std::remainder(g_yawOff, 2 * 3.14159265358979);
@@ -620,22 +704,51 @@ void fly(const Ped& me, float dt, bool landKey, bool blocked) {
     const In in = readInput(blocked);
     findFloor(me);
     rflight::Sim& s = g_sim;
-    if (in.grab && !planeride::active() && !s.ground && !g_landing && planeride::lock(me, g_eye, g_dir, s, g_hips)) g_byItself = 1, g_back = g_open = 4.4f, g_rush = false, g_gear = 1;
+#ifdef KEROSENE_LAB
+    if (g_labLook) {  // the camera turns to a place
+        const Vector3 d = sub(g_labAt, g_eye);
+        g_yawOff = std::atan2(-d.x, d.y) - camYaw, g_labPitch = std::atan2(d.z, std::hypot(d.x, d.y)), g_labLook = false;
+    }
+#endif
+    if (!planeride::active() && !s.ground && !g_landing) {
+        using planeride::Button;
+        const bool off = (in.grab && (planeride::start(Button::X, me, g_eye, g_dir, s, g_hips) || planeride::lock(me, g_eye, g_dir, s, g_hips))) || (in.swing && planeride::start(Button::Y, me, g_eye, g_dir, s, g_hips)) ||
+                         (in.through && planeride::start(Button::A, me, g_eye, g_dir, s, g_hips)) || (in.hammer && planeride::start(Button::B, me, g_eye, g_dir, s, g_hips));
+        if (off) g_byItself = 1, g_back = g_open = 4.4f, g_rush = false, g_gear = 1;
+    }
     if (planeride::active()) {
         planeride::Show show;
         planeride::View view;
-        const planeride::Buttons b{in.hit, in.jump || landKey};
+        const planeride::Buttons b{in.hit, in.jump || landKey, in.grab, in.swing};
+#ifdef KEROSENE_LAB
+        const Vector3 labMe = game::coords(me), labCam = g_cam >= 0 ? CAM::GET_CAM_COORD(g_cam) : g_eye, labSeen = CAM::GET_FINAL_RENDERED_CAM_COORD();
+#endif
+        const double yaw = camYaw + g_yawOff;  // the stick carries what he holds along, as the camera looks
+        planeride::look(g_eye, g_dir, {std::sin(yaw) * in.y - std::cos(yaw) * in.x, in.up - in.down, std::cos(yaw) * in.y + std::sin(yaw) * in.x});
         if (planeride::tick(me, g_now, dt, b, s, g_hips, &show, &view)) {
             g_weight = std::min(1.f, g_weight + dt / .14f), g_landedAt = -1;
             flightpose::carry(0, 0, 0);
             clothesWind(dt);
             showRide(me, dt, show);
             // Looking round yourself is the end of its turning by itself.
-            g_byItself = std::max(0., g_byItself - std::fabs(moved) * 6 - dt * (planeride::holding() ? .45 : 0));
-            const double k = view.tumbling ? 0 : (1 - std::exp(-2.6 * dt)) * std::min(1., g_byItself * 2);
+            if (view.again) g_byItself = 1;
+            g_byItself = std::max(0., g_byItself - std::fabs(moved) * 6 - dt * (planeride::holding() || planeride::airborne() ? .45 : 0));
+            const double k = view.tumbling ? 0 : (1 - std::exp(-2.6 * view.quick * dt)) * std::min(1., g_byItself * 2);
             g_yawOff += view.yawAlong + std::remainder(view.yaw - camYaw - g_yawOff - view.yawAlong, 2 * 3.14159265358979) * k;
             g_pitchOff += (view.pitch - pitch - g_pitchOff) * k;
             rideCamera(me, dt, camYaw + g_yawOff, rflight::clampd(pitch + g_pitchOff, -1.45, 1.45), view, toGame(show.hips));
+#ifdef KEROSENE_LAB
+            {  // any jump: of what we ask for, or of what the game made of it a frame later
+                static Vector3 hipsWas{}, eyeWas{};
+                static double at = -9;
+                const Vector3 h = toGame(show.hips);
+                if (g_now - at < .3) {
+                    if (!(len(sub(h, hipsWas)) < 12) || !(len(sub(g_eye, eyeWas)) < 12)) util::log("lab: jump: asked: hips %.1f %.1f %.1f, were %.1f %.1f %.1f, eye %.1f %.1f %.1f, dt %.3f", h.x, h.y, h.z, hipsWas.x, hipsWas.y, hipsWas.z, g_eye.x, g_eye.y, g_eye.z, dt);
+                    if (!(len(sub(labMe, hipsWas)) < 8) || !(len(sub(labCam, eyeWas)) < 8) || !(len(sub(labSeen, eyeWas)) < 12)) util::log("lab: jump: the game: body %.1f %.1f %.1f for %.1f %.1f %.1f, camera %.1f %.1f %.1f, drawn from %.1f %.1f %.1f for %.1f %.1f %.1f, dt %.3f", labMe.x, labMe.y, labMe.z, hipsWas.x, hipsWas.y, hipsWas.z, labCam.x, labCam.y, labCam.z, labSeen.x, labSeen.y, labSeen.z, eyeWas.x, eyeWas.y, eyeWas.z, dt);
+                }
+                hipsWas = h, eyeWas = g_eye, at = g_now;
+            }
+#endif
             return;
         }
     }
@@ -775,7 +888,9 @@ std::string howToFly() {
            "side cruise. Up and down: Space and Ctrl, or RT and LT. Boost: double-tap A as you fly (E on the keyboard), or hold the left stick in (Shift); you fly where you look. "
            "Faster: the same again, up to seven speeds and 2,000 mph. Hard turn: hold A or D (the stick all the way) while boosting. "
            "Land: d-pad left or Caps Lock again; from any height you come down lightly on your toes. Fly into the ground and you slam into it. "
-           "Grab a plane, helicopter, boat, car or truck: X as you look at one; then X to hit it, hold X to burn it, Space or A to jump off.";
+           "Grab a plane, helicopter, boat, car or truck: X as you look at one; then X to hit it, hold X to burn it, Space or A to jump off. "
+           "Swing: Y (Z) as you look at a vehicle or a person, Y again to swing, Y once more to throw, at what the ring is on or where you look; Space or A lets go. "
+           "People: X lands in front of them, takes them up and swats the head off. Burst Through a vehicle: A once (V). Hammer: B (G).";
 }
 
 int buildMenu(int* landForce) {
@@ -791,6 +906,8 @@ int buildMenu(int* landForce) {
         .integer("Speed", &g_o.speed, 50, 300, 10, "%d%%", "100%: as in the app. Cruise 47 km/h, boost 173, then 288, 432, 594, 1,008, 1,609 (1,000 mph) and 3,218 km/h (2,000 mph), the most there is.")
         .toggle("Hard Turns", &g_o.hardTurns, "Holding a full left or right while boosting tightens into a hard turn, up on your edge.")
         .toggle("Grab Vehicles", &planeride::on(), "X as you fly locks on to the plane, helicopter, boat, car or truck you look at: you fly up and hold on to it. Then every X is a blow until it blows up, holding X burns it with your laser eyes, and Space or A jumps off.")
+        .toggle("Grab People", &planeride::people(), "X at somebody as you fly: down in front of them, up with a hand on their shoulder, and your right arm takes the head off. Y: up with them by the feet, to swing round and throw.").markNew("1.23.0")
+        .toggle("Swing, Burst Through, Hammer", &planeride::moves(), "Y grabs the vehicle you look at by its end: Y again swings it round, and once more throws it at what the laser eyes' lock is on. A once goes straight through it, B hammers it down.").markNew("1.23.0")
         .toggle("Dust", &fx.dust, "Dust rolls out from under you as you slam into the ground; the harder you hit, the more.")
         .integer("Dust Amount", &g_o.dust, 25, 200, 25, "%d%%", "How thick the dust is. 100%: as in the app.")
         .toggle("Water Spray", &fx.spray, "Fly fast over water and the air you push along tears spray off it, in two rows that open behind you. The faster you are, the higher up it starts: from about 30 m at 100 m/s, and 60 m at the top speeds.")
@@ -844,6 +961,11 @@ int buildMenu(int* landForce) {
         .info("Hit It", "Every press is another blow; after one to five of them it blows up, and you ride it down.", [] { return shkeys::text(shkeys::Grab); })
         .info("Burn It", "Your laser eyes at the cockpit until it blows up.", [] { return "Hold " + shkeys::text(shkeys::Grab); })
         .info("Jump Off", "Off it and flying again. Just before a plane hits the ground you do that by yourself.", [] { return shkeys::text(shkeys::LetGo); })
+        .info("Swing", "Up behind a vehicle, hands on its end, and it stops in the air. Again: round it goes, and you with it. Once more: it flies at what the ring is on, or where you look. The stick takes you along while you hold it.", [] { return shkeys::text(shkeys::Swing); })
+        .info("Swing a Person", "The same with somebody on the ground: both ankles, up into the air, swung round and thrown.", [] { return shkeys::text(shkeys::Swing); })
+        .info("Shoulder Grab", "Look at somebody: you land in front of them, take them up by the shoulder and swat the head off.", [] { return shkeys::text(shkeys::Grab); })
+        .info("Burst Through", "Forearms crossed, straight through a vehicle and out on the other side.", [] { return shkeys::text(shkeys::Through); })
+        .info("Hammer", "Above a vehicle, both fists together, and it goes straight down.", [] { return shkeys::text(shkeys::Hammer); })
         .info("Light Landing", "From any height: down slowly, toes first. Quiet, so nobody notices.", [] { return shkeys::text(shkeys::Fly); })
         .info("Ground Slam", "Boost straight into the ground: fist down, cracks in the ground, look up, stand.", [] { return std::string("Boost into the ground"); });
     return id;
@@ -854,4 +976,8 @@ void labState() {
               int(g_phase), int(g_broken), g_weight, g_put.x, g_put.y, g_put.z, -g_sim.vel.x, g_sim.vel.z, g_sim.vel.y, g_sim.yaw / kD, g_sim.fl.tilt, g_sim.fl.bank,
               g_sim.floor, int(g_overWater), g_gear, g_fit.low, g_fit.hipHeight, g_fit.hips.z);
 }
+#ifdef KEROSENE_LAB
+void labLookAt(Vector3 at) { g_labAt = at, g_labLook = true; }
+void labLookEnd() { g_labPitch = 9; }
+#endif
 }  // namespace rfly

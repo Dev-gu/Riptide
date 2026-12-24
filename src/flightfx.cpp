@@ -33,7 +33,7 @@ namespace {
 // The lab's own choices; -1 and 0: what's below. crackMode 0: a mark for every stretch of every crack; 1: one mark, the whole picture; 2: the game's trails.
 Look g_look{-1, 0u, 1.f, 0u, 0u, 1.f, false};
 Ring g_ring;
-struct Hit { double at = -1e9; float k = 0; bool push = false, ring = false; Vector3 p{}, right{}, ahead{}, up{}; };
+struct Hit { double at = -1e9; float k = 0; bool push = false, ring = false, soft = false; Vector3 p{}, right{}, ahead{}, up{}; };
 Hit g_dust, g_crack;  // the newest dust; the newest cracks (a take-off's dust leaves them lying there)
 Vector3 onGround(const Hit& h, float x, float y, float z) { return add(h.p, add(add(mul(h.right, x), mul(h.ahead, y)), mul(h.up, z))); }
 
@@ -95,6 +95,15 @@ void startDust(double now) {
     static const uint32_t kBurst = util::joaat("exp_grd_air_tank"), kBits = util::joaat("ent_dst_concrete"), kThin = util::joaat("wheel_disp_dirt_dry");
     const bool hard = !g_dust.push && g_dust.k > .4f;
     const uint32_t kRoll = g_look.roll ? g_look.roll : kBurst, kDirt = g_look.dirt ? g_look.dirt : hard ? kBits : kThin;
+    if (g_dust.soft) {  // (the burst starts with a flash and goes up)
+        for (int i = 0; i < 6; ++i) {
+            Source s{0, float(i / 6. * 6.283 + hash(i, 1, 2) * .5), float(.5 + hash(i, 2, 2) * .5), float(.12 * hash(i, 3, 2)), now + .22 + .12 * hash(i, 4, 2)};
+            GRAPHICS::USE_PARTICLE_FX_ASSET(int(kCore));
+            s.h = vh::invoke<int>(kLoopedAt, int(kThin), sourceAt(s, now), Vector3{}, (.35f + g_dust.k) * std::sqrt(g_set.dustAmount), FALSE, FALSE, FALSE, FALSE, 0);
+            g_sources.push_back(s);
+        }
+        return;
+    }
     const int n = std::max(3, int((5 + 9 * g_dust.k) * std::sqrt(g_set.dustAmount) + .5f));
     int made = 0;
     for (int i = 0; i <= n; ++i) {  // the first in the middle, the others round it
@@ -349,8 +358,11 @@ void ready(Vector3 at) {
     makePieces(at);
 }
 
+bool g_soft = false;
+void softly(Vector3 at, Vector3 normal, float k, double now) { g_soft = true, hit(at, normal, k, true, now, -1.f), g_soft = false; }
 void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float crack) {
     Hit h;
+    h.soft = g_soft;
     h.at = now, h.k = k, h.push = !landing, h.ring = crack >= 0, h.p = at;
     const float l = len(normal);
     h.up = l > .5f && normal.z > .4f ? mul(normal, 1.f / l) : v3(0, 0, 1);

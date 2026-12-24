@@ -9,7 +9,7 @@
 #include <cmath>
 #include <map>
 
-namespace rfly { void reset(); }
+namespace rfly { void reset(); void labLookAt(Vector3 at); }
 namespace labhull {
 namespace {
 constexpr uint64_t kSpeed = 0x95BE623A0D24F67Eull, kTurn = 0x9749C5EA51F1FB46ull;
@@ -515,6 +515,8 @@ void run(const std::vector<std::string>& t) {
         ENTITY::SET_ENTITY_HEADING(me, game::heading(g_v));
         ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
         ENTITY::SET_ENTITY_VELOCITY(me, velocity(g_v));
+    } else if (c == "look") {  // look: the flight's camera turns to it
+        if (there()) rfly::labLookAt(game::coords(g_v));
     } else if (c == "watch") {  // watch R F U TOR TOF TOU: a camera fixed to the plane, until: watch
         // The flight's camera is the one before: it shows again when this one goes, so rendering stays on.
         if (g_cam >= 0) CAM::SET_CAM_ACTIVE(g_cam, FALSE), CAM::DESTROY_CAM(g_cam, FALSE), g_cam = -1;

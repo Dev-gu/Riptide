@@ -80,6 +80,8 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+namespace labhold { void start(const std::string& how, const Entity& e, double spin); void spin(double s); void way(int w); void letGo(double speed, double up); void head(); void end(); }
+namespace rfly { void labLookAt(Vector3 at); void labLookEnd(); }
 #include "grab.h"
 #include "sh_powers.h"
 namespace labhull { void run(const std::vector<std::string>& t); }  // lab_hull.cpp
@@ -454,6 +456,15 @@ void run(const std::vector<std::string>& lines) {
                       int(DLC::GET_IS_LOADING_SCREEN_ACTIVE()), ui::layerName());
             continue;
         }
+        if (cmd == "die") {  // die: god mode off, and no health left
+            player::state().god = false;
+            const Ped me = game::me();
+            ENTITY::SET_ENTITY_INVINCIBLE(me, FALSE), ENTITY::SET_ENTITY_CAN_BE_DAMAGED(me, TRUE);
+            ENTITY::SET_ENTITY_HEALTH(me, 0, Entity{}, FALSE, FALSE);
+            WAIT(0);
+            util::log("lab: die: dead %d health %d", int(ENTITY::IS_ENTITY_DEAD(me)) & 0xff, ENTITY::GET_ENTITY_HEALTH(me));
+            continue;
+        }
         if (cmd == "testprep") {  // testprep [X Y [HEADING_DEG]]: god mode, never wanted, wanted cleared, noon, sunny, then a flat open spot
             player::State& st = player::state();
             st.god = true;
@@ -749,6 +760,60 @@ void run(const std::vector<std::string>& lines) {
             util::log("lab: vitals health %d -> lowest %d, knocked down %d times, alive %d", start, low, downs,
                       ENTITY::IS_ENTITY_DEAD(me) ? 0 : 1);
         } else if (cmd == "state") logState(arg(1).empty() ? "state" : arg(1).c_str());
+        else if (cmd == "near") {  // near veh|ped [MIN MAX SPEED]: one of the street's own, in sight, as $veh or $ped; the fastest car over SPEED m/s, else the nearest
+            const bool veh = arg(1) != "ped", heli = arg(1) == "heli";
+            const float lo = arg(2).empty() ? 8.f : float(atof(arg(2).c_str())), hi = arg(3).empty() ? 45.f : float(atof(arg(3).c_str())), sp = float(atof(arg(4).c_str()));
+            const Ped me = game::me();
+            const Vector3 m = game::coords(me);
+            Entity best{};
+            float bestAt = 1e9f, bestV = 0;
+            const auto look = [&](const Entity& e) {
+                if (!game::exists(e) || (ENTITY::IS_ENTITY_DEAD(e) & 0xff) || !(ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(me, e, TRUE, FALSE) & 0xff)) return;
+                const Vector3 c = game::coords(e);
+                const float d = std::sqrt((c.x - m.x) * (c.x - m.x) + (c.y - m.y) * (c.y - m.y) + (c.z - m.z) * (c.z - m.z)), v = ENTITY::GET_ENTITY_SPEED(e);
+                if (d < lo || d > hi || v < sp || d >= bestAt || (heli && ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(e, FALSE) < 12.f)) return;
+                best = e, bestAt = d, bestV = v;
+            };
+            static std::vector<Entity> all(2048);
+            if (veh) for (int i = 0, n = std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())); i < n; ++i) look(all[i]);
+            else for (const Ped& q : game::nearbyPeds(hi, 60)) if (!(PED::IS_PED_IN_ANY_VEHICLE(q, FALSE, FALSE, FALSE) & 0xff)) look(q);
+            if (best.valid()) { if (veh) g_lastVeh = Vehicle(best); else g_lastPed = Ped(best); }
+            util::log("lab: near %s: %s %.0f m away, %.1f m/s", veh ? "veh" : "ped", best.valid() ? "found" : "NONE", best.valid() ? bestAt : 0.f, bestV);
+        }
+        else if (cmd == "stars") {  // stars N: N wanted stars, by the game's own police
+            player::state().neverWanted = false;
+            PLAYER::_SET_DISABLE_PLAYER_WANTED_LEVEL(game::me(), FALSE);
+            WAIT(1000);
+            PLAYER::SET_MAX_WANTED_LEVEL(5);
+            const Ped me = game::me();
+            PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(me, atoi(arg(1).c_str()));
+            WAIT(100);
+            util::log("lab: stars: %d", PLAYER::GET_PLAYER_WANTED_LEVEL(me));
+        }
+        else if (cmd == "floaters") {  // floaters: anybody and anything within 200 m that hangs in the air and does not move
+            const Ped me = game::me();
+            int n = 0, seen = 0;
+            const auto look = [&](const Entity& e, const char* what) {
+                if (!game::exists(e) || e == Entity(me) || ENTITY::GET_ENTITY_SPEED(e) > .05f) return;
+                ++seen;
+                const Vector3 c = game::coords(e);
+                Vector3 h, m;
+                if (game::rayHit(c, Vector3{c.x, c.y, c.z - 3.f}, 1 | 2 | 16, e, nullptr, &h, &m)) return;
+                ++n;
+                util::log("lab: FLOATER: %s at %.1f %.1f %.1f, %.0f m away, dead %d", what, c.x, c.y, c.z, std::sqrt(std::pow(c.x - game::coords(me).x, 2) + std::pow(c.y - game::coords(me).y, 2)), ENTITY::IS_ENTITY_DEAD(e) & 0xff);
+            };
+            static std::vector<Entity> all(2048);
+            for (int i = 0, k = std::min(worldGetAll(VH_WORLD_PEDS, all.data(), int(all.size())), int(all.size())); i < k; ++i) look(all[i], PED::IS_PED_IN_ANY_VEHICLE(Ped(all[i]), FALSE, FALSE, FALSE) & 0xff ? "someone in a vehicle" : "someone");
+            for (int i = 0, k = std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())); i < k; ++i) look(all[i], "a vehicle");
+            util::log("lab: floaters: %d of %d that stand still", n, seen);
+        }
+        else if (cmd == "fps") {  // fps SECS: frames a second over that long, and the longest one
+            const double t0 = util::now(), end = t0 + std::max(.2, atof(arg(1).c_str()));
+            double was = t0, longest = 0;
+            int n = 0;
+            while (util::now() < end) { WAIT(0); const double t = util::now(); longest = std::max(longest, t - was), was = t, ++n; }
+            util::log("lab: fps %.1f, longest frame %.0f ms", n / (was - t0), longest * 1000);
+        }
         else if (cmd == "vcreate") {  // vcreate MODEL: a vehicle 6 m ahead, kept as $veh (name or 0x key)
             const uint64_t key = arg(1) == "myveh" ? game::modelOf(game::vehicle()) : modelArg(arg(1).empty() ? "cheetah2" : arg(1));
             const bool loaded = game::loadModel(key, 5000);
@@ -1185,8 +1250,38 @@ void run(const std::vector<std::string>& lines) {
                 WAIT(500);
                 report("after");
             }
+        } else if (cmd == "lookped") {  // the flight's camera turns to $ped
+            if (game::exists(g_lastPed)) rfly::labLookAt(game::coords(g_lastPed));
+        } else if (cmd == "lookend") {
+            rfly::labLookEnd();
+        } else if (cmd == "lookveh") {
+            if (game::exists(g_lastVeh)) rfly::labLookAt(game::coords(g_lastVeh));
+        } else if (cmd == "hold") {  // hold feet|shoulder|veh [TURNS_A_SECOND], hold spin N, hold throw SPEED [UP], hold head, hold end: someone or something in your hands
+            const std::string h = arg(1);
+            if (h == "end") labhold::end();
+            else if (h == "head") labhold::head();
+            else if (h == "way") labhold::way(atoi(arg(2).c_str()));
+            else if (h == "spin") labhold::spin(atof(arg(2).c_str()));
+            else if (h == "throw") labhold::letGo(atof(arg(2).c_str()), atof(arg(3).c_str()));
+            else labhold::start(h, h == "veh" ? Entity(g_lastVeh) : Entity(g_lastPed), atof(arg(2).c_str()));
+        } else if (cmd == "disarm") {  // disarm: every weapon in your hands and on you gone, and in the hands of everyone within 40 m (clean fist fights)
+            int n = 0;
+            const auto strip = [&](const Ped& p) {
+                for (int round = 0; round < 3; ++round)
+                    for (int at = 0; at < 24; ++at) {
+                        alignas(16) uint64_t g[4] = {};
+                        if (!(vh::invoke<BOOL>(0xA71ADD9A96D61DDEull, p, at, g, TRUE) & 0xff) || !(g[0] | g[1])) continue;
+                        vh::invoke<int>(0x6E7EEB7AAE3C48EAull, p, g, 0x8F86DE4Fu), ++n;
+                    }
+                WEAPON::SET_CURRENT_PED_WEAPON(p, 0x5595784Fu, TRUE, 0, FALSE, FALSE, 0);
+            };
+            strip(game::me());
+            for (const Ped& p : game::pedsNear(game::me(), 24)) strip(p);
+            WAIT(100);
+            util::log("lab: disarm: %d taken, armed now %d", n, WEAPON::IS_PED_ARMED(game::me(), 7) & 0xff);
         } else if (cmd == "grab") {  // grab watch 0|1: logs every step of the game's own grab
             if (arg(1) == "set") features::options().unbreakableGrab = arg(2) != "0";  // grab set 0|1: the setting itself, not saved
+            else if (arg(1) == "move") grab::labMove(uint32_t(parseU64(arg(2))), uint32_t(parseU64(arg(3))));  // grab move 0xMINE 0xTHEIRS: that move, for you and who is in front of you
             else grab::labWatch(arg(2) != "0");
         } else if (cmd == "native") {
             // native 0xID args...: raw native call. me = player ped, veh = your vehicle (2 cells each), $r = the last result, &N = zeroed 256-byte buffer N, -N / 0xN / N = one cell

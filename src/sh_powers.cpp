@@ -27,6 +27,7 @@
 
 #include "natives.h"
 #include "player_ped.h"
+#include "product.h"
 #include "sh_powers.h"
 
 namespace game { Vector3 bone(const Entity& ped, int tag); }  // game.cpp: the only way to ask for a bone
@@ -70,7 +71,7 @@ Vector3 vec(float x, float y, float z) {
 
 void logf(const char* fmt, ...) {
     char buf[400];
-    int n = std::snprintf(buf, sizeof(buf), "[Riptide] Superhuman: ");
+    int n = std::snprintf(buf, sizeof(buf), "[" PRODUCT "] Superhuman: ");
     va_list ap;
     va_start(ap, fmt);
     std::vsnprintf(buf + n, sizeof(buf) - n, fmt, ap);
@@ -2213,6 +2214,21 @@ void noSnatching(const Ped& me, uint64_t now) {
 }
 
 }  // namespace
+bool burstHeadOf(const Ped& me, const Entity& e, int way) {
+    // Somebody limp in his hands has their arms anywhere, also before the face: down through the top of the head (0), or
+    // from behind them, away from him (1). Level from his side (2, burstHead) an arm took the round now and then.
+    if (way > 1) return burstHead(me, e);
+    static const int kHeadBone = int(joaat("skel_head"));
+    const Vector3 h = game::bone(e, kHeadBone), m = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    float dx = h.x - m.x, dy = h.y - m.y;
+    const float l = std::sqrt(dx * dx + dy * dy);
+    if (l < 0.05f || dist2(h, ENTITY::GET_ENTITY_COORDS(e, FALSE)) > 2.5f * 2.5f) return false;
+    dx /= l, dy /= l;
+    const float s = way ? .5f : .12f, up = way ? .12f : .55f;
+    const Vector3 from = vec(h.x + dx * s, h.y + dy * s, h.z + .06f + up), to = vec(h.x - dx * s * .3f, h.y - dy * s * .3f, h.z + .06f - up * .4f);
+    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);
+    return true;
+}
 
 void guardFor(uint64_t ms) { g_extGuardUntil = std::max(g_extGuardUntil, GetTickCount64() + ms); }
 

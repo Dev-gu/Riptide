@@ -18,6 +18,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef KEROSENE_LAB
+namespace labhold { void tick(const Ped& me, float dt); }
+#endif
 namespace hero {
 namespace {
 constexpr uint64_t kTaskKnockedOut = 0xF5B6A5D706FBD80Full;   // (ped, float, BOOL permanently), as in hulk.cpp
@@ -213,7 +216,7 @@ bool superpowersLoaded(double now) {
         next = now + 3.0;
         const bool was = on;
         on = GetModuleHandleW(L"Superhero.asi") != nullptr || GetModuleHandleW(L"Superpowers.asi") != nullptr;
-        if (on != was) util::log("hero: the Superpowers mod is %s", on ? "loaded: its powers wait while Riptide's Flight is on" : "not loaded");
+        if (on != was) util::log("hero: the Superpowers mod is %s", on ? "loaded: its powers wait while " PRODUCT "'s Flight is on" : "not loaded");
     }
     return on;
 }
@@ -528,6 +531,7 @@ struct Beam { bool was = false, led = false; Entity on; Vector3 dir{}, left{}; }
 laser::Ring g_ring;
 double g_pickAt = 0, g_holdTill = 0;
 Vector3 g_holdAt{};
+Entity g_not;  // what you hold: never locked on to, and never in the way
 struct Near { Entity e; bool ped; };
 std::vector<Near> g_nearby;
 
@@ -572,7 +576,7 @@ bool inSight(const Ped& me, Vector3 eyes, Vector3 at, const Entity& e, float rad
     Entity hit;
     Vector3 p{}, n{};
     if (!game::rayHit(eyes, at, 1 | 2 | 16, me, &hit, &p, &n)) return true;
-    return (hit.valid() && hit == e) || len(sub(p, at)) < radius + .3f;
+    return (hit.valid() && (hit == e || (g_not.a && hit == g_not))) || len(sub(p, at)) < radius + .3f;
 }
 // The best one within `cone` degrees of the middle of the view: near the middle, near to you, and sooner someone or something
 // that moves than a parked car.
@@ -580,7 +584,7 @@ bool choose(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip, f
     struct Pick { Near n; float score, radius; Vector3 at; };
     std::vector<Pick> picks;
     for (const Near& n : g_nearby) {
-        if (!game::exists(n.e) || n.e == g_target.e || ENTITY::IS_ENTITY_DEAD(n.e)) continue;
+        if (!game::exists(n.e) || n.e == g_target.e || n.e == g_not || ENTITY::IS_ENTITY_DEAD(n.e)) continue;
         bool blown = false;
         for (const Blown& b : g_blown) blown |= b.car == n.e;
         if (blown) continue;
@@ -728,8 +732,15 @@ void tickLasers(const Ped& me, bool held, float dt) {
         const Vector3 right = norm(v3(dir.y, -dir.x, 0.f)), face = add(add(head, mul(dir, .1f)), v3(0, 0, .06f));
         eyes[0] = sub(face, mul(right, .032f)), eyes[1] = add(face, mul(right, .032f));
     }
+    g_not = Entity{};
     if (riding) {
-        g_target = Target{}, g_beam = Beam{};
+        g_beam = Beam{};
+        // With something in your hands the lock looks for what to throw it at.
+        if (Entity held; g_o.autoLock && planeride::holdsForThrow(&held)) {
+            g_not = held;
+            Vector3 there{};
+            autoLock(me, mul(add(eyes[0], eyes[1]), .5f), cam, dir, std::max(1.f, dot3(sub(head, cam), dir)), dt, &there);
+        } else g_target = Target{};
         tickRing(cam, dir, dt);
         dir = burns ? norm(sub(spot, mul(add(eyes[0], eyes[1]), .5f))) : dir;
         laser::tick(burns, add(eyes[0], mul(dir, .012f)), add(eyes[1], mul(dir, .012f)), burns ? spot : add(eyes[0], dir), burns ? out : mul(dir, -1.f), burns, g_now, dt, true);
@@ -819,6 +830,10 @@ const persist::Reg kPrefs([] {
 bool flying() { return rfly::active(); }
 void throwAt(const Entity& e, Vector3 v, Vector3 turn) { launch(e, v, turn); }
 bool sideCamera() { return g_sideCam; }
+bool lockedOn(Entity* e, Vector3* at) {
+    if (!g_target.e.valid() || !game::exists(g_target.e)) return false;
+    return *e = g_target.e, *at = g_target.at, true;
+}
 bool laserAim(Vector3* dir) {
     if (!g_beam.led) return false;
     return *dir = g_beam.dir, true;
@@ -861,8 +876,12 @@ void tick(double now, float dt) {
         if (g_o.heat && (foot || air)) mine |= shkeys::padBit(aHeat);
         if (g_o.flight && (air || shkeys::own(aFly))) mine |= shkeys::padBit(aFly);
         if (air) for (const int a : {shkeys::Speed, shkeys::Boost, shkeys::Up, shkeys::Down}) if (shkeys::own(a)) mine |= shkeys::padBit(a);
-        if (air && planeride::on()) mine |= shkeys::padBit(shkeys::Grab);  // X grabs a plane, and hits it
+        if (air && (planeride::on() || planeride::people())) mine |= shkeys::padBit(shkeys::Grab);  // X grabs a plane, and hits it
+        if (air) for (const int a : {shkeys::Swing, shkeys::Through, shkeys::Hammer}) mine |= shkeys::padBit(a);
         mine |= strike::hiddenButtons();
+#ifdef KEROSENE_LAB
+        if (rfly::labGate & 8) mine = 0;
+#endif
         if (mine) pads::hideButtons(mine);
     }
     if (g_o.flight && g_superpowers && (g_spPowers || g_spFlying) && now >= spNextOff) {
@@ -885,6 +904,9 @@ void tick(double now, float dt) {
     if (g_o.flight) {
         rfly::tick(me, now, dt, fly, g_standAbove, typing);
     }
+#ifdef KEROSENE_LAB
+    labhold::tick(me, dt);
+#endif
     if (g_o.heat) flightsound::ready();
     tickLasers(me, heatHeld, dt);  // after the flight has moved you this frame
 }
@@ -914,6 +936,10 @@ void labState() {
 void labAct(const std::string& a, const std::string& b, const std::string& c, const std::string& d, const std::string& e_) {
     if (a == "move") return strike::labMove(b);
     if (a == "nobone") return void(game::g_boneTest = b == "on");  // as if ViceHook had switched GET_PED_BONE_COORDS off
+#ifdef KEROSENE_LAB
+    if (a == "gate") return void(rfly::labGate = std::atoi(b.c_str()));
+#endif
+    if (a == "cut") return rfly::reset();  // the flight ends here and now, as when Flight is turned off
     if (a == "land" || a == "fly") g_labPress = aFly;
     else if (a == "heat") g_labHeat = b == "on";
 #ifdef KEROSENE_LAB

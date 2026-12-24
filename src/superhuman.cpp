@@ -9,6 +9,11 @@
 
 namespace superhuman {
 namespace {
+#ifdef SUPERHUMAN_MOD  // no Player page there
+#define IN_RIPTIDE(text)
+#else
+#define IN_RIPTIDE(text) text
+#endif
 mods::State g_s;
 bool g_loaded = false;
 
@@ -28,9 +33,9 @@ const Power kPowers[] = {
     {mods::kJump, "jump", "jump_level", "Super Jump", "Jump Height",
      "Jump much higher and farther. You can't get hurt or knocked over until you land.", {"High", "Higher", "Sky"}},
     {mods::kInvincible, "invincible", nullptr, "Invincibility", nullptr,
-     "Nothing can hurt or kill you, and your health stays full. The same switch as Player > God Mode.", {}},
+     "Nothing can hurt or kill you, and your health stays full." IN_RIPTIDE(" The same switch as Player > God Mode."), {}},
     {mods::kFastRun, "fastrun", "fastrun_level", "Fast Running", "Running Speed",
-     "Walk, run and sprint faster on foot. While it's on, Player > Run Speed waits.", {"1.5x", "2x", "3x"}},
+     "Walk, run and sprint faster on foot." IN_RIPTIDE(" While it's on, Player > Run Speed waits."), {"1.5x", "2x", "3x"}},
 };
 
 struct Flag {
@@ -52,7 +57,7 @@ const Flag kFlags[] = {
     {"limb_bursts", "Hulk Limb Bursts", &features::Options::limbBursts, kFighting, "At Hulk strength, every other punch or kick bursts the arm or leg it hits, or the one closest to it (it kills them)."},
     {"punches_kill", "Punches Can Kill", &features::Options::punchesKill, kFighting, "No one-hit kills: every punch throws them, and about the third (the second to the head) kills. Off: never kills."},
     {"unbreakable_grab", "Unbreakable Grab", &features::Options::unbreakableGrab, kFighting,
-     "The game's own grab (hold R or the right trigger): nobody pushes you off, even mid-fight. Keep holding to choke, left click or X to slam them. Works with Super Strength off: its punches use the same buttons."},
+     "The game's own grab (hold R or the right trigger): nobody pushes you off. Tap left click or X for a headlock, again to slam them. Hold it to choke them from behind. Works with Super Strength off: its punches use the same buttons."},
     {"heavy", "Heavy Body", &features::Options::heavy, kBody, "You weigh several times a normal person (Advanced > Body Weight)."},
     {"jump_no_damage", "Super Jump: No Landing Damage", &features::Options::jumpNoDamage, kBody,
      "Nothing hurts you from take-off to landing."},
@@ -72,7 +77,7 @@ struct Num {
 const Num kNums[] = {
     {"weight", "Body Weight", 1, 10, 1, &features::Options::weight, "%dx", "How many people you weigh, with Heavy Body on."},
     {"ped_force", "People Throw Force", 25, 400, 25, &features::Options::pedForcePct, "%d%%", "How hard people fly."},
-    {"car_force", "Car & Object Throw Force", 25, 400, 25, &features::Options::carForcePct, "%d%%", "How hard cars and objects fly."},
+    {"car_force", "Object Throw Force", 25, 400, 25, &features::Options::carForcePct, "%d%%", "How hard cars and objects fly."},
     {"body_spin", "Body Spin", 0, 300, 25, &features::Options::spinPct, "%d%%", "How much a punched person turns in the air. Where your fist or foot meets them decides which way."},
     {"dent_size", "Dent Size", 25, 300, 25, &features::Options::dentPct, "%d%%", "How big a punched car's dent is."},
     {"hits_to_explode", "Car Hits to Explode", 0, 20, 1, &features::Options::hitsToExplode, "%d",
@@ -136,9 +141,9 @@ void save() {
     const features::Options& o = features::options();
     for (const Flag& f : kFlags) ini.seti(f.key, o.*(f.field));
     for (const Num& n : kNums) ini.seti(n.key, o.*(n.field));
-    ini.save(path(), "# Riptide - Superhuman (written by the menu; safe to edit while the game is closed)\n"
+    ini.save(path(), "# " IN_RIPTIDE("Riptide - ") "Superhuman (written by the menu; safe to edit while the game is closed)\n"
                      "# Powers: 1 on, 0 off. Levels: strength_level Strong/Super/Hulk, jump_level High/Higher/Sky,\n"
-                     "# fastrun_level 1.5x/2x/3x. invincible is also Player > God Mode.\n");
+                     "# fastrun_level 1.5x/2x/3x." IN_RIPTIDE(" invincible is also Player > God Mode.") "\n");
 }
 
 void guardFor(double secs) { features::guardFor(uint64_t(secs * 1000.0)); }

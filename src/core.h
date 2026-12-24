@@ -8,6 +8,8 @@
 // #15).
 #pragma once
 
+#include "product.h"
+
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -142,7 +144,7 @@ void keepFromGame();    // this frame: the game's GameInput reading leaves out t
 // 0.12.0, this frame (Spooner Mode, the Detached Freecam, Ghost Observer, Noclip): the game gets no pad buttons, no
 // triggers and no left stick, and with rightStick no right stick either, so a frozen character doesn't walk on the spot;
 // Kerosene still reads them all (util::padState). Lapses 0.4 s after the last frame it's asked for.
-void keepCameraPad(bool rightStick);
+void keepCameraPad(bool rightStick, bool start = false);  // start: Start still reaches the game (its pause menu)
 bool cameraPadKept();   // keepCameraPad reaches the game's pad reading (its stub is in): else the game still turns its camera
 // 0.13.0, the pad combo guard (ui.cpp, every frame): the game's pad reading leaves out `hide` (XInput bits) until the
 // next call, and gets `pass` for passMs from now (a button that turned out not to be a combo, handed on). False where
@@ -162,6 +164,7 @@ bool layerButtons(uint32_t* xinput);
 // without a keyboard filter in this layer kBlockMenuKeys keeps the whole keyboard, as before.
 constexpr uint32_t kBlockMenuKeys = 0x100;
 void block(uint32_t what);
+void blockAllButEsc();  // this frame: every key but Esc kept from the game
 // This frame: the game doesn't get this one key (Key Bindings' Keep From Game, 0.11.0; lapses 0.4 s after the last
 // call). Only where the layer has a keyboard filter (the one kBlockMenuKeys uses): false where it hasn't, and nothing
 // is kept.

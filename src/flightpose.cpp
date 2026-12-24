@@ -29,6 +29,20 @@
 #include <mutex>
 #include <sstream>
 
+namespace posehooks {  // both engines, yours and the one for whoever you hold (victimpose.cpp), ride on the same hooks
+using Stage = void (*)(uintptr_t);
+std::string add(Stage pose, Stage built, Stage cloth, Stage clothDone);
+}  // namespace posehooks
+#ifndef POSE_SECOND
+namespace {
+std::atomic<posehooks::Stage> g_also[4];
+template <int I, posehooks::Stage F> void both(uintptr_t a) {
+    F(a);
+    if (const posehooks::Stage f = g_also[I].load(std::memory_order_acquire)) f(a);
+}
+}  // namespace
+#endif
+
 namespace flightpose {
 namespace {
 using vip::Q;
@@ -881,7 +895,11 @@ bool hookUp() {
         g_hookWhy = "the game's bone routine isn't what 1.0.2.1 has";
     } else {
         g.parentOf = reinterpret_cast<ParentOfFn>(base + kParentOfRva);
-        g_hookWhy = bodyshape::useExtraPoseStage(&stageGuarded);
+#ifdef POSE_SECOND
+        g_hookWhy = posehooks::add(&stageGuarded, &guarded<&onBuilt>, &guarded<&onCloth>, &guarded<&onClothDone>);
+#else
+        g_hookWhy = bodyshape::useExtraPoseStage(&both<0, &stageGuarded>);
+#endif
         if (!g_hookWhy.empty()) {  // what's at the pose routine (another hook's jump?) and whose module it points into
             uint8_t b[24] = {};
             sehCopy(b, base + 0x04DA5740u, sizeof b);
@@ -899,10 +917,12 @@ bool hookUp() {
         }
     }
     util::log("flightpose: %s", g_hookWhy.empty() ? "pose stage in place" : ("off: " + g_hookWhy).c_str());
+#ifndef POSE_SECOND
     if (g_hookWhy.empty()) {
-        const std::string why = bodyshape::useFrameStages(&guarded<&onBuilt>, &guarded<&onCloth>, &guarded<&onClothDone>);
+        const std::string why = bodyshape::useFrameStages(&both<1, &guarded<&onBuilt>>, &both<2, &guarded<&onCloth>>, &both<3, &guarded<&onClothDone>>);
         util::log("flightpose: hair, clothes and muscles %s", why.empty() ? "follow the pose" : ("follow the game's animation, not the pose: " + why).c_str());
     }
+#endif
     return g_hookWhy.empty();
 }
 
@@ -1107,3 +1127,22 @@ std::string state() {
 }
 
 }  // namespace flightpose
+#ifndef POSE_SECOND
+#include "victimpose.h"
+namespace flightpose {
+bool showOther(const Ped& who, const rflight::Body& body, float master, Fit* fit) {
+    victimpose::Fit f;
+    if (!victimpose::show(who, body, 0, 0, master, &f)) return false;
+    if (fit) fit->low = f.low, fit->hipHeight = f.hipHeight, fit->hips = f.hips;
+    return true;
+}
+bool rigOther(const Ped& who, rfight::Rig* out) { return victimpose::rig(who, out); }
+void endOther() { victimpose::end(); }
+}  // namespace flightpose
+std::string posehooks::add(Stage pose, Stage built, Stage cloth, Stage clothDone) {
+    if (!flightpose::hookUp()) return flightpose::g_hookWhy.empty() ? "the pose hook isn't in place" : flightpose::g_hookWhy;
+    const Stage all[4] = {pose, built, cloth, clothDone};
+    for (int i = 0; i < 4; ++i) g_also[i].store(all[i], std::memory_order_release);
+    return "";
+}
+#endif

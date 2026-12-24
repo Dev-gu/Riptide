@@ -641,6 +641,7 @@ void tick(double now, float dt);
 void draw();
 bool flying();
 int laserPower();         // % Laser Damage; -1: the laser eyes are switched off
+bool lockedOn(Entity* e, Vector3* at);  // what the lock is on, and where on it (also while you hold something to throw)
 bool laserAim(Vector3* dir);  // locked on to something: the way your eyes burn (false: where the camera looks)
 bool sideCamera();        // the camera moves to the side while the laser eyes burn in flight
 bool superpowersJumps();  // the Superpowers mod jumps or flies now: Superhuman's Super Jump waits
@@ -672,6 +673,9 @@ int buildMenu();           // the Fighting Moves page
 void labMove(const std::string& name);
 }  // namespace strike
 namespace rfly {
+#ifdef KEROSENE_LAB
+extern int labGate;
+#endif
 bool active();             // you're flying, or landing, with it
 bool busy();               // it has the body: flying, or the pose still easing out
 // Every frame. fly: the Fly key went down. stand: how far a
@@ -691,6 +695,7 @@ struct Settings { bool dust = true, cracks = true, rubble = true; bool spray = t
 Settings& settings();
 void ready(Vector3 at);    // a take-off, or a fight: what a landing needs is loaded and made, out of sight
 void hit(Vector3 at, Vector3 normal, float k, bool landing, double now, float crack = -1);  // dust, and cracks from a landing over .4
+void softly(Vector3 at, Vector3 normal, float k, double now);  // feet set down lightly: thin dust low over the ground, nothing else
 void tick(double now);
 // Every frame of the flight. me: your feet; water: how high it stands under you (under -1e4: there is none).
 void overWater(const Vector3& me, const Vector3& vel, float water, double now, float dt);
@@ -1272,6 +1277,11 @@ void wind(bool on, Vector3 v);          // hair and clothes move as if the body 
 void end();                            // given back at once
 bool running();                        // the stage is in place and posing this ped
 std::string state();                   // for the log
+// Somebody else, posed the same way (1.23.0), one person at a time: a new `who` replaces the last one. Your own body's
+// state is never touched. As show(who, body, 0, 0, master, fit) and rig(); endOther gives them back at once.
+bool showOther(const Ped& who, const rflight::Body& body, float master, Fit* fit);
+bool rigOther(const Ped& who, rfight::Rig* out);
+void endOther();
 }  // namespace flightpose
 // Character looks (looks.cpp, 0.10.0, pull request #26 by dschmidt10): any ped in one of its own model's looks
 // (outfit:<model>#look=N), including looks the game never picks at random (cs_mandy's look 1). Build 1.0.2.1 only:

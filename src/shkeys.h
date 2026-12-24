@@ -4,7 +4,7 @@
 #include <string>
 
 namespace shkeys {
-enum Act { Fly, Speed, Boost, Up, Down, Grab, LetGo, Laser, Attack, Smash, Clap, Dash, StrengthSwitch, FlightSwitch, LockSwitch, Count };
+enum Act { Fly, Speed, Boost, Up, Down, Grab, Swing, Through, Hammer, LetGo, Laser, Attack, Smash, Clap, Dash, StrengthSwitch, FlightSwitch, LockSwitch, Count };
 void poll(double now);    // every frame, right after the menu had its look at the buttons
 bool down(int a);
 bool pressed(int a);      // it went down since the last time this was asked: one caller for each
