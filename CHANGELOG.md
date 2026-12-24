@@ -1,5 +1,11 @@
 # Riptide changelog
 
+## 1.24.2 (2026-12-24)
+
+**Hammering a car or truck blows it up again.**
+
+- Hammer a car or truck with B (G) and it blows up, as it did before 1.24.0. Planes, helicopters and boats are still left to the game's own physics.
+
 ## 1.24.1 (2026-12-24)
 
 **Burst Through blows vehicles up again.**

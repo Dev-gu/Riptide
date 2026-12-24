@@ -542,7 +542,7 @@ template <class Fall> bool tumble(Carried& p, double dt, bool there, Fall hits, 
     return p.slow > .8 || p.left > 25;
 }
 // The vehicle is the game's from here on, at that speed: thrown, let go of, hammered or burst through (Dev-gu, 2026-12-24: the
-// game's physics for all of it, and no blast of ours, but for what is burst through). broken: glass and metal come off it where
+// game's physics for all of it, and no blast of ours, but for what is burst through and the cars he hammers). broken: glass and metal come off it where
 // it was hit. boom: it blows up there and then, and falls burning.
 void sendOff(const V& speed, const V& turning, bool broken, const V& spot, const Entity& foe, bool boom = false) {
     Carried p = g_plane;
@@ -932,7 +932,7 @@ void actStep(const Ped& me, double dt, const Buttons& in, rflight::Sim& sim) {
                 if (down) flightfx::hit(toGame({there.x, y, there.z}), v3(0, 0, 1), .8f, true, g_now);
                 const bool flies = !down && (g_plane.kind == Kind::Plane || g_plane.kind == Kind::Heli);  // these take a far harder blow to bring down
                 const Entity e = g_plane.e;
-                sendOff(down ? V{g_plane.vel.x * .2, -14, g_plane.vel.z * .2} : flies ? V{g_plane.vel.x * .6, -105, g_plane.vel.z * .6} : V{g_plane.vel.x, -64, g_plane.vel.z * .8}, a.f.dir({flies ? .9 : .5, .25, -.3}) * (1 / heavy), true, at, Entity{});
+                sendOff(down ? V{g_plane.vel.x * .2, -14, g_plane.vel.z * .2} : flies ? V{g_plane.vel.x * .6, -105, g_plane.vel.z * .6} : V{g_plane.vel.x, -64, g_plane.vel.z * .8}, a.f.dir({flies ? .9 : .5, .25, -.3}) * (1 / heavy), true, at, Entity{}, g_plane.kind == Kind::Road);  // a car or a truck blows up
                 if (flies && !g_wrecks.empty() && g_wrecks.back().e == e) g_wrecks.back().slam = 115;
                 g_last = "hammered a vehicle down";
             }
