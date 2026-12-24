@@ -80,6 +80,7 @@
 //   bg spawn N | bg state | bg dismiss | bg enemy [N] [armed] | bg jump M   bodyguards (see the bg branch below)
 //   bg trace [on|off]        log each guard's fight every 2 s (bg fight: our target, the game's target, firing, in that fight)
 #include "kerosene.h"
+#include "vicehook_optional.h"
 namespace labhold { void start(const std::string& how, const Entity& e, double spin); void spin(double s); void way(int w); void letGo(double speed, double up); void head(); void end(); }
 namespace rfly { void labLookAt(Vector3 at); void labLookEnd(); }
 #include "grab.h"
@@ -775,7 +776,7 @@ void run(const std::vector<std::string>& lines) {
                 best = e, bestAt = d, bestV = v;
             };
             static std::vector<Entity> all(2048);
-            if (veh) for (int i = 0, n = std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())); i < n; ++i) look(all[i]);
+            if (veh) for (int i = 0, n = optionalViceHook().entities(VH_WORLD_VEHICLES, all); i < n; ++i) look(all[i]);
             else for (const Ped& q : game::nearbyPeds(hi, 60)) if (!(PED::IS_PED_IN_ANY_VEHICLE(q, FALSE, FALSE, FALSE) & 0xff)) look(q);
             if (best.valid()) { if (veh) g_lastVeh = Vehicle(best); else g_lastPed = Ped(best); }
             util::log("lab: near %s: %s %.0f m away, %.1f m/s", veh ? "veh" : "ped", best.valid() ? "found" : "NONE", best.valid() ? bestAt : 0.f, bestV);
@@ -803,8 +804,8 @@ void run(const std::vector<std::string>& lines) {
                 util::log("lab: FLOATER: %s at %.1f %.1f %.1f, %.0f m away, dead %d", what, c.x, c.y, c.z, std::sqrt(std::pow(c.x - game::coords(me).x, 2) + std::pow(c.y - game::coords(me).y, 2)), ENTITY::IS_ENTITY_DEAD(e) & 0xff);
             };
             static std::vector<Entity> all(2048);
-            for (int i = 0, k = std::min(worldGetAll(VH_WORLD_PEDS, all.data(), int(all.size())), int(all.size())); i < k; ++i) look(all[i], PED::IS_PED_IN_ANY_VEHICLE(Ped(all[i]), FALSE, FALSE, FALSE) & 0xff ? "someone in a vehicle" : "someone");
-            for (int i = 0, k = std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())); i < k; ++i) look(all[i], "a vehicle");
+            for (int i = 0, k = optionalViceHook().entities(VH_WORLD_PEDS, all); i < k; ++i) look(all[i], PED::IS_PED_IN_ANY_VEHICLE(Ped(all[i]), FALSE, FALSE, FALSE) & 0xff ? "someone in a vehicle" : "someone");
+            for (int i = 0, k = optionalViceHook().entities(VH_WORLD_VEHICLES, all); i < k; ++i) look(all[i], "a vehicle");
             util::log("lab: floaters: %d of %d that stand still", n, seen);
         }
         else if (cmd == "fps") {  // fps SECS: frames a second over that long, and the longest one

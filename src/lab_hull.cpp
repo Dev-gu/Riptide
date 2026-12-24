@@ -2,6 +2,7 @@
 // blowing up does, traffic, particle names). Commands: hull spawn|info|rays|lag|hold|boom|traffic|fx|end, see run() below.
 // Everything is in the plane's own axes: x right, y ahead, z up, metres from its position.
 #include "kerosene.h"
+#include "vicehook_optional.h"
 #include "superhuman.h"
 #ifdef KEROSENE_LAB
 #include <algorithm>
@@ -281,7 +282,7 @@ void traffic(double secs) {
     std::vector<Entity> all(1024);
     const double t0 = util::now();
     while (util::now() - t0 < secs) {
-        const int n = std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size()));
+        const int n = optionalViceHook().entities(VH_WORLD_VEHICLES, all);
         int planes = 0;
         for (int i = 0; i < n; ++i) {
             if (all[i] == g_v || !game::exists(all[i])) continue;
@@ -497,7 +498,7 @@ void run(const std::vector<std::string>& t) {
     else if (c == "take") {  // take [M]: the nearest aircraft of the game's own (M: at least that high up) is the one from here on
         end();
         std::vector<Entity> all(1024);
-        const int n = std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size()));
+        const int n = optionalViceHook().entities(VH_WORLD_VEHICLES, all);
         float best = 1e9f;
         for (int i = 0; i < n; ++i) {
             const models::Model* m = game::exists(all[i]) ? models::find(models::VEHICLES, game::modelOf(all[i])) : nullptr;

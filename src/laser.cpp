@@ -10,6 +10,7 @@
 // upscaler anyway. The camera is the frame the game draws with (camfov.cpp: matrix, field of view, near and far planes).
 // Without DLSS there is no such place: the lights, sparks and burns are still there, and the menu says so.
 #include "kerosene.h"
+#include "vicehook_optional.h"
 #include "laser_hlsl.h"
 
 #include <d3d12.h>
@@ -271,7 +272,8 @@ template <int N> unsigned __cdecl evaluate(ID3D12GraphicsCommandList* list, cons
 }
 void hook(double now) {
     static double next = 0;
-    if (now < next || g_failed.load()) return;
+    const auto& api = optionalViceHook();
+    if (!api.beams() || now < next || g_failed.load()) return;
     next = now + 2.0;
     static bool lock = false;
     if (!lock) lock = true, InitializeCriticalSection(&g_drawLock);
@@ -284,7 +286,7 @@ void hook(double now) {
         g_at[i] = f;
         HMODULE me = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&g_look), &me);
-        g_hook[i] = hookInstall(me, f, mine[i], reinterpret_cast<void**>(&g_was[i]), nullptr, 0);
+        g_hook[i] = api.install(me, f, mine[i], reinterpret_cast<void**>(&g_was[i]), nullptr, 0);
         util::log("laser eyes: %ls: %s", kDll[i], g_hook[i] > 0 ? "after its upscaling" : "could not be followed");
     }
 }
@@ -292,6 +294,8 @@ void hook(double now) {
 // ---- the camera the game draws with (camfov.cpp found it) ----
 struct Frame { float m[16]; float pad[4]; float fov, near_, far_; };
 bool frame(Frame* f) {
+    const auto& api = optionalViceHook();
+    if (!api.beams()) return false;
     static int state = 0;
     static const uint8_t* at = nullptr;
     if (!state) {
@@ -300,14 +304,14 @@ bool frame(Frame* f) {
         uint32_t pe = 0, stamp = 0;
         const uint8_t* g = base + 0x053D3CD0;  // vmovss xmm0, [rip + its field of view]; ret
         uint8_t code[9] = {};
-        if (base && memRead(base + 0x3C, &pe, 4) && pe < 0x1000 && memRead(base + pe + 8, &stamp, 4) && stamp == KEROSENE_GAME_BUILD && memRead(g, code, 9) &&
+        if (base && api.read(base + 0x3C, &pe, 4) && pe < 0x1000 && api.read(base + pe + 8, &stamp, 4) && stamp == KEROSENE_GAME_BUILD && api.read(g, code, 9) &&
             code[0] == 0xC5 && code[1] == 0xFA && code[2] == 0x10 && code[3] == 0x05 && code[8] == 0xC3) {
             int32_t d = 0;
             std::memcpy(&d, code + 4, 4);
             at = g + 8 + d - 0x50, state = 1;
         } else util::log("laser eyes: no beams: this isn't game build 1.0.2.1");
     }
-    if (state < 0 || !memRead(at, f, sizeof *f) || !std::isfinite(f->fov) || f->fov < 1.f || f->fov > 170.f || !(f->near_ > 0.f) || !(f->far_ > f->near_)) return false;
+    if (state < 0 || !api.read(at, f, sizeof *f) || !std::isfinite(f->fov) || f->fov < 1.f || f->fov > 170.f || !(f->near_ > 0.f) || !(f->far_ > f->near_)) return false;
     int16_t cell[2];  // the position counts from the corner of a 32 m square of the map; which one is in the matrix's last number
     std::memcpy(cell, &f->m[15], 4);
     f->m[12] += 32.f * cell[0], f->m[13] += 32.f * cell[1];
@@ -438,6 +442,7 @@ void burn(Vector3 hit, Vector3 normal, double now) {
 }
 
 std::string state() {
+    if (!optionalViceHook().beams()) return "unavailable";
     if (g_failed.load()) return "switched off after a fault";
     if (GetTickCount64() - g_drawn.load() < 1000) return "on";
     return g_built.load() == 2 ? "ready" : g_hook[0] > 0 || g_hook[1] > 0 || g_hook[2] > 0 ? "ready to try" : "needs DLSS on";

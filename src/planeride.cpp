@@ -17,6 +17,7 @@
 
 #include "sh_powers.h"
 #include "superhuman.h"
+#include "vicehook_optional.h"
 
 #include <algorithm>
 #include <atomic>
@@ -284,7 +285,7 @@ Entity pick(const Ped& me, Vector3 from, Vector3 aim, double* score = nullptr) {
     const V a = unit(toSim(aim));
     // The list of what is near leaves the airliners out: every vehicle there is, where ViceHook can say so.
     static std::vector<Entity> all(1024);
-    const int n = getHookFeature("worldGetAll") ? std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
+    const int n = optionalViceHook().entities(VH_WORLD_VEHICLES, all);
     const std::vector<Entity> found = n >= 0 ? std::vector<Entity>(all.begin(), all.begin() + n) : game::nearbyVehicles(280, 96);
     for (const Vehicle& v : found) {
         if (!game::exists(v)) continue;

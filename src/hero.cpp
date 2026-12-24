@@ -8,6 +8,7 @@
 // to the side. Nothing here takes the character over: 1.20.5 fired the Superpowers mod's (Superhero.asi), which holds and
 // moves the player its own way while it burns (stuck, in a fight with Riptide's flight) and draws its beams over the screen.
 #include "kerosene.h"
+#include "vicehook_optional.h"
 #include "laserheat.h"
 #include "planeride.h"
 #include "persist.h"
@@ -554,10 +555,9 @@ void lookRound(Vector3 cam, Vector3 dir) {
     if (g_now < next && g_now > next - 1.) return;
     next = g_now + .15, g_nearby.clear();
     static std::vector<Entity> all(2048);
-    const bool every = getHookFeature("worldGetAll") != 0;
     for (const bool ped : {true, false}) {
         std::vector<Entity> found;
-        const int n = every ? std::min(worldGetAll(ped ? VH_WORLD_PEDS : VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
+        const int n = optionalViceHook().entities(ped ? VH_WORLD_PEDS : VH_WORLD_VEHICLES, all);
         if (n >= 0) found.assign(all.begin(), all.begin() + n);
         else if (ped) for (const Ped& p : game::nearbyPeds(150.f, 64)) found.push_back(p);
         else for (const Vehicle& v : game::nearbyVehicles(280.f, 96)) found.push_back(v);
@@ -945,7 +945,7 @@ void labAct(const std::string& a, const std::string& b, const std::string& c, co
 #ifdef KEROSENE_LAB
     else if (a == "bones") {  // hero bones [all]: asks everyone in the world for their head, the raw way; all: also those without a drawable
         static std::vector<Entity> all(2048);
-        const int n = std::min(worldGetAll(VH_WORLD_PEDS, all.data(), int(all.size())), int(all.size()));
+        const int n = optionalViceHook().entities(VH_WORLD_PEDS, all);
         int good = 0, none = 0, bare = 0;
         const Ped me = game::me();
         for (int i = 0; i < n; ++i) {
