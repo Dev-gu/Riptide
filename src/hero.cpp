@@ -9,6 +9,7 @@
 // moves the player its own way while it burns (stuck, in a fight with Riptide's flight) and draws its beams over the screen.
 #include "kerosene.h"
 #include "laserheat.h"
+#include "leftovers.h"
 #include "planeride.h"
 #include "persist.h"
 #include "shkeys.h"
@@ -85,6 +86,7 @@ void launch(const Entity& e, Vector3 v, Vector3 turn = {}) {
     for (Launch& l : g_launches)
         if (l.e == e) return;
     if (g_launches.size() >= 64) return;
+    leftovers::note(e);
     if (ped) {
         PED::SET_PED_CAN_RAGDOLL(e, TRUE);
         if (PED::IS_PED_HUMAN(e) && !ENTITY::IS_ENTITY_DEAD(e)) {
@@ -348,6 +350,7 @@ Vehicle carOnTheWay(Vector3 from, Vector3 dir, float reach, Vector3* at) {
     return best;
 }
 void blowUp(const Vehicle& car, float away) {
+    leftovers::note(car);
     VEHICLE::EXPLODE_VEHICLE(car, TRUE, FALSE, Entity{});
     FIRE::ADD_EXPLOSION(game::coords(car), 7, 1.0f, TRUE, FALSE, 0.6f);
     g_blown.push_back({car, g_now + .3, away});
@@ -448,6 +451,7 @@ const char* tearOff(const Ped& me, const Ped& p, Vector3 at, uint32_t* off) {
     if (len(d) < .02f) d = v3(1, 0, 0);
     if (best < 8) d = add(norm(you), v3(0, 0, .5f));
     d = norm(d);
+    leftovers::note(p);
     superhuman::guardFor(1.5);  // your own blast can't hurt you or knock you down
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(add(mid, mul(d, .5f)), sub(mid, mul(d, .2f)), 1000, TRUE, best < 8 ? 0x1FEF3CBDu : 0xF6F083A9u, me, FALSE, 300.f, TRUE);
     return kParts[best].name;
@@ -901,6 +905,7 @@ void tick(double now, float dt) {
     strike::tick(me, now, dt, g_standAbove, rfly::busy() || (g_o.flight && fly), typing);
     planeride::heat(heatHeld);
     planeride::wrecks(me, now, dt);
+    leftovers::tick(now);
     if (g_o.flight) {
         rfly::tick(me, now, dt, fly, g_standAbove, typing);
     }

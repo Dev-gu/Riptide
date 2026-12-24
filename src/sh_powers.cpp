@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "natives.h"
+#include "leftovers.h"
 #include "player_ped.h"
 #include "product.h"
 #include "sh_powers.h"
@@ -890,6 +891,7 @@ Hit readHit(const Entity& e) {
 }
 
 void killPed(const Ped& me, const Entity& e) {
+    leftovers::note(e);
     ENTITY::SET_ENTITY_HEALTH(e, 0, me, FALSE, FALSE);
     PED::APPLY_DAMAGE_TO_PED(e, 10000, 0, me, FALSE, fistHash(me));  // (ped, damage, armour first, by, ?, weapon)
 }
@@ -915,6 +917,7 @@ bool burstHead(const Ped& me, const Entity& e) {
     const float l = std::sqrt(dx * dx + dy * dy);
     if (l < 0.05f || dist2(h, ENTITY::GET_ENTITY_COORDS(e, FALSE)) > 2.5f * 2.5f) return false;  // no head to aim at
     dx /= l, dy /= l;
+    leftovers::note(e);
     const Vector3 from = vec(h.x + dx * 0.5f, h.y + dy * 0.5f, h.z), to = vec(h.x - dx * 0.2f, h.y - dy * 0.2f, h.z);
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);
     return true;
@@ -974,6 +977,7 @@ const char* burstLimb(const Ped& me, const Entity& e, const Hit& hit, uint64_t n
     if (l < 0.2f) dx = ox, dy = oy, l = std::sqrt(dx * dx + dy * dy);
     if (l < 0.05f) return nullptr;
     dx /= l, dy /= l;
+    leftovers::note(e);
     const Vector3 from = vec(p.x + dx * 0.5f, p.y + dy * 0.5f, p.z), to = vec(p.x - dx * 0.2f, p.y - dy * 0.2f, p.z);
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);
     return best->name;
@@ -1067,6 +1071,7 @@ void blowUp(const Ped& me, const Entity& car, uint64_t now) {
         if (f.e == car) f.engineKeep = 0.f;
     VEHICLE::SET_DISABLE_VEHICLE_PETROL_TANK_DAMAGE(car, FALSE);
     VEHICLE::SET_VEHICLE_EXPLODES_ON_HIGH_EXPLOSION_DAMAGE(car, TRUE);
+    leftovers::note(car);
     VEHICLE::EXPLODE_VEHICLE(car, TRUE, FALSE, Entity{});
     g_pendingBlows.push_back({car, now + 1500});
 }
@@ -2224,6 +2229,7 @@ bool burstHeadOf(const Ped& me, const Entity& e, int way) {
     const float l = std::sqrt(dx * dx + dy * dy);
     if (l < 0.05f || dist2(h, ENTITY::GET_ENTITY_COORDS(e, FALSE)) > 2.5f * 2.5f) return false;
     dx /= l, dy /= l;
+    leftovers::note(e);
     const float s = way ? .5f : .12f, up = way ? .12f : .55f;
     const Vector3 from = vec(h.x + dx * s, h.y + dy * s, h.z + .06f + up), to = vec(h.x - dx * s * .3f, h.y - dy * s * .3f, h.z + .06f - up * .4f);
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 1000, TRUE, kHeavySniperVI, me, FALSE, 300.f, TRUE);

@@ -366,6 +366,7 @@ void letManGo(const V& speed, const V& turning, bool thrown) {
     a.man = false;
     if (!game::exists(a.who)) return flightpose::endOther();
     const Ped who = a.who;
+    leftovers::note(who);
     ENTITY::FREEZE_ENTITY_POSITION(who, FALSE);
     ENTITY::SET_ENTITY_COLLISION(who, TRUE, TRUE, FALSE);
     ENTITY::SET_ENTITY_NO_COLLISION_ENTITY(who, game::me(), FALSE);
@@ -403,6 +404,7 @@ bool homing(const Entity& e, const Entity& foe, V* v, double size, double dt) {
 }
 void blowFoe(const Entity& foe) {
     if (!game::exists(foe)) return;
+    leftovers::note(foe);
     if (ENTITY::IS_ENTITY_A_VEHICLE(foe)) {
         VEHICLE::EXPLODE_VEHICLE(foe, TRUE, FALSE, Entity{});
         FIRE::ADD_EXPLOSION(game::coords(foe), 7, 1.f, TRUE, FALSE, .4f);
@@ -424,6 +426,7 @@ void flung(const Ped& me, double dt) {
             const bool there = homing(f.who, f.foe, &v, .5, dt);
             if (there || (f.t > .2 && had > 14 && has < had * .6) || (had > 14 && ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(f.who) && has < had - 6)) {
                 const Vector3 at = game::coords(f.who);
+                leftovers::note(f.who);
                 ENTITY::SET_ENTITY_HEALTH(f.who, 0, me, FALSE, FALSE);
                 flightsound::playAt(flightsound::Punch, at, 1.f, .8f), flightsound::playAt(flightsound::Wall, at, .7f, 1.1f);
                 if (there) blowFoe(f.foe);
@@ -441,6 +444,7 @@ void sendOff(const V& speed, const V& turning, bool boom, const V& spot, const E
     Carried p = g_plane;
     g_plane = Carried{};
     if (!p.mine || !game::exists(p.e)) return;
+    leftovers::note(p.e);
     p.loose = p.letGo = p.doubled = false, p.falling = p.air = true, p.has0 = false, p.looks = 0;
     p.vel = p.was = speed, p.v = length(speed), p.turning = turning, p.dead = p.t, p.whole = !boom, p.foe = foe, p.left = 0;
     VEHICLE::SET_VEHICLE_ENGINE_ON(p.e, FALSE, TRUE, TRUE);

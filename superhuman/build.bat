@@ -19,7 +19,7 @@ if not exist build\superhuman mkdir build\superhuman
 lib /nologo /machine:x64 /def:sdk\vicehook\ViceHook.def /out:build\superhuman\ViceHook.lib >nul || exit /b 1
 rc /nologo /dSUPERHUMAN_MOD /Isrc /fo build\superhuman\Superhuman.res src\Riptide.rc || exit /b 1
 set "SRC=superhuman\main.cpp superhuman\standins.cpp"
-for %%F in (superhuman grab sh_powers shkeys keytext strike hero rfly flightpose victimpose flightfx flightsound laser planeride pfx persist ui util game engine_vicehook i18n instance jobs pads paddles hitbox bodyshape metaped pixtex json models spawn wine settings) do call set "SRC=%%SRC%% src\%%F.cpp"
+for %%F in (superhuman grab sh_powers shkeys keytext strike hero leftovers rfly flightpose victimpose flightfx flightsound laser planeride pfx persist ui util game engine_vicehook i18n instance jobs pads paddles hitbox bodyshape metaped pixtex json models spawn wine settings) do call set "SRC=%%SRC%% src\%%F.cpp"
 cl /nologo /std:c++17 /O2 /EHsc /MT /LD /MP /utf-8 /W3 /Brepro /D_CRT_SECURE_NO_WARNINGS /DSUPERHUMAN_MOD /Isdk\vicehook\inc /Isrc /Fobuild\superhuman\ %SRC% build\superhuman\Superhuman.res /link /OPT:REF /Brepro /LIBPATH:build\superhuman ViceHook.lib user32.lib gdi32.lib ole32.lib /OUT:build\superhuman\Superhuman.asi > build\superhuman\cl.log 2>&1
 if errorlevel 1 (type build\superhuman\cl.log & echo Build stopped. & exit /b 1)
 echo Built build\superhuman\Superhuman.asi

@@ -1,5 +1,15 @@
 # Riptide changelog
 
+## 1.23.2 (2026-12-24)
+
+**No more torn, flickering shapes over the place of a fight.**
+
+- Fixed: after a fight with the powers, glitchy geometry could stand over the place, seen from across the map and gone from
+  close by. The wrecks, bodies, loose parts, fires and marks your powers leave are now cleared away once you are off: 150 m
+  away and looking elsewhere, or 300 m away. Nothing changes while you are there. Whoever lives, your last vehicle, story
+  missions and deliveries are left alone.
+- Fixed: a vehicle you hammered or grabbed again while it was still falling counted twice, and blew up in your hands.
+
 ## 1.23.1 (2026-12-23)
 
 **No more waiting between attacks.**
