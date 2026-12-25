@@ -497,7 +497,7 @@ void measureLocked() {
     r.h = g.hipHeight, r.ankle = g.foot[0], r.ball = sub(to, fo), r.hip = th, r.thigh = rflight::length(sub(ca, th)), r.calf = rflight::length(sub(fo, ca));
     r.spine0 = s0, r.spine1 = sub(s1, s0), r.spine2 = sub(s2, s1), r.clav = sub(cl, s2), r.upper = sub(ua, cl);
     r.arm = rflight::length(sub(fa, ua)), r.fore = rflight::length(sub(ha, fa)), r.fist = rflight::length(sub(kn, ha)) + .015;
-    g.measured = all && r.hip.x > .02 && r.ball.z > .03 && r.thigh > .2 && r.calf > .2 && r.arm > .1 && r.fore > .1 && r.fist > .03 && r.fist < .25;
+    g.measured = all && r.hip.x > .02 && r.ball.z > .03 && r.thigh > .2 && r.calf > .2 && r.arm > .1 && r.fore > .1 && r.fist > .03 && r.fist < .4;
     if (g.measured) g.rig = r;
     util::log("flightpose: body %s: hips %.3f, ankle %.3f, ball %.3f %.3f %.3f, thigh %.3f + %.3f at %.3f %.3f %.3f, shoulder %.3f %.3f %.3f, arm %.3f + %.3f, fist %.3f", g.measured ? "measured" : "NOT measured", r.h, r.ankle,
               r.ball.x, r.ball.y, r.ball.z, r.thigh, r.calf, r.hip.x, r.hip.y, r.hip.z, ua.x, ua.y, ua.z, r.arm, r.fore, r.fist);

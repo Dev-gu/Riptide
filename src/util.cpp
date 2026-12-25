@@ -532,6 +532,12 @@ bool util::onPluginUnload(void (*handler)()) {
 
 bool util::padState(Pad* out) {
     static_assert(sizeof(Pad) == sizeof(XINPUT_GAMEPAD), "Pad has XINPUT_GAMEPAD's layout");
+    // Every key and move asks for it, twenty times a frame and more: what was read a moment ago is still so.
+    static thread_local Pad known{};
+    static thread_local bool knownAny = false;
+    static thread_local std::chrono::steady_clock::time_point knownAt{};
+    const auto t = std::chrono::steady_clock::now();
+    if (t - knownAt < std::chrono::milliseconds(3)) return *out = known, knownAny;
     static GetPadStateFn hook = nullptr;
     static XInputGetStateFn xinput = nullptr;
     static bool tried = false;
@@ -585,6 +591,7 @@ bool util::padState(Pad* out) {
         log("pads: menu buttons come from Riptide's own HID reader (%s pad)", hidFamily == 2 ? "Switch Pro" : "PlayStation");
     }
     if (any) pads::padSeen();
+    known = *out, knownAny = any, knownAt = t;
     return any;
 }
 

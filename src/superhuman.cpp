@@ -4,6 +4,7 @@
 //
 // Invincibility is the same switch as Player > God Mode (player::state().god), so the two can't disagree.
 #include "kerosene.h"
+#include "planeride.h"
 #include "sh_powers.h"
 #include "superhuman.h"
 
@@ -16,6 +17,10 @@ namespace {
 #endif
 mods::State g_s;
 bool g_loaded = false;
+// The one switch for all of it (Dev-gu, 2026-12-25). g_all: what the menu shows. g_kept: which powers were on as it was switched
+// off, so they come back as you had them; the first time it switches every one of them on.
+bool g_all = false;
+int g_kept = 0;
 
 struct Power {
     mods::Feature f;
@@ -105,10 +110,37 @@ void defaults() {
     features::options() = features::Options{};
 }
 
+enum Part { kPStrength = 1, kPJump = 2, kPRun = 4, kPGod = 8, kPFlight = 16, kPLasers = 32, kPEverything = 63 };
+int partsOn() {
+    return (g_s.on[mods::kStrength] ? kPStrength : 0) | (g_s.on[mods::kJump] ? kPJump : 0) | (g_s.on[mods::kFastRun] ? kPRun : 0) | (player::state().god ? kPGod : 0) |
+           (*hero::flightOn() ? kPFlight : 0) | (*hero::lasersOn() ? kPLasers : 0);
+}
 void applyGod(bool want) {
     player::State before = player::state();
     player::state().god = want;
     if (before.god != want) player::applyOffs(before);
+}
+// Everything there is, with whatever belongs to it.
+void everything() {
+    g_s.level[mods::kStrength] = 2;  // heads and limbs only burst at Hulk strength
+    features::Options& o = features::options();
+    o.throwPeople = o.throwCars = o.throwObjects = o.pushCars = o.dents = o.blood = o.headBursts = o.limbBursts = true;
+    planeride::on() = planeride::people() = planeride::moves() = planeride::ringOn() = true;
+    flightfx::settings().boom = flightfx::settings().dust = flightfx::settings().cracks = flightfx::settings().rubble = true;
+    strike::allMoves();
+}
+void setAll(bool on) {
+    int want = 0;
+    if (!on) { if (g_kept) g_kept = partsOn(); }  // before it was ever switched on by this, that brings everything
+    else if ((g_kept & (kPStrength | kPFlight)) == (kPStrength | kPFlight)) want = g_kept;
+    else g_kept = want = kPEverything, everything();
+    g_s.on[mods::kStrength] = want & kPStrength, g_s.on[mods::kJump] = want & kPJump, g_s.on[mods::kFastRun] = want & kPRun;
+    *hero::flightOn() = want & kPFlight, *hero::lasersOn() = want & kPLasers;
+    applyGod(want & kPGod);
+    g_all = on;
+    save();
+    util::log("superhuman: all in one %s (%d)", on ? "on" : "off", want);
+    ui::refresh();
 }
 }  // namespace
 
@@ -123,6 +155,7 @@ void load() {
             else g_s.on[p.f] = on;
             if (p.levelKey) g_s.level[p.f] = levelFrom(p, ini.get(p.levelKey), g_s.level[p.f]);
         }
+        g_kept = ini.geti("all_kept", 0);
         features::Options& o = features::options();
         for (const Flag& f : kFlags) o.*(f.field) = ini.geti(f.key, o.*(f.field)) != 0;
         for (const Num& n : kNums) o.*(n.field) = std::max(n.min, std::min(n.max, ini.geti(n.key, o.*(n.field))));
@@ -138,6 +171,7 @@ void save() {
         ini.seti(p.key, p.f == mods::kInvincible ? player::state().god : g_s.on[p.f]);
         if (p.levelKey) ini.set(p.levelKey, p.levels[std::max(0, std::min(2, g_s.level[p.f]))]);
     }
+    ini.seti("all_kept", g_kept);
     const features::Options& o = features::options();
     for (const Flag& f : kFlags) ini.seti(f.key, o.*(f.field));
     for (const Num& n : kNums) ini.seti(n.key, o.*(n.field));
@@ -149,13 +183,19 @@ void save() {
 void guardFor(double secs) { features::guardFor(uint64_t(secs * 1000.0)); }
 
 void setStrength(bool on) { g_s.on[mods::kStrength] = on, save(); }
-bool strengthOn() { return g_loaded && g_s.on[mods::kStrength]; }
-bool jumpOn() { return g_s.on[mods::kJump]; }
-bool fastRunOn() { return g_s.on[mods::kFastRun]; }
+void flipStrength() { setStrength(!g_s.on[mods::kStrength]); }
+bool strengthSaved() { return g_s.on[mods::kStrength]; }
+// Hulk Mode (1.26.0): while you're the Hulk every power of Superhuman's is off. Only what they do stops: the switches and
+// superhuman.ini stay as they are, so what was on is on again the moment you turn back.
+bool strengthOn() { return g_loaded && g_s.on[mods::kStrength] && !hulk::active(); }
+bool jumpOn() { return g_s.on[mods::kJump] && !hulk::active(); }
+bool fastRunOn() { return g_s.on[mods::kFastRun] && !hulk::active(); }
 
 void tick(double) {
     if (!g_loaded) return;
+    g_all = g_s.on[mods::kStrength] && *hero::flightOn();
     mods::State s = g_s;
+    if (hulk::active()) s.on[mods::kStrength] = s.on[mods::kJump] = s.on[mods::kFastRun] = false;
     s.on[mods::kInvincible] = player::state().god;
     features::tick(s, GetTickCount64());
 }
@@ -167,6 +207,11 @@ void reset(bool persist) {
     if (persist) save();
 }
 
+void allRow(ui::Menu& m) {
+    m.toggle("Superhuman", &g_all, "The one switch for all of it: Super Strength and its fighting moves, flight and everything you do up there, Super Jump, Fast Running, Invincibility and the laser eyes. "
+                                   "Below you can still switch each one off. Off and on again brings them back as you had them.", [] { setAll(g_all); }).markNew("1.25.0");
+}
+
 int buildMenu() {
     const int id = ui::create("Superhuman");
     const int pages[kPageCount] = {ui::create("Throwing & Cars"), ui::create("Fighting"),
@@ -174,6 +219,7 @@ int buildMenu() {
     const int adv = ui::create("Advanced");
     auto persist = [] { save(); };
     ui::Menu& m = ui::get(id);
+    m.info("Status", "While you're the Hulk every Superhuman power waits, and comes back as you turn back.", [] { return std::string(hulk::active() ? "off: you're the Hulk" : "on"); });
     for (const Power& p : kPowers) {
         if (p.f == mods::kInvincible) {
             m.toggle(p.name, &player::state().god, p.help, [] {
@@ -200,8 +246,8 @@ int buildMenu() {
             ui::refresh();
             util::notify("Superhuman settings restored");
         })
-        .action("All Powers Off", "Switches all four powers off (and saves that). Your finer settings are kept.", [] {
-            reset(true);
+        .action("All Powers Off", "Switches every power off, flight and laser eyes too. Your finer settings are kept.", [] {
+            setAll(false);
             util::notify("Superhuman powers off");
         });
     for (const Flag& f : kFlags) ui::get(pages[f.page]).toggle(f.label, &(features::options().*(f.field)), f.help, persist);

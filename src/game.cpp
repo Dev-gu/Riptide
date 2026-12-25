@@ -1716,6 +1716,33 @@ std::vector<Ped> nearbyPeds(float radius, int max) {
     return out;
 }
 
+std::vector<Entity> everyone(bool peds, double maxAge) {
+    struct Known { std::vector<Entity> all; double at = -1e9; Vector3 from{}; };
+    static Known both[2];
+    static double asked = -1e9;
+    std::vector<Entity> out;
+    const Ped self = me();
+    if (!self.valid()) return out;
+    Known& k = both[peds];
+    const double now = util::now(), age = now - k.at;
+    const Vector3 c = coords(self);
+    // Sooner where you have flown on, and never both lists in one frame.
+    if ((age > maxAge || (age > 2. && dist(c, k.from) > 80.f)) && now - asked > .5 && getHookFeature("worldGetAll")) {
+        static std::vector<Entity> all(2048);
+        const int n = std::min(worldGetAll(peds ? VH_WORLD_PEDS : VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size()));
+        if (n >= 0) k.all.assign(all.begin(), all.begin() + n);
+        k.at = asked = now, k.from = c;
+    }
+    out.reserve(k.all.size() + 32);
+    for (const Entity& e : k.all) if (!(e == self) && exists(e)) out.push_back(e);
+    const auto add = [&out](const Entity& e) { if (std::find(out.begin(), out.end(), e) == out.end()) out.push_back(e); };
+    if (age > .3 || k.all.empty()) {
+        if (peds) for (const Ped& p : nearbyPeds(160.f, 96)) add(p);
+        else for (const Vehicle& v : nearbyVehicles(280.f, 96)) add(v);
+    }
+    return out;
+}
+
 std::vector<Vehicle> nearbyVehicles(float radius, int max) {
     std::vector<Vehicle> out;
     Ped self = me();

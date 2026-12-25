@@ -176,14 +176,14 @@ int main() {
             far(lift->p), same(lift->q), far(lift->hips), theBody(lift->bones);
             if (!check("lift", lift->time)) return 1;
         } else if (what == "nab") {
-            const bool feet = num() > 0;
+            const Nab::How how = Nab::How(int(num()));
             const double t = num();
-            nab->begin(rig, rig, feet, from()), nab->clock = t, ++moves;
+            nab->begin(rig, rig, how, from()), nab->clock = t, ++moves;
         } else if (what == "step") {
             const bool first = num() > 0, spins = num() > 0, go = num() > 0;
             const double face = num(), yaw = num(), up = num();
             const V goAt = vec();
-            nab->now.shoulder = vec(), nab->now.ankle[0] = vec(), nab->now.ankle[1] = vec();
+            nab->now.shoulder = vec(), nab->now.ankle[0] = vec(), nab->now.ankle[1] = vec(), nab->now.wrist[0] = vec(), nab->now.wrist[1] = vec();
             if (num() > 0) nab->now.hips = vec(), readBody(nab->now.bones);
             if (spins) nab->sw.spin();
             nab->go = go;

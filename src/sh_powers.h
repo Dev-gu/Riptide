@@ -57,6 +57,7 @@ struct Blow { float dx = 0, dy = 1, power = 1, up = 0.35f, height = 1.6f; int pa
 void ownMoves(bool on);
 bool strike(const Ped& me, const Entity& e, const Blow& b);
 bool burstHeadOf(const Ped& me, const Entity& e, int way = 2);  // the round that takes a head off, now, whatever the menu says
+void dentCar(const Ped& me, const Entity& car, float force);  // the Hulk's hit on a vehicle: the dent a Hulk strength punch leaves, without the throw
 bool thrown(const Entity& e);       // already on its way
 bool bareHanded(const Ped& me);     // nothing in your hands, not even a bat
 int strengthLevel();                // 0 Strong, 1 Super, 2 Hulk

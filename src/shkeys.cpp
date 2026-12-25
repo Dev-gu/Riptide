@@ -21,13 +21,13 @@ const Row kRows[Count] = {
     {"Up", "up", VK_SPACE, VK_GAMEPAD_RIGHT_TRIGGER, InAir, "Climb."},
     {"Down", "down", VK_CONTROL, VK_GAMEPAD_LEFT_TRIGGER, InAir, "Sink."},
     {"Grab / Hit", "grab", 'X', VK_GAMEPAD_X, InAir, "In flight: grab the vehicle you look at, or somebody by the shoulder. On a vehicle: a blow, or hold it for the laser eyes. With something in your hands: throw it."},
-    {"Swing", "swing", 'Z', VK_GAMEPAD_Y, InAir, "In flight: grab the vehicle or person you look at by the end or the feet. Again: swing it round. Again: throw it at what the lock is on, or where you look. Held down at a vehicle: lift it over your head."},
+    {"Swing", "swing", 'Z', VK_GAMEPAD_Y, InAir, "In flight: grab the vehicle or person you look at by the end or the feet. Again: swing it round. Again: throw it at what the lock is on, or where you look. Held down at a vehicle: lift it over your head; at somebody: pull them apart."},
     {"Burst Through", "through", 'V', VK_GAMEPAD_A, InAir, "In flight: straight through the vehicle you look at. On A one press is this and two are Speed Up; while you boost, A is only Speed Up."},
-    {"Hammer", "hammer", 'G', VK_GAMEPAD_B, InAir, "In flight: down on the vehicle you look at with both fists."},
+    {"Hammer", "hammer", 'G', VK_GAMEPAD_B, InAir, "In flight: down on the vehicle you look at with both fists. Held down at somebody: into the ground with them."},
     {"Let Go", "letgo", VK_SPACE, VK_GAMEPAD_A, OnVehicle, "Jump off the vehicle you hold on to."},
     {"Laser Eyes", "heat", 'B', VK_GAMEPAD_DPAD_UP, Anywhere, "Hold to fire your laser eyes at what the camera looks at."},
     {"Attack", "attack", 'X', VK_GAMEPAD_X, OnFoot, "Tap for one move after another, or hold it. X is the game's own button for it: it punches with someone to hit, and jumps "
-                                                    "otherwise. Left Click and RT always attack too."},
+                                                    "otherwise. Left Click always attacks too."},
     {"Ground Smash", "smash", 0, 0, OnFoot, "Plays this one right away. Without a button it is still mixed in by itself."},
     {"Thunderclap", "clap", 0, 0, OnFoot, "Plays this one right away. Without a button it is still mixed in by itself."},
     {"Dash Punch", "dash", 0, 0, OnFoot, "Plays this one right away. Without a button it is still mixed in by itself."},
@@ -59,8 +59,6 @@ float padRaw(int vk) {
     if (vk == VK_GAMEPAD_LEFT_TRIGGER) return p.leftTrigger / 255.f;
     if (vk == VK_GAMEPAD_RIGHT_TRIGGER) return p.rightTrigger / 255.f;
     const uint32_t bit = bitOf(vk);
-    // Hulk Mode keeps d-pad right and down (grab, stomp) while it's on.
-    if ((bit & 0xA) && hulk::active()) return 0;
     return p.buttons & bit ? 1.f : 0.f;
 }
 // The buttons as the actions see them: read once a frame (poll()), without what belongs to a shortcut or to the menu.
@@ -180,7 +178,7 @@ void tick(bool blocked) {  // the switches
     const bool s = pressed(StrengthSwitch), f = pressed(FlightSwitch), l = pressed(LockSwitch);
     if (blocked) return;
     const auto say = [](const char* what, bool on) { util::notify("%s %s", what, on ? "on" : "off"), ui::refresh(); };
-    if (s) superhuman::setStrength(!superhuman::strengthOn()), say("Super Strength", superhuman::strengthOn());
+    if (s) superhuman::flipStrength(), say("Super Strength", superhuman::strengthSaved());
     if (f) *hero::flightOn() = !*hero::flightOn(), say("Flight", *hero::flightOn());
     if (l) *hero::autoLockOn() = !*hero::autoLockOn(), say("Laser Auto Lock", *hero::autoLockOn());
 }

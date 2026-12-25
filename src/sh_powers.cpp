@@ -32,7 +32,7 @@
 
 namespace game { Vector3 bone(const Entity& ped, int tag); }  // game.cpp: the only way to ask for a bone
 
-namespace ui { bool keyDown(int vk); }  // core.h: input as ViceHook reports it
+namespace ui { bool keyDown(int vk); bool usingPad(); }  // core.h: input as ViceHook reports it
 
 // Riptide's merged pad reader (core.h), declared here because this file doesn't include the menu's headers.
 namespace util {
@@ -40,6 +40,7 @@ struct Pad { WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry;
 bool padState(Pad* out);
 double now();  // seconds, high resolution
 }
+namespace hulk { bool active(); }  // kerosene.h: you are the Hulk (hulk.cpp)
 namespace hero { bool superpowersJumps(); bool flying(); }  // kerosene.h: the Superpowers mod jumps or flies now; Riptide's flight has you
 namespace strike { bool active(); }  // kerosene.h: one of Riptide's own moves is playing
 namespace game {  // kerosene.h
@@ -517,9 +518,11 @@ uint64_t g_attackAt = 0;                 // the last time an attack button was d
 // Melee on keyboard and mouse: the left button or R; on a pad: the right trigger, and X (closePressed).
 // Under LARP the mouse buttons reach Riptide only through ViceHook's key callback (ui::keyDown), never
 // GetAsyncKeyState, so both are asked (before 1.5.3 a left-click punch never counted as pressed there).
+bool g_own = false;             // the punches and kicks are Riptide Motion's now (ownMoves)
 bool attackPressed() {
     if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState('R') & 0x8000)) return true;
     if (ui::keyDown(VK_LBUTTON) || ui::keyDown('R')) return true;
+    if (g_own && ui::usingPad()) return false;  // Riptide's own moves: on a controller only X punches (closePressed), never RT
     // the game's own attack control, whatever key or button it's bound to (LARP maps its own keys)
     if (PAD::IS_CONTROL_PRESSED(0, 0x07CE1E61u)) return true;  // joaat("INPUT_ATTACK")
     util::Pad pad{};
@@ -879,7 +882,6 @@ void blood(const Entity& e, bool lots) {
 // Where the punch landed is read at once (the game's last-damage record changes), what it does waits until the
 // person is flying: in 1.3.1's play a killed person (head hits) never went loose and wasn't flung.
 const Hit* g_ownHit = nullptr;  // where a move of Riptide Motion's lands: it knows, the game doesn't
-bool g_own = false;             // the punches and kicks are Riptide Motion's now (ownMoves)
 bool g_ownNow = false;          // and one of them is playing, or just did: a punch of the game's own that slips in between still counts
 int g_level = 1;
 Hit readHit(const Entity& e) {
@@ -1617,8 +1619,9 @@ void tickStrength(const State& s, const Ped& me, uint64_t now) {
         g_flings.clear();
         g_touch.clear();
         g_wasMelee = false;
-        tickProtected(UINT64_MAX);  // let any held car go
-        tickShielded(UINT64_MAX);
+        const bool dents = hulk::active();  // the Hulk's hits dent cars too (dentCar): what holds them up runs out by itself
+        tickProtected(dents ? now : UINT64_MAX);  // let any held car go
+        tickShielded(dents ? now : UINT64_MAX);
         return;
     }
     const int lv = g_level = std::clamp(s.level[mods::kStrength], 0, 2);
@@ -2319,6 +2322,13 @@ bool strike(const Ped& me, const Entity& e, const Blow& b) {
     for (Fling& f : g_flings)
         if (f.e == e) f.dx = b.dx, f.dy = b.dy, f.power = b.power, f.up = b.up, f.preHp = hp, f.spin = vec(b.turnX * float(g_opt.spinPct) / 100.f, b.turnY * float(g_opt.spinPct) / 100.f, b.turnZ * float(g_opt.spinPct) / 100.f);
     return true;
+}
+
+void dentCar(const Ped& me, const Entity& car, float force) {
+    if (!ENTITY::DOES_ENTITY_EXIST(car)) return;
+    scanNear(me, ENTITY::GET_ENTITY_COORDS(me, FALSE));
+    float engine = 0;
+    dent(me, car, 2, GetTickCount64(), &engine, force);
 }
 
 void labLaunch(int level) { g_labLaunch = std::clamp(level, 0, 2); }

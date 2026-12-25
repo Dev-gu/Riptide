@@ -152,6 +152,9 @@ Ped recentAimedPed(double maxAge);             // the ped you're aiming at, or a
 Ped lookedAtPed(float maxDeg);                 // the live ped nearest the middle of the screen, within maxDeg of it (LT with no gun)
 std::vector<Ped> nearbyPeds(float radius, int max);
 std::vector<Vehicle> nearbyVehicles(float radius, int max);
+// Everybody, or every vehicle, there is (not you): the game's own short list of who is near, asked now, and the whole world's as it was at
+// most maxAge seconds ago (a little more while the other of the two lists has just been asked for). The whole list takes ViceHook 14 ms (up to 29), however few there are: never ask for it several times a second.
+std::vector<Entity> everyone(bool peds, double maxAge);
 std::vector<Ped> pedsNear(const Ped& who, int max);           // that ped's own nearby list (not you, no players)
 std::vector<Vehicle> vehiclesNear(const Ped& who, int max);   // the vehicles in that ped's nearby list (not yours)
 
@@ -626,9 +629,10 @@ bool fairTarget(const Entity& e);                   // not you, your ride, your 
 // Hulk Mode: become Kyle's monster and kick, grab, throw, stomp and super jump (hulk.cpp).
 namespace hulk {
 int buildMenu();
-void tick(double now);
+void tick(double now, float dt);
 void draw();
-bool active();      // you're the Hulk right now (or Powers For Any Character is on)
+bool active();      // you're the Hulk right now (or Powers For Any Character is on): Superhuman is off meanwhile
+uint32_t hiddenButtons();  // the pad's buttons that are his now, kept from the game (XInput bits)
 void reset();       // Unload / Turn Everything Off: drop what you hold, powers off (you stay who you are)
 void labState();    // lab: Hulk Mode's state
 void labAct(const std::string& action);  // lab: kick, grab, stomp, become, normal
@@ -648,9 +652,11 @@ bool superpowersJumps();  // the Superpowers mod jumps or flies now: Superhuman'
 int boneTag(const std::string& name);  // a SKEL_ name -> the game's bone tag
 // Flying into people and cars at *vel (m/s) from `at`: they're thrown, and a car slows you a little.
 void flyInto(const Ped& me, Vector3 at, Vector3* vel);
+bool burstLimbOf(const Ped& p, int part);  // off with it, now: 2, 3 the left and right arm, 6, 7 the left and right leg
 void throwAt(const Entity& e, Vector3 v, Vector3 turn = {});  // a person or car sent off at v (m/s), turning over (rad/s)
 void shockwave(Vector3 ground, float speed);  // the superhero landing's: everything round you thrown out
 bool* autoLockOn();       // the laser eyes' Auto Lock
+bool* lasersOn();        // the laser eyes' own switch
 bool* flightOn();        // Superhuman's Flight toggle (1.19.1: flight lives in Player > Superhuman)
 int flightMenu();        // the Flight Settings page
 std::string howToFly();
@@ -670,6 +676,7 @@ bool active();             // a move is playing
 uint32_t hiddenButtons();  // the pad's buttons that are a move now, kept from the game (XInput bits)
 void reset();
 int buildMenu();           // the Fighting Moves page
+void allMoves();           // every ability on
 void labMove(const std::string& name);
 }  // namespace strike
 namespace rfly {
@@ -729,9 +736,10 @@ struct Ring {
     float room = 0;             // m the target itself may stand out in front of its middle
     float heat = 0;             // 0 to 1: how much of it is filled
     float seen = 0, flash = 0;
+    float ground = -1e5f;       // how high the ground right under the target is, which doesn't hide the ring (-1e5: none near)
 };
 void ring(const Ring& r);
-void ring(const Vector3& at, float radius, float fill);  // the same for anything else, for this frame: it fades out once this is no longer called
+void ring(const Vector3& at, float radius, float fill, float ground = -1e5f);  // the same for anything else, for this frame: it fades out once this is no longer called
 // The cone of cloud round somebody who breaks the sound barrier: every frame of it, before tick(). way: a unit vector; age: s since. Needs what the beams need.
 void boom(const Vector3& at, const Vector3& way, float age);
 constexpr float kBoom = 1.9f;  // s it lasts

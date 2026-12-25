@@ -40,7 +40,7 @@ struct ActMove {
 };
 #include "rtoss_moves.inc"
 // what happened in a step
-enum Event { e_caught = 1, e_held = 2, e_swing = 4, e_thrown = 8, e_land = 16, e_grab = 32, e_off = 64, e_hit = 128, e_drop = 256, e_done = 512 };
+enum Event { e_caught = 1, e_held = 2, e_swing = 4, e_thrown = 8, e_land = 16, e_grab = 32, e_off = 64, e_hit = 128, e_drop = 256, e_done = 512, e_toss = 1024 };
 
 inline double soft3(double u) { u = clampd(u, 0, 1); return u * u * (3 - 2 * u); }
 inline Q turnY(double rad) { return axis({0, 1, 0}, rad / kD); }
@@ -175,11 +175,11 @@ public:
         if (how > .999) gap = std::max(gap, o.shortBy);
     }
     // A leg onto the ground. p: the ankle, yaw in radians.
-    void leg(int s, Body& all, const V& p, double yaw, double heel, double how) {
+    void leg(int s, Body& all, const V& p, double yaw, double heel, double how, const V* pole = nullptr) {
         if (!(how > 0)) return;
         const double m = s ? -1 : 1;
         const V hp = hips + hip(s, all), toe = rot(turnY(yaw), {m * .12, 0, 1});
-        const Two o = two(hp, p, rig.thigh, rig.calf, toe + rot(all.pelvis, {m * .1, .1, .6}));
+        const Two o = two(hp, p, rig.thigh, rig.calf, pole ? *pole : toe + rot(all.pelvis, {m * .1, .1, .6}));
         Q thigh, calf;
         legBones(o, &thigh, &calf);
         const Q foot = mul(turnY(yaw), axis({1, 0, 0}, heel));
@@ -538,7 +538,8 @@ public:
         root = u < 1 ? nlerp(root0, up, u) : up;
     }
     // hands: both, or null; one with w 0 isn't held. ground: how high the ground is under each foot, from the move's own.
-    const Body& build(const Grip* hands, double dt, const double* ground = nullptr) {
+    struct Foot { int s = 1; double w = 0, yaw = 0, heel = 0; V p, pole; };  // a foot against somebody
+    const Body& build(const Grip* hands, double dt, const double* ground = nullptr, const Foot* foot = nullptr) {
         lie();
         Body b = pose();
         gap = 0;
@@ -559,6 +560,7 @@ public:
             hips.y -= std::min(drop * 1.1, .08);
         }
         for (int s = 0; s < 2; ++s) if (far_[s].w > 0) leg(s, b, far_[s].p, far_[s].yaw, far_[s].heel, far_[s].w);
+        if (foot && foot->w > 0) leg(foot->s, b, foot->p, foot->yaw, foot->heel, foot->w, &foot->pole);
         for (int s = 0; s < 2; ++s) {
             w[s] = hands ? hands[s].w : 0;
             if (w[s] > 0) arm(s, b, hands[s].firm ? hands[s] : along(s, hands[s]), w[s], dt);
@@ -856,8 +858,10 @@ public:
 class Nab {
 public:
     enum class Phase { Act, Swing, End };
+    enum class How { Swat, Feet, Tear, Spike };  // Tear: both wrists, a foot against them, and the arms come off. Spike: both fists drive them into the ground
     Phase phase = Phase::Act;
-    bool feet = false, grabbed = false, limp = false, go = false, headless = false;
+    How how = How::Swat;
+    bool feet = false, grabbed = false, limp = false, go = false, headless = false;  // headless: the blow has landed
     Act act;
     Swing sw;
     Rag man;
@@ -867,21 +871,31 @@ public:
     const Body* bones = nullptr;
     V hips;
     double ground[2] = {};
-    // Before they are limp the game (or the app) moves them: their right shoulder, their ankles (left, right), and how they stand.
-    struct Man { V shoulder, ankle[2], hips; Body bones; const Rag::Points* joints = nullptr; } now;  // joints: where the game has them, instead of the bones
+    // Before they are limp the game (or the app) moves them: their right shoulder, their ankles (left, right), their wrists (right, left), and how they stand.
+    struct Man { V shoulder, ankle[2], wrist[2], hips; Body bones; const Rag::Points* joints = nullptr; } now;  // joints: where the game has them, instead of the bones
 
-    void begin(const Rig& his, const Rig& theirs, bool byFeet, const From& f) {
-        act.of(his), sw.of(his), other = theirs, feet = byFeet, k = his.h / .95, phase = Phase::Act, grabbed = limp = go = headless = hasAnk = hasS0 = hasG0 = hasHead = false, t = held = 0, way[0] = way[1] = 0, events = 0;
-        shape = Rag::shape(theirs, feet ? kByFeet : kDangle), act.begin(feet ? a_feet : a_swat, f);
+    void begin(const Rig& his, const Rig& theirs, How what, const From& f) {
+        act.of(his), sw.of(his), other = theirs, how = what, feet = what == How::Feet, k = his.h / .95, phase = Phase::Act, grabbed = limp = go = headless = hasAnk = hasS0 = hasG0 = hasHead = hasMid = hasC0 = hasFoot = false, t = held = 0, way[0] = way[1] = 0, events = 0;
+        shape = Rag::shape(theirs, feet ? kByFeet : kDangle), act.begin(actOf(what), f);
+        for (int i = 0; i < act.m->nEvents; ++i) if (act.m->events[i].what == e_hit) hitAt = act.m->events[i].t;
     }
+    static int actOf(How h) { return h == How::Feet ? a_feet : h == How::Tear ? a_tear : h == How::Spike ? a_spike : a_swat; }
     double yawOf() const { return phase == Phase::Swing ? sw.th : 0; }
     void step(double dt, bool aims, double aimYaw, double aimUp, const V& goTo) {
         t += dt, events = 0;
         if (phase == Phase::Act) {
             act.step(dt), events = act.events;
-            if (events & e_grab) { grabbed = true; if (feet) slack({0, 0, .6}); }
+            if (events & e_grab) { grabbed = true; if (feet || how == How::Tear) slack({0, 0, .6}); }
             if (events & e_off) off0 = act.hips, slack({0, 6, 0});
-            if (events & e_hit) {
+            if ((events & e_hit) && how == How::Tear) {
+                constexpr double on[Rag::kPts] = {9, 9, 12, 13, 13, 11, 7, 7, 5, 5, 13, 13, 12, 12};
+                headless = true, man.unpin();
+                for (int i = 0; i < Rag::kPts; ++i) man.v[i] = {man.v[i].x * .3, 1.6, on[i]};
+            } else if ((events & e_hit) && how == How::Spike) {
+                constexpr double down[Rag::kPts] = {-52, -52, -66, -52, -52, -44, -46, -46, -38, -38, -44, -44, -38, -38};
+                headless = true, man.unpin(), man.limp();
+                for (int i = 0; i < Rag::kPts; ++i) man.v[i] = {0, down[i], 4};
+            } else if (events & e_hit) {
                 headless = true, burst = man.p[Rag::head];
                 constexpr double by[Rag::kPts] = {3, 5, 5.5, 8, 8, 12, 2, 2, 1, 1, 9, 9, 10, 10};
                 for (int i = 0; i < Rag::kPts; ++i) man.v[i].x += by[i], man.v[i].y += by[i] * .12;
@@ -923,7 +937,10 @@ private:
     double k = 1;
     Rag::Points shape;
     V off0, sh0, S0, g0, headAt, ank0[2], X{1, 0, 0};
-    bool hasAnk = false, hasS0 = false, hasG0 = false, hasHead = false;
+    bool hasAnk = false, hasS0 = false, hasG0 = false, hasHead = false, hasMid = false, hasC0 = false, hasFoot = false;
+    double hitAt = 0;
+    V wr0[2], mid0, c0, footHips, dirs[2];
+    Act::Foot foot, foot0;
     int way[2] = {};
     Grip grips[2];
 
@@ -949,22 +966,72 @@ private:
         man.alive(shape, Rag::Ran, q, g + rot(q, sub(shape[Rag::Ran], (shape[Rag::Lan] + shape[Rag::Ran]) * .5)), v, hard);
     }
     double t_() const { return clock + t; }
+    // Let go of at the top they turn over in the air, on their back, right where his fists come down.
+    void floating(double a, double dt) {
+        const V spot = V{kSpikeSpot[0], kSpikeSpot[1], kSpikeSpot[2]} * k;
+        man.unpin();
+        const bool first = !hasMid;
+        if (first) hasMid = true, mid0 = man.p[Rag::mid];
+        const double u = soft3((a - 1.02) / (hitAt - 1.02));
+        const V to = spot + V{0, -.13 * k, 0}, at_ = mixv(mid0, to, u) + V{0, .5 * k * std::sin(3.14159265358979323846 * u), 0}, v = hasC0 && dt > 0 ? sub(at_, c0) * (1 / dt) : V{0, 5, 0};
+        c0 = at_, hasC0 = true;
+        man.alive(shape, Rag::mid, mul(axis({1, 0, 0}, 84 * u), mul(axis({0, 0, 1}, 82 * u), axis({0, 1, 0}, 180))), at_, v, .5 + .4 * u);
+    }
+    // Both wrists; a foot against the belly; and apart.
+    void pull(double dt, Grip o[2]) {
+        const double a = act.t;
+        if (!limp) wr0[0] = now.wrist[0], wr0[1] = now.wrist[1];
+        static constexpr double R[][4] = {{.2, .24, .12, .46}, {.46, .2, .14, .46}, {.7, .2, .16, .45}, {1.04, .3, .34, .4}, {1.3, .47, .4, .27}, {1.5, .54, .42, .18}, {1.6, .62, .42, 0}, {1.75, .6, .4, -.12}};
+        static constexpr double M[][4] = {{.3, 0, .14, .7}, {.62, 0, .02, .64}, {1.04, 0, .06, .62}, {1.3, 0, .03, .66}, {1.48, 0, .03, .72}, {1.56, 0, .03, .82}};
+        const V own = via(R, a) * k;
+        const double u = soft3((a - .15) / .22);
+        for (int i = 0; i < 2; ++i) at[i] = mixv(wr0[i], act.hips + V{i ? -own.x : own.x, own.y, own.z}, u);
+        if (limp && a < hitAt) {
+            if (!hasMid) hasMid = true, mid0 = man.p[Rag::mid];
+            const V at_ = mixv(mid0, act.hips + via(M, a) * k, soft3((a - .36) / .2)), v = hasC0 && dt > 0 ? sub(at_, c0) * (1 / dt) : V{};
+            c0 = at_, hasC0 = true;
+            man.unpin(), man.pin(Rag::Rwr, at[0]), man.pin(Rag::Lwr, at[1]);
+            man.alive(shape, Rag::mid, mul(axis({1, 0, 0}, 5 * std::sin(a * 13) - 6 - 26 * soft3((a - 1) / .35)), axis({0, 1, 0}, 180 + 7 * std::sin(a * 9))), at_, v, .8);
+            const double p = soft3((a - 1.04) / .16);
+            if (p > 0) foot.s = 1, foot.w = p, foot.yaw = 0, foot.heel = -78, foot.pole = {-.25, 1, .1}, foot.p = man.p[Rag::mid] + V{-.02 * k, -.1 * k, -.2 * k}, foot0 = foot, footHips = act.hips, hasFoot = true;
+        } else if (limp) {
+            man.unpin(), man.limp();
+            const double p = 1 - soft3((a - hitAt) / .16);
+            if (p > 0 && hasFoot) foot = foot0, foot.w = p, foot.p = foot0.p + sub(act.hips, footHips);
+        }
+        const double w = soft3((a - .02) / .1) * (1 - soft3((a - hitAt - .1) / .16));
+        if (!(w > 0)) return;
+        for (int s = 0; s < 2; ++s) {
+            const double m = s ? -1 : 1;
+            if (limp && a < hitAt) dirs[s] = unit(sub(man.p[s ? Rag::Lel : Rag::Rel], man.p[s ? Rag::Lwr : Rag::Rwr]));
+            else if (!limp) dirs[s] = {0, 1, 0};
+            o[s] = ankleGrip(at[s], dirs[s], act.fore[s].has ? act.fore[s].v : unit({0, -.4, .9}), {m, 0, 0}, m, k, grabbed ? way[s] : 0), o[s].w = w, way[s] = o[s].way;
+        }
+    }
     void hands(double dt, Grip o[2]) {
         const double a = act.t, f = act.rig.fist;
-        o[0].w = o[1].w = 0;
+        o[0].w = o[1].w = 0, foot.w = 0;
+        if (how == How::Tear) return pull(dt, o);
         if (!feet) {
             const V S = shoulderAt(), n = unit({.12, .72, -.68});
-            const double w = soft3((a + .02) / .09) * (1 - soft3((a - 1.55) / .07));
+            const bool spike = how == How::Spike;
+            const double gone = spike ? 1.02 : 1.56, w = soft3((a + .02) / .09) * (1 - soft3((a - gone + .01) / .07));
             if (limp && grabbed) {
                 const V vS = hasS0 && dt > 0 ? sub(S, S0) * (1 / dt) : V{};
                 S0 = S, hasS0 = true, man.unpin();
-                if (a < 1.56) {
+                if (a < gone) {
                     man.pin(Rag::Rsh, S);
-                    if (a < 1.5) man.alive(shape, Rag::Rsh, mul(axis({1, 0, 0}, -17 + 7 * std::sin(a * 15)), axis({0, 1, 0}, 176 + 8 * std::sin(a * 7))), S, vS, a < .6 ? .6 + .4 * soft3((a - .44) / .16) : 1);
+                    if (spike || a < 1.5) man.alive(shape, Rag::Rsh, mul(axis({1, 0, 0}, -17 + 7 * std::sin(a * 15)), axis({0, 1, 0}, 176 + 8 * std::sin(a * 7))), S, vS, a < .6 ? .6 + .4 * soft3((a - .44) / .16) : 1);
                     else man.limp();
-                } else man.limp();
+                } else if (spike && a < hitAt) floating(a, dt);
+                else man.limp();
             }
             if (w > 0) o[0] = flatHand(S + n * (.075 * k), n, {-.1, .55, .8}, 1, f, k), fingersOf(o[0], 34, 58, 40, 30, 26, 16, 40), o[0].firm = true, o[0].w = w;
+            if (spike) {
+                const double c = soft3((a - act.m->claspFrom) / .2) * (1 - soft3((a - act.m->claspTo) / .16));
+                if (c > 0) act.together(c, V{kSpikeSpot[0], kSpikeSpot[1] - .03, kSpikeSpot[2] + .04} * k, soft3((a - hitAt + .05) / .048) * (1 - soft3((a - hitAt - .002) / .05)), o);
+                return;
+            }
             const double wr = soft3((a - 1.41) / .08) * (1 - soft3((a - 1.515) / .06));
             if (wr > 0) {
                 if ((a < 1.505 || !hasHead) && limp) headAt = man.p[Rag::head], hasHead = true;
@@ -993,7 +1060,7 @@ public:
         if (phase == Phase::Act || phase == Phase::End) {
             if (phase == Phase::End) return;
             Grip o[2];
-            hands(dt, o), bones = &act.build(o, dt, ground), hips = act.hips;
+            hands(dt, o), bones = &act.build(o, dt, ground, &foot), hips = act.hips;
             return;
         }
         const bool gone = sw.phase == Swing::Phase::Gone;
@@ -1002,7 +1069,7 @@ public:
     }
 private:
     void keepOff() {  // hanging in front of him, not through him
-        if (phase == Phase::Swing ? sw.phase == Swing::Phase::Gone : !(phase == Phase::Act && act.t > .5 && act.t < 1.52)) return;
+        if (phase == Phase::Swing ? sw.phase == Swing::Phase::Gone : !(phase == Phase::Act && act.t > .5 && act.t < (how == How::Spike ? 1.02 : how == How::Tear ? 0 : 1.52))) return;
         const V Z = phase == Phase::Swing ? sw.dir() : V{0, 0, 1};
         const double least = (feet ? .24 : .2) * k;
         for (int i = 0; i < Rag::kPts; ++i) {

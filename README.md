@@ -16,6 +16,15 @@ Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it n
 
 **Community:** help, bug reports and update news on the [Riptide Discord](https://discord.gg/UdTrCn8K4A) and the [Riptide Fluxer server](https://fluxer.gg/EyETemWB). Videos on [YouTube](https://www.youtube.com/@RiptideMod).
 
+## What's new in 1.26
+
+- **Hulk Mode, made new**: the powerhouse of the ground. Every move is custom made for him: heavy hits (X), a super jump high and
+  long (A), two finishers (Y, B), and on the d-pad a ground pound, grab and hurl for people and cars, a thunderclap and a roar.
+  Buildings stop him, and whatever he hits is left to the game's own physics. Superhuman is off while you're him.
+- **Two more finishers in flight** (1.25): hold Y (Z) at somebody to pull their arms off, hold B (G) to hammer them into the street.
+- **One Superhuman switch** (1.25) turns on the strength, flight, jump, speed and laser eyes together.
+- **Lighter flight** (1.25.1): flying costs fewer frames, and the ring sits on its target.
+
 ## What's new in 1.24
 
 - **Lift** (hold Y / Z as you fly and look at a vehicle): pick up a car, a truck or a plane and hold it over your head, on the
@@ -129,8 +138,8 @@ Everything else is in the [changelog](CHANGELOG.md).
 | **Search & Favorites** | One search for every option, vehicle, ped and place, usable straight from the results. Keep up to 50 rows and pages in Favorites. |
 | **Auto Drive** | Drives you to the map destination, a saved location or a named place, or cruises around. Calm obeys traffic; Fast and Aggressive see the cars around you and dodge them; Off-Road goes the shortest way. Any driving key takes the wheel back. Tested in cars. |
 | **Mod Shop** | Every part the game lists for your vehicle, paint in any color, nitrous (N, or L3), and saved vehicles that come back as you built them. |
-| **Hulk Mode** | Turn into Kyle's monster from the story and back. Kick cars and people away (Y), grab a person or lift a car and throw it (H), stomp and super stomp shockwaves (N), a huge super jump that lands standing. Every power and strength has its own setting. |
-| **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. |
+| **Hulk Mode** | Turn into Kyle's monster from the story and back, with his own heavy moves: random hits (X), a super jump high and far (A), two finishers (Y, B), and on the d-pad a ground pound, grab and hurl for people and cars, a thunderclap and a roar. Superhuman is off while you're him. Every power, strength and button can be changed. |
+| **Superhuman** | Super Strength (punch or kick people, cars and objects away, with dents, from a light push to Hulk power), Super Jump (High / Higher / Sky, no ragdoll, lands standing even from Sky), invincibility, fast run, all with fine settings. One switch at the top of the page turns all of it on, flight and laser eyes too. |
 | **Camera** | Third person and first person field of view (40-250%), changed separately. |
 | **Player** | God mode, Keep Professional Profile (Criminal Profile held at Professional), wanted level, no ragdoll, Wardrobe with saved outfits, Animations, Money & Bank. |
 | **Riptide Flight & Laser Eyes** | Fly with Riptide's own animations, seven boost speeds up to 2,000 mph, light landings and ground slams, and grab planes, helicopters, boats and cars out of the air (Player > Superhuman); laser eyes that lock on and blow up cars and people (Player > Superhero, needs DLSS on). |
@@ -208,8 +217,7 @@ LARP opens its own settings on F10, so use Teleport > Free Cam & No Clip for the
 3. Copy everything in the zip's `mods` folder there.
 4. Start the game through VODKA. Press **F4** (controller: **RB + d-pad left**).
 
-VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Settings > Hotkeys shows them. The Hulk grab
-and stomp are on T and Z.
+VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Settings > Hotkeys shows them.
 
 ### Spotify Radio (optional)
 
@@ -248,8 +256,9 @@ other mod uses it).
 | Free Cam (darner) | F10 |
 | No Clip | F11 |
 | First Person | F5 |
-| Hulk Mode: kick, grab / throw, stomp | Y, H, N (controller: R3, d-pad right, d-pad down) |
-| Superhuman: attack | Left click (controller: X with someone to hit, or RT) |
+| Hulk Mode: hit, super jump, rag doll, skull crush | X or left click, Space, Y, B (controller: X, A, Y, B) |
+| Hulk Mode: ground pound / slam, grab and hurl, thunderclap, roar | Z, T, G, U (controller: d-pad down, right, left, up) |
+| Superhuman: attack | Left click (controller: X with someone to hit) |
 | Ghost Observer | F6 |
 | Clean recording (hide everything Riptide draws) | F12 |
 

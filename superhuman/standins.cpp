@@ -22,7 +22,7 @@ namespace world { float speed() { return 1.f; } void holdSpeed(float) {} }
 namespace restricted { void ownInputs(bool, bool) {} }  // only No Restricted Areas gives the game its buttons back
 
 // ---- modes that are never on ----------------------------------------------------------------------------------------
-namespace hulk { bool active() { return false; } }
+namespace hulk { bool active() { return false; } unsigned int hiddenButtons() { return 0; } }
 namespace builder { bool active() { return false; } }
 namespace freecam { bool active() { return false; } bool ghostOn() { return false; } }
 namespace animals { bool controlling() { return false; } }

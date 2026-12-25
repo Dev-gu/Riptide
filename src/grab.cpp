@@ -178,7 +178,7 @@ bool back(const Ped& me, int health, double now) {
 void run(double now) {
     const Ped me = game::me();
     // With Super Strength on, R and the right trigger are its punches and the game's grab never starts.
-    if (!features::options().unbreakableGrab || superhuman::strengthOn() || !me.valid() || !here() || ENTITY::IS_ENTITY_DEAD(me)) return forget();
+    if (!features::options().unbreakableGrab || superhuman::strengthOn() || hulk::active() || !me.valid() || !here() || ENTITY::IS_ENTITY_DEAD(me)) return forget();
     const In in = readInput();
     struct Last { double now; ~Last() { g_last = now; } } last{now};
     const bool grabNow = in.grab && !g_wasGrab, grabUp = !in.grab && g_wasGrab, hitNow = in.hit && !g_wasHit;

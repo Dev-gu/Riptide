@@ -28,14 +28,14 @@ for (const r of [RIG, real]) {
     const build = w.build; w.build = function (dt, e) { const b = build.call(this, dt, e); put('hoist', said ? 1 : 0, ...(said || [0, 0, 0, dt, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), dt, e.floor || 0, said ? w.events.reduce((a, x) => a | E[x], 0) : 0, ...w.p, ...w.q, ...w.hips, ...body(b)); said = null; return b; }; while (!g.over && g.t < 25) g.step();
   }
   for (const m of NAB_LIST) {
-    const g = new Nab(m, r), a = g.act, begin = a.begin, o = g.origin; let on = false; a.begin = function (d, f) { on = true; put('nab', m.nab.how === 'feet' ? 1 : 0, g.t, ...f.hips, ...f.speed, ...f.root, ...f.x, ...f.v); return begin.call(this, d, f); };
+    const g = new Nab(m, r), a = g.act, begin = a.begin, o = g.origin; let on = false; a.begin = function (d, f) { on = true; put('nab', ['swat', 'feet', 'tear', 'spike'].indexOf(m.nab.how), g.t, ...f.hips, ...f.speed, ...f.root, ...f.x, ...f.v); return begin.call(this, d, f); };
     // what the game says about them until they are limp
     let was = null; const limp = g.limp; g.limp = function (v) { if (!(g.man instanceof Rag)) was = [...sub(g.man.pos, o), ...body(g.man.bones)]; return limp.call(this, v); };
     const spin = g.sw?.spin; void spin; let first = true;
     while (!g.after && g.t < 25) {
       const flying = g.phase === 'fly', wasPhase = g.phase; was = null; g.step(); if (!on) continue; if (g.after) break; const w = g.sw, gone = w?.phase === 'gone', R = g.man instanceof Rag;
       const go = g.go && wasPhase === 'swing' ? 1 : 0, spins = w && w.phase === 'wind' && w.t <= 1 / 60 + 1e-9 && !g.go ? 1 : 0, ank = g.ank0 || [[0, 0, 0], [0, 0, 0]];
-      put('step', flying ? 1 : 0, spins, go, w?.face || 0, w?.aim ? w.aim.yaw : 0, w?.aim ? w.aim.up : 0, ...(g.goAt || [0, 0, 0]), ...sub(g.sh0 || o, o), ...sub(ank[0], o), ...sub(ank[1], o), was ? 1 : 0, ...(was || []));
+      put('step', flying ? 1 : 0, spins, go, w?.face || 0, w?.aim ? w.aim.yaw : 0, w?.aim ? w.aim.up : 0, ...(g.goAt || [0, 0, 0]), ...sub(g.sh0 || o, o), ...sub(ank[0], o), ...sub(ank[1], o), ...(g.wr0 || [o, o]).flatMap(p => sub(p, o)), was ? 1 : 0, ...(was || []));
       put('is', ...sub(g.hips, o), ...body(g.bones), R ? 1 : 0, ...(R ? [...g.man.p.flatMap(p => sub(p, o)), ...sub(g.man.hips, o), ...body(g.man.bones), ...g.man.p.flatMap(p => sub(p, o)), ...g.man.v.flat()] : []));
     }
   }

@@ -1,5 +1,50 @@
 # Riptide changelog
 
+## 1.26.1 (2026-12-25)
+
+**The Hulk hits a lot harder, and buildings stop him.**
+
+- The super jump: a building in his way stops him. He hits it, and drops down along the wall. When only his feet would catch on the edge of a roof he makes it over. Cars and signs in his way are knocked aside.
+- His arms stay beside him in the run-up, and come down in front of him when he lands.
+- The thunderclap reaches more than twice as far, and is more than twice as strong.
+- Everything he hits, charges or hurls goes nearly twice as fast. Pounds and landings are stronger too.
+- The roar knocks back everybody and every car near him.
+
+## 1.26.0 (2026-12-25)
+
+**Hulk Mode, made new: the powerhouse of the ground.**
+
+- Every move is custom made for him, heavy and with weight behind it, and whatever he hits or throws is left to the game's own physics.
+- X hits, a different way each time. Hold it to keep going. Out of reach he charges.
+- A is the super jump: high, and a long way forward. He lands hard enough to throw everything round him. D-pad down in the air slams him straight down.
+- Two finishers: Y whips somebody into the ground by the ankle, B crushes their head between his hands.
+- D-pad down pounds the ground, right picks up the person or car in front of him and hurls it, left is a thunderclap, up is a roar that makes people run.
+- While you're the Hulk Superhuman is off. When you turn back it is as you had it.
+- He never wears a hat.
+- Every move, how hard he hits, how high he jumps, and every key and button can be changed in Player > Hulk Mode.
+
+## 1.25.1 (2026-12-25)
+
+**Flying costs fewer frames, and the ring sits on its target.**
+
+- Flying is lighter, also when you hover in one place: Riptide no longer asks for everybody in the city eight times a second. The laser eyes too.
+- Riptide itself is lighter on every frame, on foot as well: checking its hotkeys had doubled in work with each new hotkey.
+- The target ring is round the middle of its target from every side, and no longer wobbles.
+- Hammered into the street, a body bursts the moment it hits.
+- Your first punch or take-off no longer has to wait for its moves to be set up: that now happens shortly after loading.
+
+## 1.25.0 (2026-12-25)
+
+**Two more finishers while you fly, and thrown planes stay out of the ground.**
+
+- Look at somebody and hold Y (Z): you take both their wrists, fly up, put a foot against them and pull their arms off. A short press still grabs them by the feet.
+- Look at somebody and hold B (G): you carry them up, let go at the top, and hammer them down into the street with both fists.
+- One switch for all of it: Player > Superhuman > Superhuman turns on Super Strength with its fighting moves, flight, Super Jump, Fast Running, Invincibility and the laser eyes. You can still switch each one off below it.
+- On a controller you punch with X only. RT no longer punches with Super Strength on.
+- A thrown plane that came down far away could fall through the ground. The ground is loaded before it gets there now, and it crashes on it.
+- People are spotted from further to the side and further away, also in a crowd.
+- The target ring no longer goes into the ground, and it makes no sound when it moves on to the next target.
+
 ## 1.24.3 (2026-12-24)
 
 **Cars you throw something at get knocked away.**

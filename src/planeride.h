@@ -7,7 +7,7 @@
 namespace planeride {
 // hit: X is down; jump: jumping off was asked for this frame; x, y: X or Y went down this frame; hold: Y is down; up: so is Up.
 struct Buttons { bool hit = false, jump = false, x = false, y = false, hold = false, up = false; };
-enum class Button { X, Y, A, B };
+enum class Button { X, Y, A, B, HoldB };  // HoldB: B kept down at somebody (B alone is the hammer, for vehicles)
 // What rfly.cpp shows this frame, in the flight's own space (rflight.h): the bones as seen from the whole body, how that
 // is turned, and where the hips are.
 struct Show { rflight::Body body; rflight::Q turn; rflight::V hips; };
@@ -35,6 +35,7 @@ bool& moves();
 bool start(Button b, const Ped& me, Vector3 from, Vector3 aim, rflight::Sim& sim, double hips);
 // Flying free: the ring round what the next press would take, all the time. shown: false keeps the choice without a ring.
 void seek(const Ped& me, Vector3 from, Vector3 aim, bool shown);
+bool personAhead();             // what the ring is on is somebody (and what X, Y and a held B do to people is on)
 bool& ringOn();                 // the menu's switch
 void reach(double speed, bool again);  // before start() and lock(): how fast he flies (m/s): what is fast looks further ahead. again: the same press, tried once more
 bool airborne();                // at one of those

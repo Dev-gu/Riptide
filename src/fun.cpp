@@ -95,6 +95,7 @@ bool waypointPoint(Vector3* out) {
 bool fair(const Entity& e) {
     if (!game::exists(e) || e == game::me() || e == game::vehicle()) return false;
     if (bodyguards::isBodyguard(e)) return false;
+    if (e == game::basePed()) return false;  // your own character, hidden next to you while you are somebody else: thrown, they die and so do you
     return !peds::isPreview(e);
 }
 // A ped that may be knocked out (TASK_KNOCKED_OUT): a person, on foot and alive. On 2026-12-08 the black hole

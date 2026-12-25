@@ -205,6 +205,10 @@ struct Carried {
     double slam = 0;  // hammered out of the air: driven down up to this speed at first, and never caught again by its own lift
     V sent;           // the speed it was sent off with
     bool ours = false, lies = false; V pace; double eyed = 0;  // ours: too far off for the game to move it, so Riptide does; eyed: s it has had the game's focus
+    double landing = 0, waits = 0;  // s of focus to come down with, on top of eyed; s it has waited for the ground to be there
+    bool coming = false;            // on its way down: the focus stays with it to the end
+    bool strayed = false;           // you went on without it: its focus is over
+    Axes hull0; bool hasHull = false;  // where its hull was the frame before (keepOut)
     bool thrown = false, met = false; double metAt = 0, slow = 0;  // sent off whole: the game's physics has it, and it isn't blown up (1.24.0)
     std::vector<Entity> near_, struck; double lookedAt = -10;  // the vehicles in its way, and those it has run into
     struct Route { bool on = false; double bank = 0, climb = 0, next = 0, cruise = 0, up = 0, side = 1; } route;
@@ -297,19 +301,21 @@ Entity pick(const Ped& me, Vector3 from, Vector3 aim, double* score = nullptr) {
     const Vector3 at = game::coords(me);
     const V a = unit(toSim(aim));
     // The list of what is near leaves the airliners out: every vehicle there is, where ViceHook can say so.
-    static std::vector<Entity> all(1024);
-    const int n = getHookFeature("worldGetAll") ? std::min(worldGetAll(VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
-    const std::vector<Entity> found = n >= 0 ? std::vector<Entity>(all.begin(), all.begin() + n) : game::nearbyVehicles(280, 96);
+    const std::vector<Entity> found = game::everyone(false, g_again ? 8 : 3);
     for (const Vehicle& v : found) {
-        if (!game::exists(v)) continue;
-        const V d = sub(toSim(game::coords(v)), toSim(from));
-        const double l = std::max(length(d), .1), far_ = length(sub(toSim(game::coords(v)), toSim(at)));
+        if (!v.valid()) continue;
+        const V c = toSim(game::coords(v)), d = sub(c, toSim(from));
+        const double l = std::max(length(d), .1), far_ = length(sub(c, toSim(at)));
         if (far_ > 280 + g_further) continue;
+        const double off = std::acos(clampd(rflight::dot(d, a) / l, -1, 1)) / kD;
+#ifdef KEROSENE_LAB
+        if (!g_labHit)
+#endif
+        if (off > (far_ < 45 ? 100 : 40)) continue;  // (the widest of them, before anything else is asked)
         const Kind kind = kindOf(game::modelOf(v));
         if (kind == Kind::None || !fun::fairTarget(v) || ENTITY::IS_ENTITY_DEAD(v)) continue;
         const bool low = lying(kind);
         if (low && (far_ > (kind == Kind::Boat ? 160 : 110) + g_further || axesOf(v).y.y < .4)) continue;  // (not one on its roof)
-        const double off = std::acos(clampd(rflight::dot(d, a) / l, -1, 1)) / kD;
 #ifdef KEROSENE_LAB
         if (!g_labHit)
 #endif
@@ -1068,6 +1074,7 @@ void press() {
 bool& on() { return g_on; }
 bool& ringOn() { return g_ring; }
 bool& people() { return g_people; }
+bool personAhead() { return g_people && g_soft.person && g_soft.e.a && g_now - g_soft.at < .3; }
 bool& moves() { return g_moves; }
 bool active() { return g_stage != Stage::Off || airBusy(); }
 bool airborne() { return airBusy(); }
@@ -1364,32 +1371,44 @@ bool tick(const Ped& me, double now, float dt_, const Buttons& in, rflight::Sim&
 // So what was thrown or knocked down gets the focus while it is still on its way out there, and you have it back when it lies.
 // Only for some seconds and only while you fly there: on foot the ground under you would be gone, and so would what you fly
 // against if you went on far. What then still flies out there is moved by Riptide (coast).
-Entity g_watched, g_dropped;
+Entity g_watched;
 Vector3 g_watchedFrom;
 double g_watchedTill = -10;
-constexpr double kReach = 130, kEyed = 8, kEyedFar = 700;
-double overGround(const Carried& p) {
-    const Vector3 at = toGame(p.pos);
-    double h = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(p.e, FALSE), w = 0;
-    if (!(h > -5 && h < 5000)) h = at.z - PATHFIND::GET_APPROX_FLOOR_FOR_POINT(at.x, at.y);
-    return waterAt(p.pos, &w) ? std::min(h, p.pos.y - w) : h;
+constexpr double kReach = 130, kEyed = 8, kEyedFar = 700, kLanding = 9, kLandingFar = 2500;
+// How high the ground is under it. Far from the focus there is none in the game yet: rays go through, and the game's own
+// GET_ENTITY_HEIGHT_ABOVE_GROUND says about 0 up in the sky, so planes were left up there and fell through the floor (Dev-gu,
+// 2026-12-24). False: not known; then nothing may come down lower than roughTop.
+bool groundBelow(const Carried& p, double* y) {
+    V at, n;
+    if (!worldHit(p.e, p.pos + V{0, 3 + p.len * .3, 0}, p.pos + V{0, -700, 0}, &at, &n)) return false;
+    return *y = at.y, true;
+}
+double roughTop(const V& at) {  // the highest there is round that spot, known everywhere
+    const Vector3 q = toGame(at);
+    const double h = PATHFIND::GET_APPROX_HEIGHT_FOR_POINT(q.x, q.y);
+    return h > -300 && h < 3000 ? h : 0;
 }
 void watch(const Ped& me, double dt) {
     Carried* best = nullptr;
+    bool coming = false;
     const Vector3 at = game::coords(me);
     const V here = toSim(at);
     const bool strayed = g_watched.a && length(sub(here, toSim(g_watchedFrom))) > (ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(me, FALSE) > 200 ? 600 : 60);
-    if (strayed) g_dropped = g_watched;
     const bool mine = rfly::active() && !ENTITY::IS_ENTITY_DEAD(me) && !CAM::IS_SCREEN_FADED_OUT() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS();
+    if (strayed) for (Carried& p : g_wrecks) if (p.e == g_watched) p.strayed = true;
     if (mine && !strayed) for (Carried& p : g_wrecks) {
-        if (!p.falling || p.wreck || p.ours || p.e == g_dropped || p.eyed > kEyed || !game::exists(p.e)) continue;
+        if (!p.falling || p.wreck || p.strayed || !game::exists(p.e)) continue;
+        // On its way down it gets it again, however long it flew: the ground has to be there before it is.
+        const bool lands = p.landing < kLanding && !(p.met && p.slow > .4) && (p.coming ? p.vel.y < 25 : p.vel.y < -4 && p.pos.y < roughTop(p.pos) + std::max(120., -p.vel.y * 2.5));
+        if (!lands && (p.ours || p.eyed > kEyed)) continue;
         const bool it = p.e == g_watched;
         const double far_ = length(sub(p.pos, here));
-        if (far_ < (it ? 95 : 110) || far_ > kEyedFar || (p.met && p.slow > .4)) continue;
-        best = &p;
+        if (far_ < (it ? 95 : 110) || far_ > (lands ? kLandingFar : kEyedFar) || (p.met && p.slow > .4)) continue;
+        best = &p, coming = lands;
         if (it) break;  // one after the other
     }
-    if (best) best->eyed += dt;
+    if (best && coming) best->coming = true;
+    if (best) (coming ? best->landing : best->eyed) += dt;
     const Entity want = best ? best->e : Entity{};
     if (g_watched.a) g_watchedTill = g_now + 1.5;
     if (want == g_watched) return;
@@ -1407,35 +1426,91 @@ bool away(double now) { return now < g_watchedTill; }
 bool coast(Carried& p, double dt, const V& here) {
     if (!p.falling || p.doubled || p.wreck) return false;
     const bool seen = p.e == g_watched;
+    double floor = 0;
     if (!p.ours) {
-        const V v = velocityOf(p.e);
-        const double far_ = length(sub(toSim(game::coords(p.e)), here));
-        if (seen || far_ < kReach) {
+        const V v = velocityOf(p.e), at = toSim(game::coords(p.e));
+        const double far_ = length(sub(at, here));
+        const bool near_ = seen || far_ < kReach;
+        // Low, and no ground there yet: the game would let it drop right through.
+        const bool blind = near_ && far_ > 60 && !p.met && at.y < roughTop(at) + 40 && !groundBelow(p, &floor);
+        if (near_ && !blind) {
             if (length(v) > 1) p.pace = v;
             return false;
         }
+        if (blind && length(v) > 1) p.pace = v;
         read(p, p.e);
-        if (length(p.pace) < 3 || overGround(p) < p.len * .3 + 1.5) return false;
+        const bool known = groundBelow(p, &floor);
+        if (length(p.pace) < 3 || (known ? p.pos.y - floor < p.len * .3 + 1.5 : p.met)) return false;
         p.ours = true;
-        util::log("plane ride: too far off for the game, %.0f m: it goes on by Riptide, %.0f m/s, %.0f m up", far_, length(p.pace), overGround(p));
+        util::log("plane ride: %s, %.0f m: it goes on by Riptide, %.0f m/s, %s", blind ? "no ground there yet" : "too far off for the game", far_, length(p.pace), known ? util::fmt("%.0f m up", p.pos.y - floor).c_str() : "ground not known");
     } else if (seen || length(sub(p.pos, here)) < kReach - 12) {
-        p.ours = false, p.was = p.vel = p.pace, p.v = length(p.pace), p.looks = 0;
-        setFree(p.e, p.pace, p.turning);
-        util::log("plane ride: near again, %.0f m/s: the game has it", p.v);
-        return false;
+        if (p.pos.y > roughTop(p.pos) + 60 || groundBelow(p, &floor)) {
+            p.ours = false, p.was = p.vel = p.pace, p.v = length(p.pace), p.looks = 0, p.hasHull = false;
+            setFree(p.e, p.pace, p.turning);
+            util::log("plane ride: near again, %.0f m/s: the game has it", p.v);
+            return false;
+        }
     }
     p.pace.y = std::max(p.pace.y - 9.8 * dt, -115.);
     if (p.slam > 0) p.pace.y = std::min(p.pace.y, -p.slam * .5);
-    p.pos = p.pos + p.pace * dt, p.vel = p.was = p.pace, p.v = length(p.pace), p.t += dt;
-    if (const double w = std::min(length(p.turning), 3.); w > .01) p.q = rflight::mul(axis(unit(p.turning), w * dt / kD), p.q);
-    const double up = overGround(p) + p.pace.y * dt, low = p.len * .12 + .8;
-    if (up < low) p.pos.y += std::min(low - up, 6.), p.lies = true;
+    const bool known = groundBelow(p, &floor);
+    const double low = p.len * .12 + .8, least = known ? floor + low : roughTop(p.pos) + low + 4;
+    p.vel = p.was = p.pace, p.v = length(p.pace), p.t += dt;
+    if (!known && p.pos.y + p.pace.y * dt < least) {  // it waits right there until the ground is loaded, a second or so
+        p.waits += dt, p.pace.y += 9.8 * dt;
+        p.lies = p.waits > 6;  // nobody near: the game brings it down as soon as somebody is
+    } else {
+        p.pos = p.pos + p.pace * dt;
+        if (const double w = std::min(length(p.turning), 3.); w > .01) p.q = rflight::mul(axis(unit(p.turning), w * dt / kD), p.q);
+        if (known && p.pos.y < least) p.pos.y = least, p.lies = true;
+    }
     Vector3 r;
     turnTo(&r, p.q);
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p.e, toGame(p.pos), FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_ROTATION(p.e, r, 2, FALSE);
-    if (p.lies) util::log("plane ride: it is down out there, %.0f m from you", length(sub(p.pos, here)));
+    if (p.lies && !known) {  // so far off that no ground is loaded: whoever flew it doesn't fly off again
+        VEHICLE::EXPLODE_VEHICLE(p.e, FALSE, FALSE, Entity{});
+        p.pace = p.vel = p.was = {};
+    }
+    if (p.lies) util::log("plane ride: it is down out there, %.0f m from you%s", length(sub(p.pos, here)), known ? "" : ", where the ground isn't loaded");
     return true;
+}
+// Very fast or very long things can still get through the ground between two of the game's own steps: from where its nose,
+// middle and tail were to where they are now, nothing goes under. What got too deep is lifted out, and the blow turns it.
+void keepOut(Carried& p, double dt) {
+    const Axes a = axesOf(p.e);
+    const Axes was = p.hull0;
+    const bool had = p.hasHull;
+    p.hull0 = a, p.hasHull = true;
+    if (!had || length(sub(a.o, was.o)) > 12) return;  // the first look, or it was put somewhere else
+    const V m = (p.high + p.low) * .5, spots[] = {{m.x, m.y, p.high.z * .92}, m, {m.x, m.y, p.low.z * .92}};
+    const double most = .6 + .02 * p.len;
+    double deep = 0;
+    V r, up;
+    for (const V& q : spots) {
+        const V now = a.out(q);
+        V at, n;
+        if (!worldHit(p.e, was.out(q) + V{0, most + 1, 0}, now, &at, &n) || g_wet || n.y < .5) continue;
+        const double d = rflight::dot(sub(at, now), n);
+        if (d > most && d > deep) deep = d, r = sub(now, a.o), up = n;
+    }
+    g_wet = false;
+    if (deep <= 0) return;
+    V v = velocityOf(p.e);
+    if (length(v) < length(p.was) * .5) v = p.was;
+    const double down = -std::min(0., rflight::dot(v, up)), lever = length(sub(r, up * rflight::dot(r, up))), round = std::max(1., p.len * p.len / 12);
+    const double push = 1.15 * down / (1 + lever * lever / round);
+    v = v + up * push;
+    v = sub(v, sub(v, up * rflight::dot(v, up)) * .12);  // it scrapes along
+    const V x{r.y * up.z - r.z * up.y, r.z * up.x - r.x * up.z, r.x * up.y - r.y * up.x};
+    V w = p.turning + x * (push / round);
+    if (const double l = length(w); l > 3) w = w * (3 / l);
+    const V to = a.o + up * (deep + .05);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p.e, toGame(to), FALSE, FALSE, FALSE, 0.f);
+    setFree(p.e, v, w);
+    p.pos = to, p.vel = p.was = v, p.v = length(v), p.turning = w, p.slam = 0, p.hull0.o = to, p.has0 = false;
+    util::log("plane ride: %.1f m under the ground at %.0f m/s: lifted out", deep, down);
+    (void)dt;
 }
 void wrecks(const Ped& me, double now, float dt) {
     g_now = now;
@@ -1468,6 +1543,7 @@ void wrecks(const Ped& me, double now, float dt) {
                     if (length(v) < length(as) * .97) v = v + sub(as, v) * (1 - std::exp(-12 * dt)), ENTITY::SET_ENTITY_VELOCITY(p.e, toGame(v)), p.was = v;
                 }
             }
+            if (!p.doubled && game::exists(p.e)) keepOut(p, dt);
             if (p.thrown) strikeOthers(p, had, dt), done = tumble(p, dt, there, [&] { return !fall(p, dt, &at, &n) || (bumped && p.left > .2 && length(had) > 12 && length(p.vel) < length(had) * .7); }, &at, &n);
             else if (!fall(p, dt, &at, &n)) crash(p, at, n);
             else burnOn(p);
@@ -1527,6 +1603,7 @@ void labAct(const std::string& what, const std::string& value) {
     else if (what == "y") g_labY = 1;
     else if (what == "lift") g_labY = 1, g_labHold = 40;  // Y held down
     else if (what == "a" || what == "b") g_labPress = what == "a" ? 3 : 4;
+    else if (what == "smash") g_labPress = 5;  // B held down
     else if (what == "tails") g_tails.clear();
     else if (what == "who") labWho(game::me());
     else if (what == "under") labUnder(game::me(), value.empty() ? 9.f : float(atof(value.c_str())));

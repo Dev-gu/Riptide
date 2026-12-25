@@ -35,7 +35,7 @@ float len(Vector3 a) { return std::sqrt(dot(a, a)); }
 struct F4 { float x = 0, y = 0, z = 0, w = 0; };
 constexpr int kTrail = 64;
 struct Numbers {
-    F4 right, up, fwd, size, grid, eye[2], hit, normal, look, cloud, count, ring, ringSize, ringMore, boom, boomWay, trail[kTrail];
+    F4 right, up, fwd, size, grid, eye[2], hit, normal, look, cloud, count, ring, ringSize, ringMore, boom, boomWay, area, trail[kTrail];
 };
 F4 f4(Vector3 v, float w) { return {v.x, v.y, v.z, w}; }
 
@@ -206,6 +206,24 @@ void draw(ID3D12GraphicsCommandList* list, const NgxParams* params) {
     n.size.x = float(od.Width), n.size.y = float(od.Height), n.size.w = (g_look.linear < 0 ? hw != 0 : g_look.linear == 0) ? 1.f : 0.f;
     n.grid.x = float(gw), n.grid.y = float(gh);
     n.right.w = n.up.w * n.size.x / n.size.y;
+    // Only a ring: just the part of the picture it is on, instead of every pixel of it.
+    UINT x0 = 0, y0 = 0, x1 = UINT(od.Width), y1 = od.Height;
+    n.area = {0, 0, 1, 0};
+    if (!(n.normal.w > 0.f) && !(n.count.x > 0.f) && !(n.grid.z > .5f)) {
+        n.area.z = 0.f;
+        if (!(n.boom.w > .002f)) {
+            const auto on = [&](const F4& a) { return n.ring.x * a.x + n.ring.y * a.y + n.ring.z * a.z; };
+            const float deep = on(n.fwd);
+            if (!(deep > .2f)) return;
+            const float px = 2.f * n.up.w / n.size.y, more = 24.f * std::max(.017f, deep * px * 1.9f);  // (how far its glow goes: laser_hlsl.h)
+            const float cx = (on(n.right) / (deep * n.right.w) + 1.f) * .5f * n.size.x, cy = (1.f - on(n.up) / (deep * n.up.w)) * .5f * n.size.y;
+            const float hx = (n.ringSize.x + more) / (deep * n.right.w) * .5f * n.size.x + 2.f, hy = (n.ringSize.y + more) / (deep * n.up.w) * .5f * n.size.y + 2.f;
+            const float l = std::max(cx - hx, 0.f), t = std::max(cy - hy, 0.f), r = std::min(cx + hx, n.size.x), b = std::min(cy + hy, n.size.y);
+            if (!(r > l) || !(b > t)) return;
+            x0 = UINT(l), y0 = UINT(t), x1 = UINT(std::ceil(r)), y1 = UINT(std::ceil(b));
+            n.area.x = float(x0), n.area.y = float(y0);
+        }
+    }
     const UINT at = g_pipe.at++ % kRing;
     std::memcpy(g_pipe.map + at * kSlot, &n, sizeof n);
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = g_pipe.heap->GetCPUDescriptorHandleForHeapStart();
@@ -231,7 +249,7 @@ void draw(ID3D12GraphicsCommandList* list, const NgxParams* params) {
     list->Dispatch(1, 1, 1);
     list->ResourceBarrier(1, &b);
     list->SetPipelineState(g_pipe.draw);
-    list->Dispatch((UINT(od.Width) + 7) / 8, (od.Height + 7) / 8, 1);
+    list->Dispatch((x1 - x0 + 7) / 8, (y1 - y0 + 7) / 8, 1);
     list->ResourceBarrier(1, &b);
 #ifdef KEROSENE_LAB
     if (g_pipe.seen) {
@@ -332,9 +350,9 @@ struct Boom { Vector3 at{}, way{}; float age = 0, seen = 0; } g_boom, g_booms[3]
 
 Look& look() { return g_look; }
 void ring(const Ring& r) { g_ring = r; }
-void ring(const Vector3& at, float radius, float fill) {
+void ring(const Vector3& at, float radius, float fill, float ground) {
     if (g_asked.seen <= 0.f) g_asked.flash = 1.f;  // a new one snaps on
-    g_asked.at = at, g_asked.wide = g_asked.high = radius, g_asked.room = radius * 1.05f, g_asked.heat = std::max(0.f, std::min(1.f, fill)), g_askedNow = true;
+    g_asked.at = at, g_asked.wide = g_asked.high = radius, g_asked.room = radius * 1.05f, g_asked.ground = ground, g_asked.heat = std::max(0.f, std::min(1.f, fill)), g_askedNow = true;
 }
 
 void boom(const Vector3& at, const Vector3& way, float age) { g_boom = {at, way, age, 1.f}; }
@@ -387,7 +405,7 @@ void tick(bool on, Vector3 eyeL, Vector3 eyeR, Vector3 hit, Vector3 normal, bool
         n.hit = f4(sub(end, cam), solid ? 1.f : 0.f), n.normal = f4(normal, g_power);
         n.look = {.0055f * float(g_look.width) / 100.f, 24.f * g_look.bright, float(g_look.glow) / 100.f, 14.f * float(g_look.light) / 100.f / 2.f};
         const Ring& r = g_rings[then];  // it goes with the target, which is drawn where it was then
-        n.ring = f4(sub(r.at, cam), r.seen), n.ringSize = {std::max(r.wide, .05f), std::max(r.high, .05f), r.room, r.heat}, n.ringMore.x = r.flash;
+        n.ring = f4(sub(r.at, cam), r.seen), n.ringSize = {std::max(r.wide, .05f), std::max(r.high, .05f), r.room, r.heat}, n.ringMore.x = r.flash, n.ringMore.y = r.ground - cam.z;
         const Boom& b = g_booms[then];
         n.boom = f4(sub(b.at, cam), b.seen), n.boomWay = f4(b.way, b.age);
         n.count.y = std::fmod(cam.x, 1.f), n.count.z = std::fmod(cam.y, 1.f), n.count.w = std::fmod(cam.z, 1.f);

@@ -91,10 +91,10 @@ In readInput(bool blocked) {
     const auto k = [](int vk) { return ui::keyDown(vk) || (GetAsyncKeyState(vk) & 0x8000) != 0; };
     util::Pad p{};
     if (!util::padState(&p)) p = util::Pad{};
-    // The game's own attack buttons: left click, R, the right trigger, and X, which is a punch with someone to hit and a jump
-    // otherwise. B is the crouch and stays that (1.21.2). A button of your own from the Hotkeys page always attacks.
+    // The game's own attack buttons: left click, R, and X, which is a punch with someone to hit and a jump otherwise. Never the
+    // right trigger (Dev-gu, 2026-12-24). B is the crouch and stays that (1.21.2). A button of your own from the Hotkeys page always attacks.
     using namespace shkeys;
-    in.attack = k(VK_LBUTTON) || k('R') || p.rightTrigger > 80 || (own(Attack) && padDown(Attack) > .3f) || (ownKey(Attack) && keyDown(Attack) > 0);
+    in.attack = k(VK_LBUTTON) || k('R') || (own(Attack) && padDown(Attack) > .3f) || (ownKey(Attack) && keyDown(Attack) > 0);
     in.close = (!ownKey(Attack) && (k(VK_SPACE) || k('X'))) || (!own(Attack) && padDown(Attack) > .3f);
     const float sx = p.lx / 32767.f, sy = p.ly / 32767.f, l = std::hypot(sx, sy);
     in.x = float(k('D')) - float(k('A')) + (l > .25f ? sx : 0), in.y = float(k('W')) - float(k('S')) + (l > .25f ? sy : 0);
@@ -847,7 +847,7 @@ void tick(const Ped& me, double now, float dt, float stand, bool flying, bool bl
     // The game started a punch of its own all the same (a key of its own, a counter): one of Riptide's takes its place.
     static bool wasMelee = false;
     const bool melee = PED::IS_PED_PERFORMING_MELEE_ACTION(me, -1, 0) != FALSE;  // IS_PED_RUNNING_MELEE_TASK never says so in this game
-    if (melee && !wasMelee && !blocked && ground && g_phase == Phase::Off && (in.attack || in.close || PAD::IS_CONTROL_PRESSED(0, 0x07CE1E61u))) {
+    if (melee && !wasMelee && !blocked && ground && g_phase == Phase::Off && (in.attack || in.close || (!ui::usingPad() && PAD::IS_CONTROL_PRESSED(0, 0x07CE1E61u)))) {
         TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
         want = true;
         util::log("motion: the game's own punch, replaced");
@@ -883,6 +883,8 @@ void reset() {
     restricted::ownInputs(false, false);
 }
 
+void allMoves() { g_smash = g_clap = g_dash = true; }
+
 int buildMenu() {
 #ifdef KEROSENE_LAB
     // people and cars a copy unloaded by Insert left
@@ -905,7 +907,7 @@ int buildMenu() {
         .info("Status", "With empty hands, attacking plays " PRODUCT "'s own moves instead of the game's: no disarms, no guns snatched. On whenever Super Strength is.",
               [] { return std::string(g_broken ? "not on this game version" : superhuman::strengthOn() ? "on" : "Super Strength is off"); })
         .info("Attack", "Tap for one move after another, or hold it to keep going. Which move comes is random, and suits what's going on.",
-              [] { return shkeys::own(shkeys::Attack) || shkeys::ownKey(shkeys::Attack) ? shkeys::text(shkeys::Attack) + ", Left Click / RT" : std::string("Left Click / X (RT too)"); })
+              [] { return shkeys::own(shkeys::Attack) || shkeys::ownKey(shkeys::Attack) ? shkeys::text(shkeys::Attack) + ", Left Click" : std::string("Left Click / X"); })
         .link("Hotkeys", shkeys::menu(), "Your own attack button, and one each for Ground Smash, Thunderclap and Dash Punch if you want.").markNew("1.21.2")
         .toggle("Ground Smash", &g_smash, "Mixed in by itself, more often with people round you: both fists into the ground, and everything near is thrown.")
         .toggle("Thunderclap", &g_clap, "Mixed in by itself, more often with several in front of you: a clap that blows them all away.")

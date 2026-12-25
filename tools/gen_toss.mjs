@@ -9,7 +9,7 @@ const out = [`// Made by tools/gen_toss.mjs from Riptide Motion version ${id}. D
 for (const [k, p] of Object.entries({ Reaching: T.REACHING, Hanging: T.HANGING, Dig: T.DIG, Carry: T.CARRY, Wound: T.WOUND, Round: T.ROUND, Heave: T.HEAVE, LetGo: T.LETGO, Brace: T.BRACE, Coming: A.COMING,
   LComing: F.L_COMING, LGrip: F.L_GRIP, LPull: F.L_PULL, LThrown: F.L_THROWN, LCaught: F.L_CAUGHT, LAtlas: F.L_ATLAS, LStand: F.L_STAND, LHang: F.L_HANG, LTrail: F.L_TRAIL, LCock: F.L_COCK, LHurl: F.L_HURL, LAfter: F.L_AFTER })) out.push(`const double k${k}[rflight::kJoints] = ${pose(p)};`);
 for (const [k, x] of Object.entries({ Dangle: DANGLE(), ByFeet: BYFEET() })) out.push(`const double k${k}[rflight::kJoints] = ${row([...x])};`);
-const EV = { land: 16, grab: 32, off: 64, hit: 128, drop: 256 }, table = [], acts = { swat: A.SWAT_, feet: A.FEET_, ram: A.RAM_, hammer: A.HAMMER_ };
+const EV = { land: 16, grab: 32, off: 64, hit: 128, drop: 256, toss: 1024 }, table = [], acts = { swat: A.SWAT_, feet: A.FEET_, ram: A.RAM_, hammer: A.HAMMER_, tear: A.TEAR_, spike: A.SPIKE_ };
 for (const [m, M] of Object.entries(acts)) {
   out.push(`const Key kActKeys_${m}[] = {`, ...M.keys.map(([t, p]) => `    {${n(t)}, ${pose(p)}},`), '};');
   out.push(`const double kActHips_${m}[][4] = ${rows(M.hips)};`, `const double kActTilt_${m}[][3] = ${rows(M.tilt)};`);
@@ -19,5 +19,5 @@ for (const [m, M] of Object.entries(acts)) {
   const foot = s => M.feet ? `{true, ${M.feet[s].map(n).join(', ')}}` : '{}';
   table.push(`    {"${m}", ${[M.start || 0, M.len, M.free || 9, M.stop || .05, M.turnIn || .3, M.reach || 0].map(n).join(', ')}, kActKeys_${m}, ${M.keys.length}, kActHips_${m}, ${M.hips.length}, kActTilt_${m}, ${M.tilt.length}, ${M.turn ? `kActTurn_${m}, ${M.turn.length}` : 'nullptr, 0'}, kActEvents_${m}, ${M.events.length}, ${M.shock ? 'kActShock_' + m : 'nullptr'}, {${foot('L')}, ${foot('R')}}, ${M.clasp ? `true, ${M.clasp.map(n).join(', ')}` : 'false, 0, 0'}},`);
 }
-out.push(`enum ActId { ${Object.keys(acts).map(m => 'a_' + m).join(', ')}, kActs };`, 'const ActMove kAct[kActs] = {', ...table, '};');
+out.push(`const double kSpikeSpot[3] = ${row(A.SPIKE_.spot)};`, `enum ActId { ${Object.keys(acts).map(m => 'a_' + m).join(', ')}, kActs };`, 'const ActMove kAct[kActs] = {', ...table, '};');
 console.log(out.join('\n'));

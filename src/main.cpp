@@ -33,7 +33,7 @@ namespace {
 namespace perf {
 bool g_on = false;
 struct Step { const char* name; double sum, worst; };
-Step g_steps[64];
+Step g_steps[160];
 int g_count = 0;
 double g_frameSum = 0, g_frameWorst = 0, g_since = -1;
 int g_frames = 0;
@@ -45,7 +45,7 @@ void addMs(const char* name, double ms) {
             g_steps[i].worst = std::max(g_steps[i].worst, ms);
             return;
         }
-    if (g_count < 64) g_steps[g_count++] = {name, ms, ms};
+    if (g_count < 160) g_steps[g_count++] = {name, ms, ms};
 }
 void add(const char* name, std::chrono::steady_clock::time_point t0) {
     addMs(name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -59,10 +59,10 @@ void frameEnd(double now) {
     ++g_frames;
     if (g_since < 0) g_since = now;
     if (now - g_since < 10.0 || g_frames == 0) return;
-    Step top[5] = {};
+    Step top[9] = {};
     for (int i = 0; i < g_count; ++i) {
         Step s = g_steps[i];
-        for (int k = 0; k < 5; ++k)
+        for (int k = 0; k < 9; ++k)
             if (!top[k].name || s.sum > top[k].sum) std::swap(s, top[k]);
     }
     std::string line;
@@ -138,8 +138,8 @@ void buildMenus() {
     // Riptide's pages go into Kerosene's, each in one place: the powers and the camera on Player, Vehicle Spawner on
     // Vehicles, the toys on World, hitboxes on Visuals, everything that makes something on Spawn & Build.
     ui::get(playerM)
-        .link("Superhuman", superM, "Super strength, super jump, invincibility and fast running, with every finer setting.")
-        .link("Hulk Mode", hulkM, "Turn into Kyle's monster: kicks, grabbing and throwing people and cars, stomps, super stomps and super jumps.")
+        .link("Superhuman", superM, "One switch for all of it: strength, fighting moves, flight, super jump, fast running and laser eyes, with every finer setting.")
+        .link("Hulk Mode", hulkM, "Turn into Kyle's monster: heavy hits, two finishers, a super jump, ground pounds, and throwing people and cars.")
         .link("Superhero", heroM, "The laser eyes and every Superhero key.")
         .link("Camera", cameraM, "Field of view for third and first person.");
     first(playerM, 4);
@@ -149,10 +149,11 @@ void buildMenus() {
         .link("Fighting Moves", movesM, "Super Strength's own punches, kicks and abilities, mixed at random as you attack.").markNew("1.21.0")
         .link("Hotkeys", shkeys::menu(), "Your own keys and controller buttons for flight, fighting and the laser eyes.").markNew("1.21.2")
         .link("Flight", hero::flightMenu(), "Every flying move, tuning shared with the desktop app, dust, ground cracks, speed and camera.");
+    superhuman::allRow(ui::get(superM));
     ui::get(superM)
         .toggle("Flight", hero::flightOn(), "Fly like Superman. " + hero::howToFly())
         .link("Riptide Motion", motionM, "Riptide's own animations: flight, and the punches, kicks and abilities of Super Strength.").markNew("1.21.0");
-    first(superM, 2);
+    first(superM, 3);
     ui::get(vehicleM)
         .link("Vehicle Spawner", vspawner, "Every vehicle by category, with police, coast guard, military and taxi "
               "versions, and a live preview you can move, turn and flip.")
@@ -317,7 +318,7 @@ void uiMain() {
             PERF("player::tick", player::tick(now));
             PERF("superhuman::tick", superhuman::tick(now));
             PERF("grab::tick", grab::tick(now));
-            PERF("hulk::tick", hulk::tick(now));
+            PERF("hulk::tick", hulk::tick(now, dt));
             PERF("hero::tick", hero::tick(now, dt));
             PERF("delivery::tick", delivery::tick());
             PERF("camfov::tick", camfov::tick(now));

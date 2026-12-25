@@ -11,6 +11,7 @@
 #include "laserheat.h"
 #include "planeride.h"
 #include "persist.h"
+#include "sh_powers.h"
 #include "shkeys.h"
 #include "superhuman.h"
 
@@ -555,14 +556,8 @@ void lookRound(Vector3 cam, Vector3 dir) {
     static double next = 0;
     if (g_now < next && g_now > next - 1.) return;
     next = g_now + .15, g_nearby.clear();
-    static std::vector<Entity> all(2048);
-    const bool every = getHookFeature("worldGetAll") != 0;
     for (const bool ped : {true, false}) {
-        std::vector<Entity> found;
-        const int n = every ? std::min(worldGetAll(ped ? VH_WORLD_PEDS : VH_WORLD_VEHICLES, all.data(), int(all.size())), int(all.size())) : -1;
-        if (n >= 0) found.assign(all.begin(), all.begin() + n);
-        else if (ped) for (const Ped& p : game::nearbyPeds(150.f, 64)) found.push_back(p);
-        else for (const Vehicle& v : game::nearbyVehicles(280.f, 96)) found.push_back(v);
+        const std::vector<Entity> found = game::everyone(ped, 3);
         for (const Entity& e : found) {
             if (!game::exists(e)) continue;
             const Vector3 d = sub(game::coords(e), cam);
@@ -594,7 +589,7 @@ bool choose(const Ped& me, Vector3 eyes, Vector3 cam, Vector3 dir, float skip, f
         const float l = std::max(len(d), .1f), far_ = len(sub(at, eyes));
         if (dot3(d, dir) < skip + .4f || far_ > reachOf(n.ped)) continue;
         const float radius = radiusOf(n.e, n.ped), middle = degrees(d, dir), off = std::max(0.f, middle - std::atan(radius / l) * 57.29578f);
-        if (off > cone) continue;
+        if (off > cone * (n.ped ? 1.35f : 1.f)) continue;  // people are small: a little wider for them
         float score = off / kCone + .2f * std::min(middle, 30.f) / kCone + .6f * far_ / reachOf(n.ped);
         if (!n.ped && ENTITY::GET_ENTITY_SPEED(n.e) < 1.f && !game::exists(VEHICLE::GET_PED_IN_VEHICLE_SEAT(n.e, -1))) score += .35f;
         picks.push_back({n, score, radius, at});
@@ -685,7 +680,7 @@ void tickRing(Vector3 cam, Vector3 dir, float dt) {
     const Target& t = g_target;
     r.flash *= std::exp(-7.f * dt);
     if (r.flash < .01f) r.flash = 0.f;
-    static float wide = 1, high = 1, rise = 0;
+    static float wide = 1, high = 1;
     static Entity of;
     if (t.e.valid() && g_o.lockRing) {
         engine::Vec3 mn{}, mx{};
@@ -701,11 +696,11 @@ void tickRing(Vector3 cam, Vector3 dir, float dt) {
         for (const Vector3& h : half) a += std::fabs(dot3(h, right)), b += std::fabs(dot3(h, up)), deep += std::fabs(dot3(h, ahead)), tall += std::fabs(h.z);
         a = a * 1.08f + .12f, b = b * 1.1f + .12f;
         b = std::max(b, a * .45f), a = std::max(a, b * .72f);
-        const float ground = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(t.e, FALSE), lift = ground < tall + 1.5f ? std::max(0.f, b * std::fabs(up.z) - tall) : 0.f;
+        const float ground = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(t.e, FALSE), under = ground < tall + 1.5f ? mid.z - tall : -1e5f;
         const bool fresh = !(of == t.e);
         const float k = fresh ? 1.f : 1.f - std::exp(-9.f * dt);
-        wide += (a - wide) * k, high += (b - high) * k, rise += (lift - rise) * k, of = t.e;
-        r.at = add(mid, v3(0, 0, rise)), r.room = deep + .25f, r.heat = heatOf(t);
+        wide += (a - wide) * k, high += (b - high) * k, of = t.e;
+        r.at = mid, r.ground = under, r.room = deep + .25f, r.heat = heatOf(t);
         const float snap = 1.f + .6f * r.flash * r.flash;
         r.wide = wide * snap, r.high = high * snap;
         r.seen += (1.f - r.seen) * (1.f - std::exp(-25.f * dt));
@@ -854,6 +849,15 @@ void tick(double now, float dt) {
     tickLaunches();
     const Ped me = game::me();
     if (!game::exists(me)) return;
+    // While you're the Hulk nothing of Superhuman's runs: no flight, no laser eyes, no fighting moves. It is all there again after.
+    static bool hulkWas = false;
+    if (hulk::active()) {
+        if (!hulkWas) hulkWas = true, rfly::reset(), strike::reset(), features::ownMoves(false), tickLasers(me, false, dt), util::log("hero: off while you're the Hulk");
+        if (const uint32_t his = hulk::hiddenButtons()) pads::hideButtons(his);
+        planeride::wrecks(me, now, dt);
+        return;
+    }
+    if (hulkWas) hulkWas = false, util::log("hero: back as it was");
     // Typing, the menu, Builder Mode (its own X, N, B, G keys) and a vehicle (N is Drivetrain's neutral) keep the keys.
     const bool typing = ui::textInputActive() || ui::capturingKey() || ui::isOpen() || builder::active() || game::vehicle().valid();
     shkeys::tick(typing);
@@ -1008,6 +1012,7 @@ void labAct(const std::string& a, const std::string& b, const std::string& c, co
 
 int g_flightMenuId = -1;  // Riptide Flight's page, the one Superhuman links to
 bool* autoLockOn() { return &g_o.autoLock; }
+bool* lasersOn() { return &g_o.heat; }
 bool* flightOn() { return &g_o.flight; }
 int flightMenu() { return g_flightMenuId; }
 std::string howToFly() { return rfly::howToFly(); }
@@ -1042,5 +1047,9 @@ int buildMenu() {
         });
     g_flightMenuId = rfly::buildMenu(&g_o.landForce);
     return id;
+}
+bool burstLimbOf(const Ped& p, int part) {
+    uint32_t off = ~(1u << part);
+    return tearOff(game::me(), p, game::coords(p), &off) != nullptr;
 }
 }  // namespace hero

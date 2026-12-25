@@ -1327,7 +1327,23 @@ int autoHotkey(Hotkey h) {
 }
 // The key in effect: the one you picked, else this emulator's automatic one, else (when a key you picked for
 // another hotkey, or an automatic one before it, has that) the first spare nobody has. Two hotkeys never share a key.
+// An automatic key depends on the ones before it, and working each of those out again doubled the work with every hotkey there is
+// (1.7 ms a frame with twenty of them, 2026-12-25): all are worked out together, in order, and kept while nothing changes.
+static int workOutHotkey(Hotkey h, const int* before);
 int hotkey(Hotkey h) {
+    constexpr int kAll = int(Hotkey::Count);
+    static thread_local int keys[kAll], from[kAll];
+    static thread_local double till = -1;
+    int is[kAll];
+    for (int i = 0; i < kAll; ++i) is[i] = settings.keys[i];
+    const double now = util::now();
+    if (now > till || std::memcmp(is, from, sizeof is) != 0) {
+        for (int i = 0; i < kAll; ++i) keys[i] = workOutHotkey(Hotkey(i), keys);
+        std::memcpy(from, is, sizeof is), till = now + .25;
+    }
+    return keys[int(h)];
+}
+static int workOutHotkey(Hotkey h, const int* before) {
     if (h == Hotkey::ReloadPlugins) return vhKey(1);  // ViceHook's own key (Insert unless changed), 0 for none
     const int i = int(h);
     if (settings.keys[i] < 0) return 0;  // no key (0.11.0: Esc on its row)
@@ -1336,7 +1352,7 @@ int hotkey(Hotkey h) {
     for (int j = 0; j < int(Hotkey::Count); ++j)
         if (j != i && j != int(Hotkey::ReloadPlugins) && pickedKey(settings.keys[j])) used[n++] = settings.keys[j];
     for (int j = 0; j < i; ++j)
-        if (!pickedKey(settings.keys[j])) used[n++] = hotkey(Hotkey(j));
+        if (!pickedKey(settings.keys[j])) used[n++] = before[j];
     const auto free = [&](int vk) {
         for (int k = 0; k < n; ++k) if (used[k] == vk) return false;
         return !reservedKey(vk, nullptr);

@@ -14,6 +14,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <chrono>
 #include <windows.h>
 
 #include <algorithm>
@@ -120,6 +121,12 @@ struct Ini {
 namespace perflog {
 bool on();
 void add(const char* name, double ms);
+struct Lap {  // a part of a step, from here to the end of the block
+    const char* name;
+    std::chrono::steady_clock::time_point t0;
+    explicit Lap(const char* n) : name(on() ? n : nullptr) { if (name) t0 = std::chrono::steady_clock::now(); }
+    ~Lap() { if (name) add(name, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+};
 }  // namespace perflog
 
 // Linux: Wine, Proton and Gamescope (wine.cpp, 0.12.1). Nothing in it does anything on Windows.

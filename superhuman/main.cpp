@@ -97,6 +97,7 @@ void buildMenus() {
     ui::get(laser).title = "Laser Eyes";  // Riptide's Superhero page
     const int settings = buildSettings();
     // The powers are the first page here, not one link down as in Riptide.
+    superhuman::allRow(ui::get(home));
     ui::get(home)
         .toggle("Flight", hero::flightOn(), "Fly like Superman. " + hero::howToFly());
     for (const ui::Item& it : ui::get(powers).items) ui::get(home).items.push_back(it);

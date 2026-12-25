@@ -13,9 +13,10 @@ cbuffer C : register(b0) {
     float4 count;              // points in it
     float4 ring;               // the middle of the ring round the target; w: how much of it is there, 0 to 1
     float4 ringSize;           // half its width and height, how far the target stands out in front of it, its heat 0 to 1
-    float4 ringMore;           // its flash as it snaps on, 0 to 1
+    float4 ringMore;           // its flash as it snaps on, 0 to 1; how high the ground under the target is (-1e5: none near)
     float4 boom;               // the cone of cloud round somebody breaking the sound barrier: their middle; w: how much of it is there, 0 to 1
     float4 boomWay;            // the way they fly; w: seconds since
+    float4 area;               // the part of the picture to draw on: its first pixel, and 1 when the beams or their line are there
     float4 trail[64];          // w: heat 0 to 1, negative: a new line starts here
 };
 Texture2D<float> Depth : register(t0);
@@ -125,7 +126,8 @@ float4 vapour(float3 d, float reach, float3 c, float3 way, float power, float ag
 )HLSL"
 R"HLSL(
 [numthreads(8, 8, 1)]
-void Draw(uint3 id : SV_DispatchThreadID) {
+void Draw(uint3 cell : SV_DispatchThreadID) {
+    uint2 id = cell.xy + uint2(area.xy);
     if (any(id.xy >= uint2(size.xy))) return;
     float2 uv = (id.xy + .5) / size.xy, s = float2(uv.x * 2 - 1, 1 - uv.y * 2);
     float3 ray = fwd.xyz + right.xyz * (s.x * right.w) + up.xyz * (s.y * up.w);  // one metre deep
@@ -155,6 +157,7 @@ void Draw(uint3 id : SV_DispatchThreadID) {
     float3 add = 0;
     float veil = 0;            // how much of the green and blue behind a beam its red holds back: by day it would be pink
     float px = 2 * up.w / size.y;
+    [branch] if (area.z > .5) {  // (only a ring to draw: none of this)
     [loop] for (int i = 0; i < 2; ++i) {
         float3 a = eye[i].xyz, b = hit.xyz;
         float whole = length(b - a);
@@ -207,6 +210,7 @@ void Draw(uint3 id : SV_DispatchThreadID) {
         add += hs * look.z * (exp(-q * q) * float3(1, .45, .2) * .55 + .05 / (1 + r2 * r2 * 9) * float3(1, .10, .03));
     }
     add *= power, veil = saturate(veil * power);
+    }
     // The line they leave: still glowing where it is fresh.
     float3 cd = P - cloud.xyz;
     if (count.x > 0 && dot(cd, cd) < cloud.w * cloud.w) {
@@ -233,7 +237,9 @@ void Draw(uint3 id : SV_DispatchThreadID) {
         float f = max(length(q / ab), 1e-4), off = abs(f - 1) * f / max(length(q / (ab * ab)), 1e-5);
         float wide = max(.017, cz * px * 1.9);
         if (off < wide * 24) {
-            float seen = ring.w * dot(w, step(cz - ringSize.z, z));
+            // Its middle is the target's, so near the ground its lower edge is in the ground: that never hides it, only what stands in between does.
+            float low = ringMore.y + .35 + .2 * length(P.xy - ring.xy);
+            float seen = ring.w * max(dot(w, step(cz - ringSize.z, z)), P.z < low ? 1. : 0.);
             float a = frac(atan2(q.x / ab.x, q.y / ab.y) / 6.2831853 + 1);
             float mark = saturate((.13 - abs(frac((a - t * .05) * 4) - .5)) * 40), full = saturate((ringSize.w * 1.02 - a) * 60) * step(.001, ringSize.w);
             float hot = saturate(max(full, ringMore.x)), level = .28 + .5 * mark + .9 * full + 1.3 * ringMore.x;

@@ -365,6 +365,7 @@ void makePieces(Vector3 near_) {
             if (turn != g_turn) { game::deleteEntity(p.o); break; }
             g_pieces.push_back(p), ++made;
             note();
+            WAIT(0);  // one a frame
         }
         util::log("flight effects: %d pieces of rubble ready", made);
     });

@@ -127,6 +127,16 @@ void spawn(const std::string& model, float speed, float height) {
 }
 void info(const std::string& tag) {
     if (!there()) return util::log("hull: no plane"), void();
+    {   // where it is, and how high over the real ground there (a ray; none: nothing loaded, or under it)
+        const Vector3 at = game::coords(g_v);
+        Vector3 h{}, n{};
+        const bool hit = game::rayHit(v3(at.x, at.y, at.z + 3), v3(at.x, at.y, at.z - 1500), 1, g_v, nullptr, &h, &n);
+        Vector3 h2{};
+        const bool above = game::rayHit(v3(at.x, at.y, at.z + 400), v3(at.x, at.y, at.z + 3), 1, g_v, nullptr, &h2, &n);
+        util::log("hull: where: %.1f %.1f %.1f, %.0f m from you, over the ground %s, ground over it %s, dead %d, loaded %d, %.1f m/s", at.x, at.y, at.z, len(sub(at, game::coords(game::me()))), hit ? util::fmt("%.1f", at.z - h.z).c_str() : "none",
+                  above ? util::fmt("%.1f", h2.z - at.z).c_str() : "none", int(ENTITY::IS_ENTITY_DEAD(g_v) & 0xff), int(ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(g_v) & 0xff), len(velocity(g_v)));
+        if (tag == "where") return;
+    }
     const Axes a = axes(g_v);
     const Vector3 h = headIn(a), v = velocity(g_v), lv = turnIn(a, v), w = vh::invoke<Vector3>(kTurn, g_v);
     util::log("hull: %s: head x %.2f y %.2f z %.2f (pilot %d in seat %d) speed %.1f, in its axes %.1f %.1f %.1f, turning %.3f %.3f %.3f", tag.c_str(), h.x, h.y, h.z, int(game::exists(g_pilot)),
@@ -478,7 +488,7 @@ void run(const std::vector<std::string>& t) {
     const auto num = [&](size_t i, double d) { return arg(i).empty() ? d : atof(arg(i).c_str()); };
     const std::string c = arg(1);
     if (c == "spawn") spawn(arg(2), float(num(3, 70)), float(num(4, 600)));
-    else if (c == "info") info("info");
+    else if (c == "info" || c == "where") info(c);
     else if (c == "rays") rays("moving", int(num(2, 2)), int(num(3, 7)));
     else if (c == "frozen") {
         if (!there()) return;

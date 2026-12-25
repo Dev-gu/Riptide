@@ -11,6 +11,8 @@
 
 #include "rflight.h"
 
+#include <memory>
+
 namespace rfight {
 using rflight::axis;
 using rflight::clampd;
@@ -32,7 +34,8 @@ struct Key { double t, x[kJoints]; };
 struct HipAt { double t, x, y, z; bool here; };        // here: z is wherever the hips are
 struct PathAt { double t, x, y, z, toes; bool here; };  // a kick's foot
 enum class Go { Turn, Step, Ahead, Air, Kick };
-struct FootGo { int side; Go kind; double from, to, x, z, yaw, lift, heel; const PathAt* path; int n; };
+struct FootGo { int side; Go kind; double from, to, x, z, yaw, lift, heel; const PathAt* path; int n; double glide = 0; };  // glide: a long way through the air, for the ground only that long (s) before it
+struct Arc { double t0 = 0, t1 = 0, y0 = 0, z0 = 0, up = 0, on = 0, g = 0; };  // the hips thrown: from t0 to t1, at `up` and `on` m/s
 struct MoveInfo {
     const char* name;
     double hit, soft, free, len;  // when it lands, lets go of its tension, may be followed by the next, and stands again
@@ -47,6 +50,11 @@ struct MoveInfo {
     int nHips;
     const FootGo* feet;
     int nFeet;
+    // what only another body's moves need (rhulk.h)
+    double let = 0, into = 0;     // how soon the fist lets go of its spot, and comes in to it (0: as everybody)
+    double apart = 0, both = 0;   // two hands side by side; from when on both arms work together
+    bool roomy = false;           // it may also end up further off, for arms that shouldn't fold
+    Arc arc;
 };
 #include "rfight_moves.inc"
 
@@ -79,7 +87,14 @@ inline double curve(const double* ts, const double* vs, int n, double t, double 
 }
 
 struct Foot { V p; double yaw = 0, heel = 0; bool on = true, kick = false; double g = 0, free = 0; };  // p: the ball's spot; g: how high the ground is there
-constexpr int kMost = 12;
+constexpr int kMost = 18;
+// What a different body changes: its moves, how it stands, how quick its joints are, how long a blow hangs.
+struct Frame {
+    const MoveInfo* moves = kMove;
+    const double* stand = rflight::kPose[rflight::p_stand];
+    const double (*spring)[3] = kFightSpring;
+    double wide = .115, tall = 1, heft = .045, into = .075;
+};
 
 class Fighter {
 public:
@@ -96,28 +111,32 @@ public:
     rflight::Body body;                     // the bones, turned as they are in the world
 
     Fighter() { reset(kStandIn); }
+    explicit Fighter(const Frame& like) : kind(like) { reset(kStandIn); }
+    Fighter(const Fighter&) = default;
+    Fighter& operator=(const Fighter&) = default;
     virtual ~Fighter() = default;
+    Frame kind;
     void reset(const Rig& r, V hipsAt = {}, double yawAt = 0) {
         rig = r;
-        for (int i = 0; i < kJoints; ++i) x[i] = rflight::kPose[rflight::p_stand][i], v[i] = 0;
-        yaw = yawAt, hips = {hipsAt.x, r.h, hipsAt.z}, hv = {}, acc = {}, at = {}, t = time = stop = 0, soft = 1, id = -1, landed = air = false, done = true;
+        for (int i = 0; i < kJoints; ++i) x[i] = kind.stand[i], v[i] = 0;
+        yaw = yawAt, hips = {hipsAt.x, r.h * kind.tall, hipsAt.z}, hv = {}, acc = {}, at = {}, t = time = stop = 0, soft = 1, id = -1, landed = air = false, done = true;
         const double s = r.h / .95;
         for (int f = 0; f < 2; ++f) {
             const double m = f == 0 ? 1 : -1;
-            feet[f] = Foot{world({m * .115 * s, 0, .05 * s}, hips, yaw), yaw + m * 8 * kD};
+            feet[f] = Foot{world({m * kind.wide * s, 0, .05 * s}, hips, yaw), yaw + m * 8 * kD};
             nPlan[f] = 0;
         }
         for (Lag& l : lags) l = Lag{};
         settle();
     }
-    const MoveInfo* move() const { return id < 0 ? nullptr : &kMove[id]; }
+    const MoveInfo* move() const { return id < 0 ? nullptr : &kind.moves[id]; }
     static V world(const V& p, const V& o, double yaw) { const double c = std::cos(yaw), s = std::sin(yaw); return {o.x + p.x * c + p.z * s, p.y, o.z - p.x * s + p.z * c}; }
     static V local(const V& p, const V& o, double yaw) { const double c = std::cos(yaw), s = std::sin(yaw), x = p.x - o.x, z = p.z - o.z; return {x * c - z * s, p.y, x * s + z * c}; }
 
     // target: the spot on the ground right under the surface that is hit (null: nobody, swing at the air ahead). highAt: how
     // high the spot itself is (0: where the move has it).
     void begin(int name, const V* target, double yawTo, double highAt = 0) {
-        const MoveInfo& m = kMove[name];
+        const MoveInfo& m = kind.moves[name];
         k = rig.h / .95;
         const V from{hips.x, 0, hips.z};
         double to = yawTo;
@@ -140,8 +159,9 @@ public:
             const int f = m.feet[i].side;
             Plan& s = plan[f][nPlan[f]++];
             s = Plan{};
-            s.go = &m.feet[i], s.a = m.feet[i].from, s.b = m.feet[i].to;
+            s.go = m.feet[i], s.a = m.feet[i].from, s.b = m.feet[i].to;
         }
+        steps();
         fit();
     }
     // The spot that is hit, on the ground right under it.
@@ -161,7 +181,7 @@ public:
     }
     // Where the hips will be `dt` from now, if nothing changes.
     V ahead(double dt) const { return id < 0 ? hips : hipsAt(t + (stop > 0 ? dt * .1 : dt)); }
-    void step(double dt) {
+    virtual void step(double dt) {
         const int n = std::max(1, int(std::ceil(dt * 240 - 1e-6)));
         for (int i = 0; i < n; ++i) part(dt / n);
         settle();
@@ -177,7 +197,8 @@ public:
         return p + rot(b.upperArm, {m * rig.arm, 0, 0}) + rot(b.forearm, {m * rig.fore, 0, 0}) + rot(b.hand, {m * rig.fist, 0, 0});
     }
     // The spot a hand is for right now, and how firmly it is held there (0..1; 0: it isn't).
-    double aim(int s, V* p) const {
+    virtual double aim(int s, V* p) const {
+        if (holds[s].on) return *p = holds[s].p, holds[s].w;
         const MoveInfo* m = move();
         if (!m || !(m->on & (1 << s))) return 0;
         const double q = s == 0 ? 1 : -1;
@@ -191,8 +212,8 @@ public:
             *p = world({q * .085, .055 * k, 1.27 * k}, at, yaw);
             return w;
         }
-        const double in = m->away > 0 ? .06 : .075, d = clampd((t - m->hit) / .1, 0, 1), go = d * (2 - d);
-        const double w = ease((t - m->hit + in) / in) * (1 - ease((t - m->hit - .045) / .13));
+        const double in = m->away > 0 ? .06 : m->into > 0 ? m->into : kind.into, d = clampd((t - m->hit) / .1, 0, 1), go = d * (2 - d);
+        const double w = ease((t - m->hit + in) / in) * (1 - ease((t - m->hit - (m->let > 0 ? 0 : .045)) / (m->let > 0 ? m->let : .13)));
         if (w <= 0) return 0;
         const double back = std::max(0., 1 - (t - m->hit + in) / in);  // comes in along its own line, and drives on through
         *p = sub(world({(m->from.x * back + m->across * go * .16) * k, high + m->up * (t < m->hit ? -back * .6 : go) * k, (m->push * go) * k}, at, yaw), nearer);
@@ -202,9 +223,15 @@ public:
     // How firmly a hand is on its spot or holds something: what comes after the arm leaves it alone as much.
     virtual double held(int s) const { V none; return std::max(0., aim(s, &none)); }
 
+    struct Hold { bool on = false; V p; double w = 0; } holds[2];  // what somebody else wants this hand on
+
 protected:  // the rider of a plane (rride.h) has the same arms
-    struct Plan { const FootGo* go = nullptr; double a = 0, b = 0; bool over = false, begun = false, goes = false, rel = false; V from, to; double yaw = 0, heel = 0, turn = 0, away = 0, r[4] = {}; };
-    struct Leg { double hip = 0, out = 0, knee = 0, kneeOut = 0, shortBy = 0; Q foot; };
+    struct Plan { FootGo go{}; double a = 0, b = 0; bool over = false, begun = false, goes = false, rel = false; V from, to; double yaw = 0, heel = 0, turn = 0, away = 0, r[4] = {}; };
+    struct Leg { double hip = 0, out = 0, knee = 0, kneeOut = 0, shortBy = 0, heel = 0; Q foot; };
+    virtual void steps() {}  // the feet's plan, before it is played
+    virtual std::unique_ptr<Fighter> clone() const { return std::make_unique<Fighter>(*this); }
+    virtual double pace(double dt) { return dt; }  // how far the move's own time goes in dt
+    virtual void carried(double, V*) {}            // something else has the hips
     Plan plan[2][kMost];
     int nPlan[2] = {}, nPath = 0, nKeys = 0;
     double pt[kMost + 1], px[kMost + 1], py[kMost + 1], pz[kMost + 1], kt[kMost + 1], ks[kJoints][kMost + 1];
@@ -219,10 +246,17 @@ protected:  // the rider of a plane (rride.h) has the same arms
         time += dt0;
         if (stop > 0) stop -= dt0, dt *= .1;  // the blow lands: for a blink everything hangs on it
         const MoveInfo* m = move();
-        t += dt;
+        t += pace(dt);
         soft += ((m && t < m->soft ? 1 : .42) - soft) * (1 - std::exp(-(m && t < .1 ? 40 : 9) * dt));
         const V was = hips;
-        if (m) hips = hipsAt(t);
+        if (m) {
+            hips = hipsAt(t);
+            if (const Arc& a = m->arc; a.t1 > a.t0 && t > a.t0 && t < a.t1) {
+                const double q = t - a.t0;
+                hips = world({local(hips, at, yaw).x, a.y0 * k + a.up * q - a.g * q * q / 2, a.z0 * k + a.on * q}, at, yaw);
+            }
+            carried(dt, &hips);
+        }
         if (dt > 0) {  // chest, shoulders and head feel it a moment later
             const V now = sub(hips, was) * (1 / dt);
             const double l = 1 - std::exp(-dt / .03);
@@ -235,8 +269,8 @@ protected:  // the rider of a plane (rride.h) has the same arms
         using namespace rflight;
         const double br = std::sin(time * 1.9);
         for (int i = 0; i < kJoints; ++i) {
-            const double z = kFightSpring[i][1], w = kFightSpring[i][0] * 6.2832 * soft;
-            double to = m ? curve(kt, ks[i], nKeys, t + 2 * z / w - kFightSpring[i][2]) : kPose[p_stand][i];
+            const double z = kind.spring[i][1], w = kind.spring[i][0] * 6.2832 * soft;
+            double to = m ? curve(kt, ks[i], nKeys, t + 2 * z / w - kind.spring[i][2]) : kind.stand[i];
             if (i == j_headYaw) to += clampd(-(x[j_pelvisYaw] + x[j_twist]) * .92, -78, 78);  // eyes on whoever it is for
             else if (i == j_headPitch) to += clampd(-(x[j_pelvisPitch] + x[j_bend]) * (m && m->ground ? .5 : .82), -62, 40) + br * .7;
             else if (i == j_headRoll) to += clampd(x[j_side] * -.6, -14, 14);
@@ -253,7 +287,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
     }
     // The way the hips go, from where they are.
     void lay() {
-        const MoveInfo& m = kMove[id];
+        const MoveInfo& m = kind.moves[id];
         const V h = local(hips, at, yaw);
         v0 = local(hv, {}, yaw);
         nPath = m.nHips + 1, pt[0] = 0, px[0] = h.x, py[0] = h.y, pz[0] = h.z;
@@ -269,15 +303,16 @@ protected:  // the rider of a plane (rride.h) has the same arms
     // Every body has its own arms: the move is played through once unseen, to see how far short of the spot this one stays
     // while the blow is on it. Then all of it, steps too, goes that much nearer (off the ground, and for a low spot, also up or down).
     void fit() {
-        const MoveInfo& m = kMove[id];
+        const MoveInfo& m = kind.moves[id];
         if (!(m.on & 3) || m.palms || m.ground) return;
         for (int n = 0; n < 5; ++n) {
-            Fighter c = *this;
+            const std::unique_ptr<Fighter> it = clone();
+            Fighter& c = *it;
             double most = 0;
             V o;
             const auto look = [&] {
                 c.settle();
-                if (const double l = length(c.over); l > most) most = l, o = c.over;
+                if (const double l = length(c.over); l > (m.roomy ? std::max(most, 1e-6) : most)) most = l, o = c.over;
             };
             const int parts = int(std::ceil(m.hit * 240));
             for (int j = 0; j < parts; ++j) c.part(m.hit / parts);
@@ -301,13 +336,13 @@ protected:  // the rider of a plane (rride.h) has the same arms
         using namespace rflight;
         if (air) return;
         const double a = m.kick;
-        stop = .045 * std::min(a, 1.6);
+        stop = kind.heft * std::min(a, 1.6);
         const auto kick = [&](int j, double d) { v[j] += d * a; };
         constexpr int R = j_Rraise - j_Lraise;
         if (m.ground) { kick(j_bend, 160), kick(j_headPitch, 260); for (int s : {0, R}) kick(j_Lelbow + s, 420), kick(j_Lshrug + s, 200); return; }
         if (m.palms) { kick(j_bend, -120); for (int s : {0, R}) kick(j_Lswing + s, 260), kick(j_Lwrist + s, -300), kick(j_Lshrug + s, 120); return; }
         if (m.on & 12) { kick(j_bend, 170), kick(j_headPitch, 120), kick(j_Lraise, 120), kick(j_Rraise, -90); return; }
-        const int s = m.on & 1 ? 0 : R;
+        const int s = (m.on & 3) == 1 ? 0 : R;
         kick(j_Lelbow + R - s, 170), kick(j_Lshrug + R - s, 90), kick(j_Lspread + R - s, 60);
         kick(j_Lelbow + s, 380), kick(j_Lshrug + s, 220), kick(j_Lreach + s, -160), kick(j_twist, s ? -110 : 110), kick(j_bend, 90), kick(j_headPitch, 110), kick(j_Lwrist + s, 40);
     }
@@ -323,13 +358,13 @@ protected:  // the rider of a plane (rride.h) has the same arms
                 Plan& q = plan[f][i];
                 if (q.over) continue;
                 if (!next) next = &q;
-                if (!s && q.go->kind == Go::Step && !q.begun) s = &q;
+                if (!s && q.go.kind == Go::Step && !q.begun) s = &q;
             }
             if (s && s->a > t && s->a < t + .2) { if (next != s) next->over = true; s->a = t; }
         }
         if (m && std::hypot(hips.x - o.p.x, hips.z - o.p.z) > .74 * k) {  // off it goes, whatever it still had to do
             int i = 0;
-            while (i < n && (plan[f][i].over || plan[f][i].go->kind != Go::Air || plan[f][i].begun)) ++i;
+            while (i < n && (plan[f][i].over || plan[f][i].go.kind != Go::Air || plan[f][i].begun)) ++i;
             if (i < n && plan[f][i].a > t && plan[f][i].a < t + .2) {
                 for (int j = 0; j < i; ++j) plan[f][j].over = true;
                 plan[f][i].a = t;
@@ -337,7 +372,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
         }
         for (int i = 0; i < n; ++i) {
             Plan& s = plan[f][i];
-            const FootGo& go = *s.go;
+            const FootGo& go = s.go;
             if (t < s.a || s.over) continue;
             const bool ground = go.kind == Go::Turn || go.kind == Go::Step || go.kind == Go::Ahead;
             if (!s.begun) {
@@ -364,6 +399,11 @@ protected:  // the rider of a plane (rride.h) has the same arms
                 o.p = world(q, at, yaw), o.heel = -curve(ts, c[3], go.n, t) + s.heel * (1 - ease(u * 5));
                 o.on = u >= 1, o.kick = !o.on;
                 if (o.on) o.p.y = 0, o.heel = 0;
+            } else if (go.glide > 0) {  // a long way through the air: the leg is the pose's until just before the ground
+                const double near_ = ease((t - s.b + go.glide) / go.glide), dx = s.to.x - hips.x, dz = s.to.z - hips.z, l = std::hypot(dx, dz), c = near_ * std::min(1., .42 * k / (l > 0 ? l : 1));
+                o.free = ease((t - s.a) / .07) * (1 - near_);
+                o.p = u < 1 ? V{hips.x + dx * c, std::max(0., hips.y - rig.h * .98), hips.z + dz * c} : s.to;
+                o.heel = mixd(s.heel, -8, near_) * (u < 1 ? 1 : 0), o.on = u >= 1;
             } else if (go.kind == Go::Air) {  // off the ground: the leg hangs from the hips, and reaches for where it lands
                 o.free = ease(u / .16) * (1 - ease((u - .55) / .45));
                 o.p = mixv(s.from, s.to, ease(u * 1.25));
@@ -395,7 +435,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
     }
     // How much further back the hips still are than in the same move done from close by.
     double behind() const {
-        if (t >= kMove[id].hit) return 0;
+        if (t >= kind.moves[id].hit) return 0;
         double z[kMost + 1];
         for (int i = 0; i < nPath; ++i) z[i] = pz[i];
         z[0] = -1.12 * k, z[1] = z[0] + (z[2] - z[0]) * .24;
@@ -408,7 +448,8 @@ protected:  // the rider of a plane (rride.h) has the same arms
         const V r = rot(*q, rig.ball);
         return {o.p.x - r.x, o.p.y + o.g + (rig.ankle + rig.ball.y) - r.y, o.p.z - r.z};
     }
-    Leg leg(int f) const {
+    virtual Leg leg(int f) const { return legWith(f, feet[f].heel); }
+    Leg legWith(int f, double heel) const {
         using namespace rflight;
         const Foot& o = feet[f];
         const double m = f == 0 ? 1 : -1;
@@ -416,11 +457,10 @@ protected:  // the rider of a plane (rride.h) has the same arms
         const V hip = hips + rot(pel, {rig.hip.x * m, rig.hip.y, rig.hip.z});
         const double most = (rig.thigh + rig.calf) * .992;
         Leg r;
-        double heel = o.heel;
         V d = sub(ankle(o, heel, &r.foot), hip);
         double l = length(d);
         for (int i = 0; i < 14 && l > most && o.on && heel < 72; ++i) heel += 5, d = sub(ankle(o, heel, &r.foot), hip), l = length(d);  // out of reach: the heel comes up
-        r.shortBy = std::max(0., l - most);
+        r.shortBy = std::max(0., l - most), r.heel = heel;
         V u = rot(conj(pel), d * (1 / l)), toe = rot(conj(pel), rot(axis({0, 1, 0}, o.yaw / kD), {0, 0, 1}));
         l = clampd(l, .2, most), u.x *= m, toe.x *= m;
         // the knee points ahead of the leg, wherever that swings, turned out as far as the foot is
@@ -530,7 +570,7 @@ protected:  // the rider of a plane (rride.h) has the same arms
         miss = 0, over = {};
         for (int s = 0; s < 2; ++s) {
             V p;
-            if (const double w = aim(s, &p); w > 0) reach(s, p, w, move()->on == 3);
+            if (const double w = aim(s, &p); w > 0) reach(s, p, w, move() && move()->on == 3);
         }
     }
 
