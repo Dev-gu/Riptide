@@ -1,5 +1,5 @@
 @echo off
-rem Builds and runs the Install Update test. Usage: run.cmd <empty test folder\> <expected Riptide.asi> <latest version>
+rem Builds and runs the Install Update test. Usage: run.cmd <empty test folder\> <expected Riptide.asi> <latest version> [zip, e.g. vodka-continued]
 setlocal
 for %%E in (Community Professional Enterprise BuildTools) do if exist "%ProgramFiles%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat"
 for %%E in (Community Professional Enterprise BuildTools) do if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%ProgramFiles(x86)%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat"

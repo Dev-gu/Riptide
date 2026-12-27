@@ -8,7 +8,7 @@ enum class Phase { Idle, Working, Installed, Failed };
 
 struct Job {
     std::wstring modsDir;     // the folder Riptide.asi runs from, ending in a backslash
-    std::string flavor;       // "vodka", "darner" or "larp": which zip
+    std::string flavor;       // "vodka", "vodka-continued", "darner" or "larp": which zip
     std::string current;      // this version, "1.12.2"
     std::wstring tempDir;     // where the zip is downloaded and unpacked (empty: %TEMP%)
     std::wstring apiHost = L"api.github.com";

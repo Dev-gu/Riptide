@@ -1182,12 +1182,22 @@ static bool underVodkaRdna() {
     }();
     return detected;
 }
+// 1.26.3: Vodka Continued (the community's carry-on of Vodka): vodka-continued.exe, with Vodka's keys, settings and mods
+// folder rules, so it's Vodka to everything here but its name and the zip Install Update gets.
+bool underVodkaContinued() {
+    static const bool detected = [] {
+        std::wstring folder, name;
+        programPath(folder, name);
+        return _wcsnicmp(name.c_str(), L"vodka-continued", 15) == 0;
+    }();
+    return detected;
+}
 const char* layerName() {
     switch (layer()) {
         case Layer::Darner: return "darner";
         case Layer::Larp: return underMiniXS() ? "MiniXS (larp)" : underBandaid() ? "bandaid (larp)" : underNerr() ? "Nerr (larp)"
                                : underLarpMoreBetter() ? "larp-more-better (larp)" : "larp (CNF)";
-        case Layer::Vodka: return underVodkaRdna() ? "vodka-rdna (Vodka)" : "Vodka";
+        case Layer::Vodka: return underVodkaContinued() ? "Vodka Continued" : underVodkaRdna() ? "vodka-rdna (Vodka)" : "Vodka";
         case Layer::Shadder: return "SHADDER (larp)";
         default: return "VIctory";
     }

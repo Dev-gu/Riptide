@@ -1,7 +1,7 @@
 // Install Update (1.13.0): the newest Riptide for this launcher, from GitHub, installed in place.
 //
 // Only when the player presses Settings > Advanced > Install Update. On a background thread:
-//   1. ask GitHub's API for the latest release: its tag, and this launcher's zip (Riptide-<ver>-<vodka|darner|larp>.zip),
+//   1. ask GitHub's API for the latest release: its tag, and this launcher's zip (Riptide-<ver>-<vodka|vodka-continued|darner|larp>.zip),
 //      its address (which must be one of Dev-gu/Riptide's own release downloads) and its SHA-256;
 //   2. stop if that release isn't newer than this one;
 //   3. download the zip to %TEMP%\Riptide-update and check its SHA-256 against GitHub's (a zip without one isn't installed);

@@ -1,5 +1,20 @@
 # Riptide changelog
 
+## 1.26.3 (2026-12-27)
+
+**Riptide supports Vodka Continued.**
+
+- Vodka Continued has its own download, `Riptide-<version>-vodka-continued.zip`, with its own install guide.
+- Settings > Advanced > Install Update gets that zip when you play on Vodka Continued.
+- Riptide shows "Vodka Continued" as the launcher in its settings and in the log.
+
+## 1.26.2 (2026-12-25)
+
+**No more explosions in the two flying finishers.**
+
+- Hammered into the street (hold B), the person stays whole and lies there. Before, they burst apart.
+- Arms pulled off (hold Y): the fire and smoke of it are put out, on them too.
+
 ## 1.26.1 (2026-12-25)
 
 **The Hulk hits a lot harder, and buildings stop him.**

@@ -35,6 +35,7 @@ int wmain(int argc, wchar_t** argv) {
     selfupdate::Job job;
     job.modsDir = mods;
     job.flavor = "vodka";
+    if (argc > 4) { const std::wstring f = argv[4]; job.flavor.assign(f.begin(), f.end()); }  // 1.26.3: another launcher's zip
     job.current = "1.12.0";
     job.tempDir = root + L"temp\\";
     CreateDirectoryW(job.tempDir.c_str(), nullptr);

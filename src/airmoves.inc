@@ -24,8 +24,7 @@ struct Way {  // where a move happens: its own frame in the world, turned about 
     V in(const V& v) const { return dirIn(sub(v, o)); }
     Q turnIn(const Q& t) const { return rflight::mul(conj(q()), t); }
 };
-struct Flung { Ped who; V was; double t = 0; Entity foe; bool spiked = false; V at; bool seen = false; int rounds = 0; };  // somebody you have thrown; spiked: hammered into the ground; at: where they were the frame before
-struct Splat { Ped who; double t = 0; int heads = 0, limbs = 0; bool dust = false; };  // what the ground does to whoever is spiked into it
+struct Flung { Ped who; V was; double t = 0; Entity foe; bool spiked = false; V at; bool seen = false; };  // somebody you have thrown; spiked: hammered into the ground; at: where they were the frame before
 // Let go of: shown falling by our own limp body until the game's ragdoll has them, which starts from how they lie then.
 struct Loose { Ped who; rt::Rag body; Way f; V turning; int frames = 0, pushed = 0; bool head = false; };
 struct TailSearch : Search { V lo, hi; Rig rig; rt::Tail tail; };
@@ -83,7 +82,6 @@ struct AirMove {
 };
 AirMove g_air;
 std::vector<Flung> g_flung;
-std::vector<Splat> g_splats;
 std::map<uint64_t, KnownTail> g_tails;
 std::map<std::pair<uint64_t, int>, KnownLift> g_lifts;
 bool g_people = true, g_moves = true;
@@ -596,61 +594,37 @@ void hitFoe(const Entity& foe) {
     }
 }
 // Only a rocket's round takes an arm or a leg off, and its fire and smoke hid what it did: what burns there is put out at once.
-struct Quiet { V at; double till; };
+struct Quiet { V at; double till; Ped who; };
 std::vector<Quiet> g_quiet;
-void noFire(const V& at) { g_quiet.push_back({at, g_now + .7}); }
+void noFire(const Ped& who) { g_quiet.push_back({toSim(game::coords(who)), g_now + 1.2, who}); }
 void tickQuiet() {
     for (size_t i = 0; i < g_quiet.size();) {
         if (g_now > g_quiet[i].till || g_now < g_quiet[i].till - 5) { g_quiet.erase(g_quiet.begin() + i); continue; }
-        GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE(toGame(g_quiet[i].at), 7.f), ++i;
+        const Quiet& q = g_quiet[i++];
+        GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE(toGame(q.at), 12.f), FIRE::STOP_FIRE_IN_RANGE(toGame(q.at), 12.f);
+        if (!game::exists(q.who)) continue;  // and it doesn't go along with them, burning
+        const Vector3 now = game::coords(q.who);
+        FIRE::STOP_FIRE_IN_RANGE(now, 4.f);
+        if (q.till - g_now > .5) GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE(now, 4.f);
     }
-}
-// Into the ground at 50 m/s, and apart as they hit it: the round for the head is on its way before that (early()), as it has to be
-// what kills them, and arms and legs go the moment they are dead.
-void tickSplats(const Ped& me, double dt) {
-    static const int kPart[] = {3, 6, 2, 7};
-    for (size_t i = 0; i < g_splats.size();) {
-        Splat& s = g_splats[i];
-        const bool there = game::exists(s.who), dead = there && (ENTITY::IS_ENTITY_DEAD(s.who) & 0xff);
-        if (there) {
-            if (!dead && s.heads < 2 && s.t >= .04 * s.heads) features::burstHeadOf(me, s.who, s.heads), ++s.heads;
-            if (dead || s.t > .09) for (int k = 0; k < 2 && s.limbs < 4; ++k) hero::burstLimbOf(s.who, kPart[s.limbs++]), noFire(toSim(game::coords(s.who)));
-            if (!s.dust && s.t > 1) s.dust = true, flightfx::softly(game::coords(s.who), v3(0, 0, 1), .4f, g_now);  // the dust that settles, once the fire is out
-        }
-        s.t += dt;
-        if (there && s.t < 1.1) { ++i; continue; }
-        if (there && !dead) ENTITY::SET_ENTITY_HEALTH(s.who, 0, me, FALSE, FALSE);
-        g_splats.erase(g_splats.begin() + i);
-    }
-}
-// A round takes about a tenth of a second to show: it is sent while they still fall, straight down along their way, so it meets the
-// head wherever on it they are by then.
-void early(Flung& f, const V& at) {
-    if (f.rounds > 1 || f.t < .1) return;
-    V on, n;
-    if (!worldHit(f.who, at, at + V{0, -52 * (f.rounds ? .07 : .11) - .7, 0}, &on, &n)) return;
-    static const int kHead = hero::boneTag("SKEL_Head");
-    const V head = toSim(game::bone(f.who, kHead));
-    if (length(sub(head, at)) < 2.5) MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(toGame(head + V{0, .5, 0}), toGame(head + V{0, -3, 0}), 1000, TRUE, 0xF6F083A9u, game::me(), FALSE, 300.f, TRUE);
-    ++f.rounds;
 }
 // True: they are down, and what happens then has begun.
 bool spikedDown(Flung& f, double dt) {
     const V at = toSim(game::coords(f.who)), v{0, -52, 0};
-    const V from = (f.seen ? f.at : at) + V{0, 1, 0}, to = at + V{0, -.7, 0} + v * (dt * 1.5);  // a frame ahead: the round for the head takes one
+    const V from = (f.seen ? f.at : at) + V{0, 1, 0}, to = at + V{0, -.7, 0} + v * (dt * 1.5);  // a frame ahead, so they never go through it
     f.at = at, f.seen = true;
     V on, n;
-    if (!worldHit(f.who, from, to, &on, &n)) return early(f, at), f.t > 3;
+    if (!worldHit(f.who, from, to, &on, &n)) return f.t > 3;
     const Vector3 g = toGame(on);
     const bool wet = g_wet;
     g_wet = false;
-    if (wet) { ENTITY::SET_ENTITY_HEALTH(f.who, 0, game::me(), FALSE, FALSE); for (const float side : {0.f, 2.f}) pfx::once(fx::kSplash, toGame(on + V{side, 0, 0}), 2.f); }
+    ENTITY::SET_ENTITY_HEALTH(f.who, 0, game::me(), FALSE, FALSE);  // whole, and there they lie (Dev-gu, 2026-12-25: no bursting)
+    if (wet) { for (const float side : {0.f, 2.f}) pfx::once(fx::kSplash, toGame(on + V{side, 0, 0}), 2.f); }
     else {
         if (at.y < on.y + .2) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(f.who, toGame(on + V{0, .4, 0}), FALSE, FALSE, FALSE, 0.f);  // not through it
-        g_splats.push_back({f.who});
-        flightfx::hit(g, toGame(n), .75f, true, g_now);
+        flightfx::hit(g, toGame(n), .35f, true, g_now, .75f);  // the street cracks; no more than a little dust
     }
-    flightsound::playAt(flightsound::Punch, g, 1.f, .6f), flightsound::playAt(flightsound::Wall, g, 1.f, .8f), flightsound::playAt(flightsound::Crash, g, .5f, .7f);
+    flightsound::playAt(flightsound::Punch, g, 1.f, .6f), flightsound::playAt(flightsound::Wall, g, 1.f, .8f);
     g_shake = std::max(g_shake, .4), rumble(.7, 200);
     util::log("air moves: driven into the %s, %.2f s after the blow", wet ? "water" : "ground", f.t);
     return true;
@@ -679,7 +653,6 @@ void flung(const Ped& me, double dt) {
         if (!done) { ++i; continue; }
         g_flung.erase(g_flung.begin() + i);
     }
-    tickSplats(me, dt);  // after them: whoever has just hit the ground bursts in this very frame
 }
 // Thrown and whole: it goes by the game's physics and nothing of ours blows it up. It hits, bounces, rolls and slides until it
 // lies still. True: it is done with.
@@ -1204,7 +1177,7 @@ void actStep(const Ped& me, double dt, const Buttons& in, rflight::Sim& sim) {
     // The arms the same: one after the other, the first of them as he pulls.
     if (a.move == Move::Tear && a.man && a.limp && a.rounds < 2 && n.act.t > 1.47 + .04 * a.rounds) {
         ENTITY::SET_ENTITY_COLLISION(a.who, TRUE, TRUE, FALSE);
-        hero::burstLimbOf(a.who, a.rounds ? 2 : 3), noFire(toSim(game::coords(a.who))), ++a.rounds;
+        hero::burstLimbOf(a.who, a.rounds ? 2 : 3), noFire(a.who), ++a.rounds;
     }
     if (ev & rt::e_toss) flightsound::play(flightsound::Whoosh, .8f, .9f), rumble(.3, 100);
     if ((ev & rt::e_hit) && a.move == Move::Tear) {
@@ -1525,7 +1498,7 @@ void resetAir() {
     flightpose::endOther();
     g_loose = Loose{};
     g_air = AirMove{};
-    g_flung.clear(), g_splats.clear(), g_quiet.clear();
+    g_flung.clear(), g_quiet.clear();
 }
 bool airHolds(Entity* what) {  // something in his hands that can be thrown
     const AirMove& a = g_air;

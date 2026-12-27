@@ -267,7 +267,7 @@ void install() {
 #if defined(_WIN32) && defined(_MSC_VER)
     const char* flavor = nullptr;
     switch (ui::layer()) {
-        case ui::Layer::Vodka: flavor = "vodka"; break;
+        case ui::Layer::Vodka: flavor = ui::underVodkaContinued() ? "vodka-continued" : "vodka"; break;
         case ui::Layer::Darner: flavor = "darner"; break;
         case ui::Layer::Larp: flavor = "larp"; break;
         default: break;

@@ -561,6 +561,7 @@ Layer layer();                              // the layer the game runs in, by it
 bool underDarner();                         // the game runs in darner (not VIctory)
 bool larpFamily();                          // larp or a fork of it (Vodka): LARP_* settings, larp's mouse handling
 bool underMiniXS();                         // the game runs in MiniXS (layer() is Larp then)
+bool underVodkaContinued();                 // 1.26.3: Vodka Continued (vodka-continued.exe), which is Vodka to everything but its name and zip
 const char* layerName();                    // "VIctory", "darner", "larp (CNF)", "MiniXS (larp)", "Vodka", "SHADDER (larp)"
 // The next key pressed goes to `done` (0: Esc, cancelled), not to the menu. Runs on the UI fiber. Two pad buttons held
 // together go to it too, as kPadCaptured | their bits (B alone, pressed and let go, cancels).

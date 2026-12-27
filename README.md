@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/portwatch/banner.jpg" alt="Riptide: the neon logo over three supercars on Ocean Beach" width="900"></p>
 
 <p align="center"><b>An all-in-one story-mode mod menu for GTA VI</b> &middot; <a href="https://discord.gg/UdTrCn8K4A">join the Discord</a> or the <a href="https://fluxer.gg/EyETemWB">Fluxer server</a><br>
-Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
+Xbox Series build 1.0.2.1 &middot; runs on <b>VODKA</b>, <b>Vodka Continued</b>, <b>LARP</b> (LarpCity) and <b>darner</b> &middot; a ViceHook plugin</p>
 
 <p align="center"><img src="docs/screenshots/menu-beach.jpg" alt="Riptide's main menu in game, on Ocean Beach" width="820"></p>
 
@@ -12,6 +12,7 @@ at the bottom of the menu. It is built on **Kerosene 0.14.2** by ACDevkit (MIT),
 Kerosene's menu engine and spawner, and adds a lot on top. Story mode only: it never touches online play.
 
 **Download:** grab the zip for your setup from [Releases](../../releases): `Riptide-<version>-vodka.zip` for VODKA,
+`Riptide-<version>-vodka-continued.zip` for Vodka Continued,
 `Riptide-<version>-larp.zip` for LARP or `Riptide-<version>-darner.zip` for darner. Each has an `INSTALL.txt`.
 
 **Community:** help, bug reports and update news on the [Riptide Discord](https://discord.gg/UdTrCn8K4A) and the [Riptide Fluxer server](https://fluxer.gg/EyETemWB). Videos on [YouTube](https://www.youtube.com/@RiptideMod).
@@ -218,6 +219,16 @@ LARP opens its own settings on F10, so use Teleport > Free Cam & No Clip for the
 4. Start the game through VODKA. Press **F4** (controller: **RB + d-pad left**).
 
 VODKA uses some F keys itself, so Riptide moves its own hotkeys there: Settings > Hotkeys shows them.
+
+### Vodka Continued
+
+1. Download `Riptide-<version>-vodka-continued.zip` from [Releases](../../releases).
+2. In the launcher, go to **Mods > Folders** and press **Open folder** (it's `mods` beside `vodka-continued.exe`).
+3. Copy everything in the zip's `mods` folder there. `ViceHook.dll` and `Riptide.asi` must be side by side.
+4. Start the game through the launcher. Press **F4** (controller: **RB + d-pad left**).
+
+"Mod Riptide did not load (Windows error 126)" in the launcher's log means `ViceHook.dll` is missing there. Vodka
+Continued's experimental native renderer doesn't work with mods yet.
 
 ### Spotify Radio (optional)
 
