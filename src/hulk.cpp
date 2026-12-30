@@ -249,7 +249,12 @@ void tick(double now, float dt) {
             hulkfight::wave(me, "Transformed", 9, 1.4f, false, false);
         }
     }
-    if (hulk) hatOff(me, now);
+    if (hulk) {
+        // A model swap after the phone opens can leave movement locked.
+        // Keep Phone Guard for scripted calls, and leave story peds alone.
+        PAD::DISABLE_CONTROL_ACTION(0, util::joaat("INPUT_PHONE"), TRUE);
+        hatOff(me, now);
+    }
     const bool typing = ui::textInputActive() || ui::capturingKey() || ui::isOpen() || builder::active();
     // While he isn't there only the button that turns you into him is looked at, if it has one: nothing else runs.
     hulkfight::In in;
@@ -311,6 +316,8 @@ void tick(double now, float dt) {
             if (g_o.run && ui::usingPad() && l > .92f && !hulkfight::busy()) PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, util::joaat("INPUT_SPRINT"), 1.f);
         }
     }
+    // D-pad Up normally opens the phone, even when Roar is rebound.
+    if (hulk && !typing) g_hide |= bitOf(VK_GAMEPAD_DPAD_UP);
     hulkfight::tick(me, now, dt, g_stand, in);
 }
 
