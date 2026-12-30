@@ -47,6 +47,7 @@
 //     session and says so;
 //   - nothing is written while every slider is at its start; Unload Kerosene puts the character's own body back.
 #include "kerosene.h"
+#include "tequila_image.h"
 
 #include <atomic>
 #include <cstring>
@@ -401,7 +402,7 @@ bool check() {
         g_why = "the game image can't be read";
         return false;
     }
-    if (stamp != KEROSENE_GAME_BUILD || size != kImageSize) {
+    if (stamp != KEROSENE_GAME_BUILD || (size != kImageSize && !tequila_image::native1021(size))) {
         g_why = "needs game build 1.0.2.1";
         return false;
     }
